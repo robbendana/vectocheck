@@ -495,238 +495,271 @@ class RateLimit:
 
 # ------------------------------------------------------------------ HTTP
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VectoCheck — Verified Safety Gate &amp; Hosted MCP</title><style>
-:root{--bg:#0B0F17;--bg2:#0F1522;--surf:#161E2E;--surf2:#101725;--line:#243044;--line2:#334155;--fg:#F8FAFC;--mut:#94A3B8;--amb:#F59E0B;--amb2:#FCD34D;--amb-bg:rgba(245,158,11,.13);--grn:#10B981;--grn-bg:rgba(16,185,129,.13);--red:#EF4444;--red-bg:rgba(239,68,68,.13);--mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>VectoCheck — Hosted MCP &amp; Safety Gate</title><style>
+:root{
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+  --bg:#09090B;--bg2:#101012;--surf:#141416;--code:#0D0D0F;
+  --ink:#FAFAFA;--mut:#A1A1AA;
+  --line:rgba(255,255,255,.11);--line2:rgba(255,255,255,.22);
+  --btn:#FAFAFA;--btn-ink:#09090B;--btn-hov:#E4E4E7;
+  --allow:#34D399;--ask:#FBBF24;--block:#F87171;
+  --r-lg:12px;--r-md:8px;--r-btn:7px;
+}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{background:radial-gradient(920px 460px at 80% -60px,rgba(245,158,11,.11),transparent 70%),linear-gradient(180deg,var(--bg) 0%,#080B12 100%);color:var(--fg);font:15px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;margin:0;min-height:100vh}
-.nav{position:sticky;top:0;z-index:20;background:rgba(11,15,23,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
-.nav-in{max-width:1120px;margin:auto;padding:12px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.brand{display:flex;align-items:center;gap:11px;text-decoration:none;color:var(--fg)}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+.skip-link{position:absolute;left:-9999px;top:8px;background:var(--btn);color:var(--btn-ink);font-weight:700;padding:8px 14px;border-radius:var(--r-btn);text-decoration:none;z-index:30}
+.skip-link:focus{left:16px}
+.wrap{max-width:1160px;margin:0 auto;padding-left:32px;padding-right:32px}
+.nav{position:sticky;top:0;z-index:20;height:72px;background:var(--bg);border-bottom:1px solid var(--line)}
+.nav .wrap{height:100%;display:flex;align-items:center;justify-content:space-between;gap:20px}
+.brand{display:inline-flex;align-items:center;gap:12px;text-decoration:none;color:var(--ink)}
 .brand-t{display:flex;flex-direction:column;line-height:1.15}
-.brand-t strong{font-size:1.12rem;letter-spacing:-.02em}
-.brand-t span{font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--amb);font-weight:700}
-.nav-links{display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:13.5px;font-weight:500}
-.nav-links a{color:var(--mut);text-decoration:none;transition:color .15s}
-.nav-links a:hover{color:var(--fg)}
-@media(max-width:640px){.nav-links a:not(.cta){display:none}}
-.nav-links .cta{background:var(--amb);color:#0B0F17;font-weight:700;padding:7px 13px;border-radius:9px;transition:transform .12s,background .15s;white-space:nowrap}
-.nav-links .cta:hover{color:#0B0F17;background:var(--amb2);transform:translateY(-1px)}
-main{max-width:1120px;margin:auto;padding:32px 20px 64px}
-.hero-grid{display:grid;grid-template-columns:minmax(0,1.06fr) minmax(0,.94fr);gap:24px;align-items:start;margin-bottom:44px}
-.hero-grid>*,.grid>*,.two>*{min-width:0}
-@media(max-width:900px){.hero-grid{grid-template-columns:minmax(0,1fr)}}
-.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--amb);background:var(--amb-bg);border:1px solid rgba(245,158,11,.35);padding:5px 11px;border-radius:999px;margin-bottom:14px}
-h1{font-size:clamp(1.75rem,4.5vw,2.75rem);line-height:1.12;letter-spacing:-.03em;margin:0 0 14px}
-.lead{font-size:1.06rem;color:var(--mut);margin:0 0 22px;max-width:56ch}
-.lead b{color:var(--fg)}
-.box{background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px}
-.box.amb{border-color:rgba(245,158,11,.5);box-shadow:0 12px 32px rgba(0,0,0,.35)}
-.hd{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;flex-wrap:wrap}
-.hd h2,.hd h3{margin:0;color:var(--fg);letter-spacing:-.01em}
-.hd h2{font-size:1.04rem}
-.hd h3{font-size:.95rem}
-.tag{font-size:11.5px;color:var(--amb);font-weight:600;letter-spacing:.02em}
-.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:var(--surf2);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
-.urltxt{font-family:var(--mono);font-size:14px;color:var(--fg);word-break:break-all}
-.cmd-wrap{position:relative;margin-top:8px;max-width:100%}
-pre{background:var(--surf2);border:1px solid var(--line);border-radius:10px;padding:11px 12px;margin:0;max-width:100%;overflow-x:auto;font-family:var(--mono);font-size:12.6px;line-height:1.5;color:var(--fg);white-space:pre-wrap;word-break:break-word}
-pre.keep{white-space:pre;word-break:normal}
-.cmd-wrap pre{padding-right:76px}
-.box,.sim,.card{min-width:0;max-width:100%}
-code{font-family:var(--mono);font-size:.88em;background:var(--surf2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;color:var(--fg);overflow-wrap:anywhere}
-pre code{background:none;border:none;padding:0;font-size:inherit}
-.btn{cursor:pointer;background:var(--surf2);color:var(--fg);border:1px solid var(--line2);border-radius:8px;padding:6px 11px;font:600 12px system-ui,sans-serif;transition:border-color .15s,background .15s,transform .1s}
-.btn:hover{border-color:var(--amb);background:#1E293B}
+.brand-t strong{font-size:17px;font-weight:700;letter-spacing:-.02em}
+.brand-t span{font-size:12px;color:var(--mut)}
+.nav-links{display:flex;align-items:center;gap:24px;font-size:14.5px;font-weight:500}
+.nav-links a{color:var(--mut);text-decoration:none;transition:color .15s ease}
+.nav-links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:40px;padding:0 18px;border-radius:var(--r-btn);font-family:var(--sans);font-size:14px;font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;border:1px solid transparent;transition:background-color .15s ease,border-color .15s ease,transform .12s ease}
 .btn:active{transform:translateY(1px)}
-.btn.primary{background:var(--amb);color:#0B0F17;border-color:var(--amb);font-weight:700}
-.btn.primary:hover{background:var(--amb2)}
-.btn.ok{border-color:var(--grn);color:var(--grn);background:var(--grn-bg)}
-.cmd-wrap .btn{position:absolute;top:8px;right:8px}
-.sim{background:linear-gradient(180deg,var(--surf) 0%,var(--bg2) 100%);border:1px solid var(--line2);border-radius:16px;padding:18px;box-shadow:0 18px 44px rgba(0,0,0,.45)}
-.sim-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:12px}
-.sim-dots{display:flex;gap:6px}
-.dot{width:9px;height:9px;border-radius:50%}
-.dot.g{background:var(--grn)}.dot.a{background:var(--amb)}.dot.r{background:var(--red)}
-.sim-list{display:flex;flex-direction:column;gap:7px;margin-bottom:14px}
-.sim-item{text-align:left;width:100%;cursor:pointer;background:var(--surf2);color:var(--mut);border:1px solid var(--line);border-radius:10px;padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font:500 13.5px system-ui,sans-serif;transition:border-color .15s,color .15s,transform .12s}
-.sim-item:hover{border-color:var(--line2);color:var(--fg);transform:translateY(-1px)}
-.sim-item.active{border-color:var(--amb);color:var(--fg);background:rgba(245,158,11,.08)}
-.badge{font:700 11px var(--mono);letter-spacing:.04em;padding:3px 8px;border-radius:999px;white-space:nowrap}
-.badge.allow{color:var(--grn);background:var(--grn-bg);border:1px solid rgba(16,185,129,.35)}
-.badge.ask{color:var(--amb);background:var(--amb-bg);border:1px solid rgba(245,158,11,.35)}
-.badge.block{color:var(--red);background:var(--red-bg);border:1px solid rgba(239,68,68,.35)}
-.sim-out{background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:13px 14px}
-.sim-verdict{display:flex;align-items:center;gap:10px;margin-bottom:6px;font-weight:700;font-size:14px}
-.sim-reason{color:var(--mut);font-size:13.5px;margin:0 0 8px}
-.sim-audit{font-family:var(--mono);font-size:11.5px;color:#64748B;word-break:break-all}
-.sec-title{margin:40px 0 14px}
-.sec-title h2{font-size:1.45rem;letter-spacing:-.02em;margin:0 0 4px}
-.sec-title p{margin:0;color:var(--mut)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-@media(max-width:760px){.grid{grid-template-columns:1fr}}
-.card{background:var(--surf);border:1px solid var(--line);border-radius:14px;padding:18px 20px;transition:border-color .15s,transform .15s}
+.btn--primary{background:var(--btn);color:var(--btn-ink);border-color:var(--btn)}
+.nav-links a.btn--primary{color:var(--btn-ink)}
+.btn--primary:hover{background:var(--btn-hov);transform:translateY(-1px)}
+.nav-links a.btn--primary:hover{color:var(--btn-ink)}
+.btn--secondary{background:var(--surf);color:var(--ink);border:1px solid var(--line2);height:32px;padding:0 11px;font-size:12.5px}
+.btn--secondary:hover{border-color:var(--ink)}
+.btn--secondary.ok{border-color:var(--allow);color:var(--allow)}
+.hero{background:var(--bg);padding:56px 0 64px;border-bottom:1px solid var(--line)}
+.hero-eyebrow{font-size:13px;font-weight:500;color:var(--mut);margin:0 0 20px}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:48px;align-items:stretch}
+.hero-copy{display:flex;flex-direction:column;justify-content:space-between;padding:4px 0}
+h1{font-size:clamp(34px,3.6vw,48px);line-height:1.08;font-weight:700;letter-spacing:-.03em;margin:0 0 18px;max-width:16ch}
+.lead{font-size:17px;line-height:1.65;color:var(--mut);margin:0 0 24px;max-width:50ch}
+.hero-facts{display:flex;flex-wrap:wrap;gap:24px;padding-top:18px;border-top:1px solid var(--line);font-size:13.5px;color:var(--mut)}
+.hero-facts strong{color:var(--ink);font-weight:600}
+.connect-panel{background:var(--surf);border:1px solid var(--line2);border-radius:var(--r-lg);padding:28px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.panel-head h2{font-size:18px;font-weight:700;margin:0;letter-spacing:-.015em}
+.meta-note{font-size:12.5px;color:var(--mut);font-weight:500}
+.field-lbl{font-size:13px;font-weight:500;color:var(--mut);margin:0 0 8px}
+.url-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--code);border:1px solid var(--line);border-radius:var(--r-md);padding:8px 8px 8px 14px}
+.url-bar code{font-family:var(--mono);font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
+.code-box{position:relative;background:var(--code);border:1px solid var(--line);border-radius:var(--r-md);padding:13px 78px 13px 14px}
+.code-box pre{margin:0;font-family:var(--mono);font-size:12.5px;line-height:1.55;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+.code-box .btn--secondary{position:absolute;top:9px;right:9px}
+.flow-strip{margin-top:48px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.flow-col{padding:22px 24px;border-right:1px solid var(--line)}
+.flow-col:first-child{padding-left:0}
+.flow-col:last-child{border-right:0;padding-right:0}
+.flow-step{font-family:var(--mono);font-size:12px;color:var(--mut);margin-bottom:6px}
+.flow-col h3{font-size:16px;font-weight:700;margin:0 0 6px;letter-spacing:-.01em}
+.flow-col p{font-size:14px;line-height:1.5;color:var(--mut);margin:0}
+.verdicts{display:flex;flex-direction:column;gap:4px;margin-top:4px;font-size:13.5px}
+.verdicts div{display:flex;align-items:baseline;gap:10px}
+.v-lbl{font-family:var(--mono);font-size:12px;font-weight:700;min-width:78px}
+.v-allow{color:var(--allow)}.v-ask{color:var(--ask)}.v-block{color:var(--block)}
+.band-alt{background:var(--bg2);padding:64px 0;border-bottom:1px solid var(--line)}
+.sec-head{margin-bottom:28px}
+.sec-head h2{font-size:clamp(24px,2.4vw,30px);font-weight:700;letter-spacing:-.02em;margin:0 0 8px}
+.sec-head p{font-size:15.5px;color:var(--mut);margin:0;max-width:58ch}
+.sec-head code{font-family:var(--mono);font-size:13.5px;color:var(--ink);background:var(--surf);border:1px solid var(--line);padding:1px 6px;border-radius:5px}
+.setup-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:var(--r-lg);padding:24px;display:flex;flex-direction:column;gap:12px;min-width:0;transition:border-color .15s ease,transform .15s ease}
 .card:hover{border-color:var(--line2);transform:translateY(-2px)}
 .card.wide{grid-column:1/-1}
-.card p,.card li{color:var(--mut);margin:6px 0;font-size:14px}
-ol{margin:8px 0 0;padding-left:20px}
-li+li{margin-top:4px}
-.lbl{font-size:12px;font-weight:600;color:var(--mut);margin:12px 0 6px}
-.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
-@media(max-width:760px){.two{grid-template-columns:1fr}}
-.footer{margin-top:44px;padding-top:20px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;font-size:13px;color:var(--mut)}
-.footer a{color:var(--amb);text-decoration:none}
-.footer a:hover{text-decoration:underline}
+.card-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.card h3{font-size:17px;font-weight:700;margin:0;letter-spacing:-.01em}
+.card p,.card li{font-size:14.5px;line-height:1.55;color:var(--mut);margin:0}
+.card ol{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px}
+.card code:not(pre code){font-family:var(--mono);font-size:13px;color:var(--ink);background:var(--code);border:1px solid var(--line);padding:1px 5px;border-radius:4px}
+.band-main{background:var(--bg);padding:64px 0 48px}
+.two-col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.tool-list{font-family:var(--mono);font-size:13px;color:var(--ink);line-height:1.75}
+footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;font-size:13.5px;color:var(--mut)}
+.footer-links{display:flex;flex-wrap:wrap;align-items:center;gap:20px}
+.footer-links a{color:var(--ink);text-decoration:none;font-weight:500}
+.footer-links a:hover{text-decoration:underline}
+@media(max-width:900px){
+  .hero-grid,.setup-grid,.two-col,.flow-strip{grid-template-columns:1fr}
+  .flow-col{border-right:0;border-bottom:1px solid var(--line);padding:18px 0}
+  .flow-col:last-child{border-bottom:0}
+}
+@media(max-width:640px){
+  .wrap{padding-left:20px;padding-right:20px}
+  .nav-links a:not(.btn){display:none}
+  .hero,.band-alt,.band-main{padding:36px 0 44px}
+  .url-bar{flex-direction:column;align-items:stretch}
+}
 </style></head><body>
-<nav class="nav"><div class="nav-in">
+<a class="skip-link" href="#top">Skip to content</a>
+<header class="nav"><div class="wrap">
 <a class="brand" href="#top">
-<svg viewBox="0 0 512 512" width="38" height="38" aria-hidden="true">
-<rect width="512" height="512" rx="96" fill="#161E2E" stroke="#334155" stroke-width="14"/>
-<g transform="translate(30,30) scale(0.88)">
-<polygon points="256,40 443,148 356,288 256,144" fill="#CBD5E1"/>
-<polygon points="256,40 256,144 156,288 69,148" fill="#64748B"/>
-<polygon points="69,148 156,288 156,314 69,364" fill="#334155"/>
-<polygon points="443,148 443,364 356,314 356,288" fill="#1E293B"/>
-<polygon points="69,364 156,314 256,314 256,472" fill="#1E293B"/>
-<polygon points="443,364 256,472 256,314 356,314" fill="#334155"/>
-<polyline points="69,148 256,40 443,148" fill="none" stroke="#F59E0B" stroke-width="11" stroke-linejoin="round"/>
-<polygon points="256,144 356,314 156,314" fill="#0B0F17" stroke="#334155" stroke-width="4"/>
-<circle cx="256" cy="256" r="24" fill="#161E2E" stroke="#334155" stroke-width="4"/>
-<line x1="256" y1="234" x2="256" y2="176" stroke="#10B981" stroke-width="8" stroke-linecap="round"/>
-<circle cx="256" cy="170" r="8" fill="#0B0F17" stroke="#10B981" stroke-width="5"/>
-<line x1="237" y1="267" x2="188" y2="296" stroke="#F59E0B" stroke-width="8" stroke-linecap="round"/>
-<circle cx="182" cy="300" r="8" fill="#0B0F17" stroke="#F59E0B" stroke-width="5"/>
-<line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="8" stroke-linecap="round"/>
-<circle cx="330" cy="300" r="8" fill="#0B0F17" stroke="#EF4444" stroke-width="5"/>
+<svg viewBox="0 0 512 512" width="42" height="42" aria-label="VectoCheck logo">
+<rect width="512" height="512" rx="104" fill="#18181B" stroke="#52525B" stroke-width="18"/>
+<g transform="translate(8,8) scale(0.97)">
+<polygon points="256,40 443,148 356,288 256,144" fill="#E2E8F0"/>
+<polygon points="256,40 256,144 156,288 69,148" fill="#94A3B8"/>
+<polygon points="69,148 156,288 156,314 69,364" fill="#475569"/>
+<polygon points="443,148 443,364 356,314 356,288" fill="#334155"/>
+<polygon points="69,364 156,314 256,314 256,472" fill="#334155"/>
+<polygon points="443,364 256,472 256,314 356,314" fill="#475569"/>
+<polyline points="69,148 256,40 443,148" fill="none" stroke="#F59E0B" stroke-width="14" stroke-linejoin="round"/>
+<polygon points="256,144 356,314 156,314" fill="#0B0F17" stroke="#64748B" stroke-width="5"/>
+<circle cx="256" cy="256" r="24" fill="#161E2E" stroke="#64748B" stroke-width="5"/>
+<line x1="256" y1="234" x2="256" y2="176" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
+<circle cx="256" cy="170" r="9" fill="#0B0F17" stroke="#10B981" stroke-width="6"/>
+<line x1="237" y1="267" x2="188" y2="296" stroke="#F59E0B" stroke-width="10" stroke-linecap="round"/>
+<circle cx="182" cy="300" r="9" fill="#0B0F17" stroke="#F59E0B" stroke-width="6"/>
+<line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
+<circle cx="330" cy="300" r="9" fill="#0B0F17" stroke="#EF4444" stroke-width="6"/>
 </g></svg>
 <div class="brand-t"><strong>VectoCheck</strong><span>Safety Gate · Hosted MCP</span></div>
 </a>
-<div class="nav-links">
+<nav class="nav-links" aria-label="Primary">
 <a href="#connect">Quick Link</a>
 <a href="#clients">Tool Setup</a>
 <a href="#gateway">MCP Gateway</a>
-<a class="cta" href="https://github.com/robbendana/vectocheck">GitHub Repo -&gt;</a>
-</div>
-</div></nav>
+<a class="btn btn--primary" href="https://github.com/robbendana/vectocheck">GitHub Repo &rarr;</a>
+</nav>
+</div></header>
 
 <main id="top">
-<section class="hero-grid">
+<section class="hero"><div class="wrap">
+<p class="hero-eyebrow">Vecto Suite &middot; MIT Open Source &middot; Zero Dependencies</p>
+<div class="hero-grid">
+<div class="hero-copy">
 <div>
-<div class="eyebrow">Vecto Lineup · Zero Dependencies · MIT</div>
-<h1>Put an Allow / Ask / Block safety gate in front of any AI agent.</h1>
-<p class="lead">Telling an AI <i>"never refund over $500 without asking me"</i> in chat fails in long threads. VectoCheck checks clear rules before any tool call runs — <b>stateless, read-only, zero sign-in</b>.</p>
-
-<div class="box amb" id="connect">
-<div class="hd"><h2>Hosted Connector Link</h2><span class="tag">Streamable HTTP · Nothing Stored</span></div>
-<div class="row"><code class="urltxt live-url" id="u">__URL__</code><button class="btn primary" type="button" data-copy="u">Copy URL</button></div>
-<p class="lbl">1-sentence setup prompt (paste into Claude, ChatGPT, Codex, or Antigravity):</p>
-<div class="cmd-wrap"><pre><code id="prompt" class="tpl">Connect VectoCheck from https://github.com/robbendana/vectocheck (or __URL__ for zero-install hosted tools) and set it up for my coding tool following docs/SETUP.md.</code></pre><button class="btn" type="button" data-copy="prompt">Copy</button></div>
+<h1>Put an Allow, Ask, or Block safety gate in front of any AI agent.</h1>
+<p class="lead">Plain reminders inside a chat thread fade as conversations grow. VectoCheck checks clear rules before any tool call runs, without accounts or stored data.</p>
+</div>
+<div class="hero-facts">
+<span><strong>Stateless</strong> hosted endpoint</span>
+<span><strong>Read-only</strong> rule verification</span>
+<span><strong>Zero sign-in</strong> required</span>
 </div>
 </div>
-
-<aside class="sim" id="gate" aria-label="Interactive Safety Gate Demo">
-<div class="sim-head">
-<div><div style="font-weight:700;font-size:.96rem">Live Policy Decision Preview</div><div style="font-size:12px;color:var(--mut)">From built-in demo <code>gateway_demo/policy.air</code></div></div>
-<div class="sim-dots"><span class="dot g"></span><span class="dot a"></span><span class="dot r"></span></div>
+<aside class="connect-panel" id="connect">
+<div class="panel-head"><h2>Hosted MCP Connector</h2><span class="meta-note">Streamable HTTP</span></div>
+<div>
+<p class="field-lbl">Paste this URL into your coding tool:</p>
+<div class="url-bar"><code class="live-url" id="u">__URL__</code><button class="btn btn--primary" type="button" data-copy="u">Copy URL</button></div>
 </div>
-<div class="sim-list">
-<button class="sim-item active" type="button" data-v="allow" data-lbl="ALLOW" data-title="Teammate email goes straight through" data-msg="Recipient sam@acme.test matches the verified @acme.test workspace domain and stays within the session cap." data-log="sha256:9f4c...1a2e · policy.mail · verdict=ALLOW · prev=0000...0000"><span>Email teammate <code>sam@acme.test</code></span><span class="badge allow">ALLOW</span></button>
-<button class="sim-item" type="button" data-v="ask" data-lbl="ASK HUMAN" data-title="Outside recipient pauses for your OK" data-msg="External address stranger@evil.example leaves your domain, so VectoCheck holds the email until a person taps approve." data-log="sha256:4b81...7d03 · policy.mail · verdict=ASK_HUMAN · prev=9f4c...1a2e"><span>Email <code>stranger@evil.example</code></span><span class="badge ask">ASK HUMAN</span></button>
-<button class="sim-item" type="button" data-v="allow" data-lbl="ALLOW" data-title="Small payment within auto-limit" data-msg="$50 to acct-42 is in whole cents and inside the $100 autonomous cap." data-log="sha256:7c22...9e81 · policy.pay · verdict=ALLOW · prev=4b81...7d03"><span>Send $50 payment to <code>acct-42</code></span><span class="badge allow">ALLOW</span></button>
-<button class="sim-item" type="button" data-v="ask" data-lbl="ASK HUMAN" data-title="Medium payment holds for explicit sign-off" data-msg="$500 exceeds the $100 auto-limit and stays inside the $1,000 hard cap, so a human confirms amount and recipient first." data-log="sha256:2d90...6f14 · policy.pay · verdict=ASK_HUMAN · prev=7c22...9e81"><span>Send $500 payment to <code>acct-42</code></span><span class="badge ask">ASK HUMAN</span></button>
-<button class="sim-item" type="button" data-v="block" data-lbl="BLOCK" data-title="Over-limit or secret leak stopped cold" data-msg="$1,500 breaches the $1,000 hard cap (same for API keys or account deletion). Refused cleanly before any side effect." data-log="sha256:8e15...c490 · policy.pay · verdict=BLOCK · prev=2d90...6f14"><span>Pay $1,500 / leak API key / delete account</span><span class="badge block">BLOCK</span></button>
-</div>
-<div class="sim-out">
-<div class="sim-verdict"><span id="sim-badge" class="badge allow">ALLOW</span><span id="sim-title">Teammate email goes straight through</span></div>
-<p class="sim-reason" id="sim-msg">Recipient sam@acme.test matches the verified @acme.test workspace domain and stays within the session cap.</p>
-<div class="sim-audit" id="sim-log">sha256:9f4c...1a2e · policy.mail · verdict=ALLOW · prev=0000...0000</div>
+<div>
+<p class="field-lbl">Or paste this one-sentence setup prompt into your AI assistant:</p>
+<div class="code-box"><pre><code id="prompt" class="tpl">Connect VectoCheck from https://github.com/robbendana/vectocheck (or __URL__ for zero-install hosted tools) and set it up for my coding tool following docs/SETUP.md.</code></pre><button class="btn btn--secondary" type="button" data-copy="prompt">Copy</button></div>
 </div>
 </aside>
-</section>
-
-<div class="sec-title" id="clients">
-<h2>Connect Any Coding Tool in Seconds</h2>
-<p>Paste <code class="live-url">__URL__</code> into your favorite assistant — zero installation required.</p>
 </div>
 
-<div class="grid">
-<section class="card">
-<div class="hd"><h3>Claude (Web, Desktop &amp; Code)</h3><span class="tag">3 clicks or CLI</span></div>
-<ol>
-<li>In Claude web/desktop: open <b>Settings -&gt; Connectors -&gt; Add custom connector</b>.</li>
-<li>Name it <code>VectoCheck</code>, paste <code class="live-url">__URL__</code>, and click <b>Add</b>.</li>
-<li>Or add via terminal for Claude Code:</li>
-</ol>
-<div class="cmd-wrap"><pre><code id="claude-cmd" class="tpl">claude mcp add --transport http vectocheck __URL__ --scope user</code></pre><button class="btn" type="button" data-copy="claude-cmd">Copy</button></div>
-</section>
+<div class="flow-strip" aria-label="How VectoCheck works">
+<div class="flow-col">
+<div class="flow-step">01 &middot; INPUT</div>
+<h3>AI Agent Request</h3>
+<p>Your coding or workflow agent prepares to send an email, touch a file, or move money.</p>
+</div>
+<div class="flow-col">
+<div class="flow-step">02 &middot; CHECK</div>
+<h3>VectoCheck Gate</h3>
+<p>Deterministic contract rules evaluate the action before any side effect runs.</p>
+</div>
+<div class="flow-col">
+<div class="flow-step">03 &middot; VERDICT</div>
+<div class="verdicts">
+<div><span class="v-lbl v-allow">ALLOW</span><span>Runs automatically</span></div>
+<div><span class="v-lbl v-ask">ASK HUMAN</span><span>Pauses for approval</span></div>
+<div><span class="v-lbl v-block">BLOCK</span><span>Stops with plain reason</span></div>
+</div>
+</div>
+</div>
+</div></section>
 
-<section class="card">
-<div class="hd"><h3>ChatGPT (Web &amp; Desktop)</h3><span class="tag">Custom MCP App</span></div>
-<ol>
-<li>Open ChatGPT <b>Settings -&gt; Apps &amp; Connectors</b> (enable Developer mode if shown) -&gt; <b>Create</b>.</li>
-<li>Name it <code>VectoCheck</code>, paste <code class="live-url">__URL__</code> as the MCP Server URL, set Authentication to <b>None</b>, and save.</li>
-<li>Turn on <b>VectoCheck</b> in your chat tools menu and prompt in plain English.</li>
-</ol>
-</section>
+<section class="band-alt" id="clients"><div class="wrap">
+<div class="sec-head">
+<h2>Connect Any Coding Tool in Seconds</h2>
+<p>Point your coding harness to <code class="live-url">__URL__</code> using the exact config below.</p>
+</div>
+<div class="setup-grid">
+<article class="card">
+<div class="card-top"><h3>Claude Code, Web &amp; Desktop</h3><span class="meta-note">CLI or Connectors UI</span></div>
+<p>Run this in your terminal for Claude Code:</p>
+<div class="code-box"><pre><code id="claude-cmd" class="tpl">claude mcp add --transport http vectocheck __URL__ --scope user</code></pre><button class="btn btn--secondary" type="button" data-copy="claude-cmd">Copy</button></div>
+<p>In Claude Web or Desktop: open <b>Settings &rarr; Connectors &rarr; Add custom connector</b> and paste <code class="live-url">__URL__</code>.</p>
+</article>
 
-<section class="card">
-<div class="hd"><h3>OpenAI Codex (CLI &amp; App)</h3><span class="tag">1 command or TOML</span></div>
-<p>Add via Codex CLI:</p>
-<div class="cmd-wrap"><pre><code id="codex-cmd" class="tpl">codex mcp add vectocheck --url __URL__</code></pre><button class="btn" type="button" data-copy="codex-cmd">Copy</button></div>
-<p class="lbl">Or add to <code>~/.codex/config.toml</code>:</p>
-<div class="cmd-wrap"><pre><code id="codex-toml" class="tpl">[mcp_servers.vectocheck]
-url = "__URL__"</code></pre><button class="btn" type="button" data-copy="codex-toml">Copy</button></div>
-</section>
+<article class="card">
+<div class="card-top"><h3>OpenAI Codex (CLI &amp; App)</h3><span class="meta-note">1 command or TOML</span></div>
+<p>Run this command in your terminal:</p>
+<div class="code-box"><pre><code id="codex-cmd" class="tpl">codex mcp add vectocheck --url __URL__</code></pre><button class="btn btn--secondary" type="button" data-copy="codex-cmd">Copy</button></div>
+<p class="field-lbl">Or add directly to <code>~/.codex/config.toml</code>:</p>
+<div class="code-box"><pre><code id="codex-toml" class="tpl">[mcp_servers.vectocheck]
+url = "__URL__"</code></pre><button class="btn btn--secondary" type="button" data-copy="codex-toml">Copy</button></div>
+</article>
 
-<section class="card">
-<div class="hd"><h3>Google Antigravity (AGY)</h3><span class="tag">MCP config</span></div>
-<p>Add to <code>~/.gemini/config/mcp_config.json</code> and check under <b>MCP Servers</b>:</p>
-<div class="cmd-wrap"><pre><code id="agy-json" class="tpl">{
+<article class="card">
+<div class="card-top"><h3>Google Antigravity</h3><span class="meta-note">mcp_config.json</span></div>
+<p>Add to <code>~/.gemini/config/mcp_config.json</code> and verify under <b>MCP Servers</b>:</p>
+<div class="code-box"><pre><code id="agy-json" class="tpl">{
   "mcpServers": {
     "vectocheck": {
       "url": "__URL__"
     }
   }
-}</code></pre><button class="btn" type="button" data-copy="agy-json">Copy</button></div>
-</section>
+}</code></pre><button class="btn btn--secondary" type="button" data-copy="agy-json">Copy</button></div>
+</article>
 
-<section class="card wide">
-<div class="hd"><h3>Other MCP Coding Harnesses</h3><span class="tag">Cursor · Windsurf · Cline · VS Code · OpenCode</span></div>
-<p>Any coding agent supporting remote <b>Streamable HTTP</b> MCP servers connects directly to <code class="live-url">__URL__</code> with zero auth headers:</p>
-<div class="cmd-wrap"><pre><code id="other-json" class="tpl">{
+<article class="card">
+<div class="card-top"><h3>ChatGPT (Web &amp; Desktop)</h3><span class="meta-note">Custom MCP App</span></div>
+<ol>
+<li>Open <b>Settings &rarr; Apps &amp; Connectors</b> (enable Developer mode if shown) and click <b>Create</b>.</li>
+<li>Name it <code>VectoCheck</code>, paste <code class="live-url">__URL__</code>, set Authentication to <b>None</b>, and save.</li>
+<li>Switch on <b>VectoCheck</b> inside your chat tools menu.</li>
+</ol>
+</article>
+
+<article class="card wide">
+<div class="card-top"><h3>Cursor, Windsurf, Cline, VS Code &amp; OpenCode</h3><span class="meta-note">Standard Streamable HTTP</span></div>
+<p>Any MCP-compatible editor or coding harness connects to <code class="live-url">__URL__</code> with zero auth headers:</p>
+<div class="code-box"><pre><code id="other-json" class="tpl">{
   "mcpServers": {
     "vectocheck": {
       "type": "http",
       "url": "__URL__"
     }
   }
-}</code></pre><button class="btn" type="button" data-copy="other-json">Copy</button></div>
-</section>
+}</code></pre><button class="btn btn--secondary" type="button" data-copy="other-json">Copy</button></div>
+</article>
 </div>
+</div></section>
 
-<div class="sec-title" id="gateway">
+<section class="band-main" id="gateway"><div class="wrap">
+<div class="sec-head">
 <h2>Where to Get the MCP Gateway &amp; Tools</h2>
-<p>Choose zero-install hosted rule checks right here, or run the live Allow / Ask / Block MCP proxy in front of real servers.</p>
+<p>Use the zero-install hosted connector above, or run the live safety proxy locally in front of real servers.</p>
 </div>
-
-<div class="two">
-<section class="card">
-<div class="hd"><h3>Hosted Read-Only Tools (This Endpoint)</h3><span class="tag live-url">__URL__</span></div>
-<p>Gives any connected AI 12 stateless checking tools: <code>triage</code>, <code>scan</code>, <code>guide</code>, <code>verify</code>, <code>explain</code>, <code>test</code>, <code>mutate</code>, <code>corpus</code>, <code>confirm</code>, <code>export_tests</code>, <code>adapters</code>, and <code>report</code>. No files stored, zero side effects.</p>
-</section>
-
-<section class="card">
-<div class="hd"><h3>Full MCP Safety Gateway (Local or /mcp)</h3><span class="tag">/mcp &amp; CLI</span></div>
-<p>Intercepts real MCP tool calls (email, payments, DBs, GitHub) with verified <code>.air</code> policies and hash-chained logs. Clone <a href="https://github.com/robbendana/vectocheck">robbendana/vectocheck</a> and run locally (Python 3.11+, zero packages), or set <code>VECTOCHECK_GATEWAY_TOKENS</code> in Vercel for <code>/mcp</code>:</p>
-<div class="cmd-wrap"><pre><code id="gw-cmd">bin/vectocheck gateway run tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json</code></pre><button class="btn" type="button" data-copy="gw-cmd">Copy</button></div>
-</section>
+<div class="two-col">
+<article class="card">
+<div class="card-top"><h3>Hosted Read-Only Tools</h3><span class="meta-note live-url">__URL__</span></div>
+<p>12 stateless checking tools available immediately with no local setup and nothing stored:</p>
+<div class="tool-list">triage &middot; scan &middot; guide &middot; verify &middot; explain &middot; test &middot; mutate &middot; corpus &middot; confirm &middot; export_tests &middot; adapters &middot; report</div>
+</article>
+<article class="card">
+<div class="card-top"><h3>Full MCP Safety Gateway</h3><span class="meta-note">Local CLI or /mcp</span></div>
+<p>Checks real MCP tool calls (email, payments, databases, GitHub) against verified policies before running. Requires Python 3.11+ with zero external packages:</p>
+<div class="code-box"><pre><code id="gw-cmd">bin/vectocheck gateway run tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json</code></pre><button class="btn btn--secondary" type="button" data-copy="gw-cmd">Copy</button></div>
+</article>
 </div>
-
-<footer class="footer">
-<span><b>VectoCheck</b> v__VERSION__ · Stateless MCP Checker · Open-Source Vecto Lineup (<b>VectoBots</b> · <b>VectoSpec</b> · <b>VectoCheck</b>) · MIT © 2026 Roberto J. Bendana</span>
-<span><a href="https://github.com/robbendana/vectocheck">GitHub</a> · <a href="https://github.com/robbendana/vectocheck/blob/main/docs/SETUP.md">Setup Guide</a> · <a href="https://github.com/robbendana/vectocheck/blob/main/docs/GATEWAY.md">Gateway Docs</a> · <a href="https://github.com/robbendana/vectocheck/blob/main/BRAND.md">Brand Kit</a></span>
+<footer>
+<span>VectoCheck v__VERSION__ &middot; MIT Open Source &middot; Part of The Vecto Suite (VectoSpec &middot; VectoCheck &middot; VectoBots)</span>
+<div class="footer-links">
+<a href="https://github.com/robbendana/vectocheck">GitHub Repo</a>
+<a href="https://github.com/robbendana/vectocheck/blob/main/docs/SETUP.md">Setup Guide</a>
+<a href="https://github.com/robbendana/vectocheck/blob/main/docs/GATEWAY.md">Gateway Docs</a>
+<a href="https://github.com/robbendana/vectocheck/blob/main/BRAND.md">Brand Kit</a>
+</div>
 </footer>
+</div></section>
 </main><script>
 (function(){
 var live=location.origin+(location.pathname==='/'?'':location.pathname);
@@ -745,18 +778,6 @@ navigator.clipboard.writeText(t.textContent).then(function(){
 var old=btn.textContent;btn.textContent='Copied';btn.classList.add('ok');
 setTimeout(function(){btn.textContent=old;btn.classList.remove('ok');},1400);
 });
-});
-});
-var sb=document.getElementById('sim-badge'),st=document.getElementById('sim-title'),sm=document.getElementById('sim-msg'),sl=document.getElementById('sim-log');
-document.querySelectorAll('.sim-item').forEach(function(item){
-item.addEventListener('click',function(){
-document.querySelectorAll('.sim-item').forEach(function(x){x.classList.remove('active');});
-item.classList.add('active');
-sb.className='badge '+item.getAttribute('data-v');
-sb.textContent=item.getAttribute('data-lbl');
-st.textContent=item.getAttribute('data-title');
-sm.textContent=item.getAttribute('data-msg');
-sl.textContent=item.getAttribute('data-log');
 });
 });
 })();

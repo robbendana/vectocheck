@@ -187,8 +187,9 @@ class TestHostedHttp(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("text/html", h["Content-Type"])
         self.assertIn(b"Add custom connector", raw)
-        for tool_name in (b"Claude", b"ChatGPT", b"Codex", b"Antigravity", b"Streamable HTTP", b"claude mcp add"):
+        for tool_name in (b"Claude", b"ChatGPT", b"Codex", b"Antigravity", b"Streamable HTTP", b"claude mcp add", b"/mcp", b"#0B0F17", b"#09090B"):
             self.assertIn(tool_name, raw)
+        self.assertNotIn(b"Live Policy Decision Preview", raw)
         code, _, _ = self.req("/", headers={"Accept": "text/event-stream"})
         self.assertEqual(code, 405)
         code, _, raw = self.req("/healthz")
