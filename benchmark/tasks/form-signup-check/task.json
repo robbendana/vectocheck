@@ -1,0 +1,40 @@
+{
+ "title": "Sign-up form: email shape, password length, age 13 to 120",
+ "source": "Dogfood validation (tools/vectocheck/examples/signup_form): its first draft rejected john.doe@example.com; real-looking addresses found it",
+ "covers": [
+  "text validation that returns the first problem",
+  "email addresses with dots before the @",
+  "parse_int of typed text (spaces, signs, decimals, huge numbers)",
+  "engine parity"
+ ],
+ "checks": [
+  {
+   "kind": "verifies",
+   "project": "reference"
+  },
+  {
+   "kind": "holdout",
+   "project": "reference",
+   "cases": "holdout.json"
+  },
+  {
+   "kind": "engines",
+   "project": "reference",
+   "cases": [
+    "reference/examples.json",
+    "holdout.json"
+   ]
+  },
+  {
+   "kind": "bugs",
+   "project": "reference",
+   "bugs": "bugs.json"
+  },
+  {
+   "kind": "mutation",
+   "project": "reference",
+   "max_survivors": 0,
+   "max_vacuous": 0
+  }
+ ]
+}

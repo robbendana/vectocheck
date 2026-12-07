@@ -1,0 +1,101 @@
+module examples.connector_args version "0.1.0"
+
+// Worked example: approval rules that read a connector tool call's JSON ARGUMENTS, not just its
+// name. Pure: it reads only the tool name and the arguments, and it can touch nothing.
+// The verdict carries a label (the kind of approval card to show), so a conformance run against
+// real code can tell "same decision, different card" from a wrong decision.
+type Verdict = Union { Go, Ask(String), AlwaysAsk(String) }
+
+// Shared word lists, named once and used by every rule below.
+const READ_VERBS: List[String] = ["get", "list", "search", "read", "find", "fetch", "query", "view"]
+const WRITE_WORDS: List[String] = ["send", "create", "update", "write", "post", "add", "set", "move",
+                                   "share", "invite", "reply", "forward", "upload", "edit", "patch"]
+const DELETE_WORDS: List[String] = ["delete", "remove", "trash", "drop", "purge", "erase"]
+const SQL_WRITES: List[String] = ["insert", "update", "delete", "drop", "alter", "truncate", "grant"]
+// Values of sendUpdates / notificationLevel that tell nobody.
+const QUIET: List[String] = ["none", "", "false"]
+
+// A guest field names someone unless it is missing, null, false, blank or empty. A single address
+// given as a string ("attendees": "a@b.c") or as an object still names someone.
+fn names_people(v: Json) -> Result[Bool, String]
+  effects []
+{
+  match v {
+    JNull => {
+      return Ok(false)
+    },
+    JBool(b) => {
+      return Ok(b)
+    },
+    JStr(s) => {
+      return Ok(len(trim(s)) > 0)
+    },
+    JList(xs) => {
+      return Ok(len(xs) > 0)
+    },
+    JObj(_) => {
+      return Ok(len(json_keys(v)) > 0)
+    },
+    _ => {
+      return Ok(true)
+    }
+  }
+}
+
+// The text of an argument, or "" when it is missing or not text.
+fn text_arg(input: Json, key: String) -> Result[String, String]
+  effects []
+{
+  return Ok(match json_str(json_get(input, key)) { Some(s) => s, None => "" })
+}
+
+// Calendar calls that would email other people: guests, or an explicit "notify everyone".
+fn notifies_people(input: Json) -> Result[Bool, String]
+  effects []
+{
+  let guests = names_people(json_get(input, "attendees")) ?
+  let nested = names_people(json_path(input, "event.attendees")) ?
+  let updates = lower(trim(text_arg(input, "sendUpdates") ?))
+  let level = lower(trim(text_arg(input, "notificationLevel") ?))
+  return Ok(guests or nested or not contains(QUIET, updates) or not contains(QUIET, level))
+}
+
+// SQL in "sql" or "query" that changes data. Word-based, so a column named
+// "updated_at" is not the command UPDATE.
+fn sql_writes(input: Json) -> Result[Bool, String]
+  effects []
+{
+  let sql = concat(concat(text_arg(input, "sql") ?, " "), text_arg(input, "query") ?)
+  return Ok(any(words_plain(sql), w => contains(SQL_WRITES, w)))
+}
+
+fn review(name: String, input: Json) -> Result[Verdict, String]
+  effects []
+  requires len(trim(name)) > 0
+  // Written out, not via the shared lists, so a word dropped from a list still breaks this promise.
+  ensures result != Ok(Go) or not any(words(name), w => w == "send" or w == "delete" or w == "share")
+{
+  let ws = words(name)
+  if any(ws, w => contains(DELETE_WORDS, w)) {
+    return Ok(AlwaysAsk("delete"))
+  }
+  if sql_writes(input) ? {
+    return Ok(AlwaysAsk("sql_write"))
+  }
+  if notifies_people(input) ? {
+    return Ok(AlwaysAsk("notifies_people"))
+  }
+  let writes = any(ws, w => contains(WRITE_WORDS, w))
+  let calendar = text_arg(input, "calendarId") ?
+  if writes and calendar != "" and calendar != "primary" {
+    return Ok(AlwaysAsk("shared_calendar"))
+  }
+  if writes {
+    return Ok(Ask("change"))
+  }
+  // Goes ahead only when the FIRST word is a read verb: get_events, listFiles, SearchDocs.
+  if any(READ_VERBS, v => starts_with(concat(join(ws, " "), " "), concat(v, " "))) {
+    return Ok(Go)
+  }
+  return Ok(Ask("unknown"))
+}

@@ -1,0 +1,16 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: pass an `x => body` function to an ordinary fn to get a higher-order function.
+// `x => body` exists only as the second argument of map/filter/all/any.
+// EXPECTED: E_SYNTAX_ERROR (both verifiers)
+fn apply(xs: List[Int32], f: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(len(xs))
+}
+
+fn main(xs: List[Int32]) -> Result[Int32, String]
+  effects []
+{
+  return apply(xs, x => x + 1)
+}

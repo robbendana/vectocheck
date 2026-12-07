@@ -1,0 +1,30 @@
+module app.invoice version "0.1.0"
+
+// Invoice total in cents: quantity x price, percent discount, then tax in basis points (1/100 of a
+// percent), rounded half up. Pure arithmetic, nothing outside the app is touched.
+// The limits keep every step inside Int32: at most $10,000.00 each and 1,000 items, so a subtotal is
+// at most $10,000,000.00. Percent and tax are worked out on the hundreds and the rest separately so
+// the middle of the sum never overflows.
+
+type Cents = Int32 where self >= 0 and self <= 1000000
+type Qty = Int32 where self >= 1 and self <= 1000
+type Percent = Int32 where self >= 0 and self <= 100
+type BasisPoints = Int32 where self >= 0 and self <= 10000
+
+type Totals = Record { subtotal: Int32, discount: Int32, tax: Int32, total: Int32 }
+
+fn invoice_total(unit_price: Cents, qty: Qty, discount_pct: Percent, tax_bp: BasisPoints) -> Result[Totals, String]
+  effects []
+  ensures match result {
+    Ok(t) => (t.total == t.subtotal - t.discount + t.tax) and (t.discount <= t.subtotal) and (t.tax >= 0),
+    _ => true
+  }
+{
+  let subtotal = unit_price * qty
+  // floor(subtotal * pct / 100) without a huge middle number
+  let discount = div(subtotal, 100) ? * discount_pct + div(mod(subtotal, 100) ? * discount_pct, 100) ?
+  let taxable = subtotal - discount
+  // floor((taxable * bp + 5000) / 10000): half a cent rounds up
+  let tax = div(taxable, 10000) ? * tax_bp + div(mod(taxable, 10000) ? * tax_bp + 5000, 10000) ?
+  return Ok(Totals { subtotal: subtotal, discount: discount, tax: tax, total: taxable + tax })
+}

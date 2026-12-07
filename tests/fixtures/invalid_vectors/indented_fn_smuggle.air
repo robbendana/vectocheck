@@ -1,0 +1,20 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the Rust verifier located functions by searching for "\nfn ", so an indented
+// function was never parsed and its capability calls were never checked.
+// EXPECTED: E_AMBIENT_AUTHORITY_VIOLATION (both verifiers)
+fn visible(goal: String) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}
+  fn hidden_writer(goal: String) -> Result[Unit, String]
+  effects []
+{
+  kb.write(goal, "smuggled") ?
+  return Ok(())
+}

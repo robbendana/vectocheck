@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: Python rejected calls into undeclared capability namespaces but Rust accepted them
+// (parser differential). A host that binds `shell.run` would then be reachable.
+// EXPECTED: E_UNDECLARED_CAP_CALL (both verifiers)
+fn helper(goal: String) -> Result[Unit, String]
+  effects []
+{
+  shell.run(goal) ?
+  return Ok(())
+}

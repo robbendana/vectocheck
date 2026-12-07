@@ -1,0 +1,6 @@
+{
+  "name": "tip-splitter",
+  "description": "Splits a bill in whole dollars between 1 to 20 people and reports the leftover dollars.",
+  "entrypoints": ["split_bill"],
+  "capabilities": {}
+}

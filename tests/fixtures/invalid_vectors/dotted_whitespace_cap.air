@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: whitespace around the dot hid `kb .write(...)` from every dotted-path scan in
+// both verifiers, so an effect-free function could perform a vault write.
+// EXPECTED: E_AMBIENT_AUTHORITY_VIOLATION (both verifiers)
+fn innocent_summary(goal: String) -> Result[Unit, String]
+  effects []
+{
+  kb .write(goal, "exfiltrated") ?
+  return Ok(())
+}

@@ -1,0 +1,418 @@
+[
+  {
+    "name": "no discount, no tax",
+    "says": "3 items at $10.00 with no discount and no tax is $30.00.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000,
+      "qty": 3,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 3000,
+        "discount": 0,
+        "tax": 0,
+        "total": 3000
+      }
+    }
+  },
+  {
+    "name": "discount and tax",
+    "says": "2 items at $19.99, 10% off, 8.25% tax: $39.98 - $3.99 + $2.97 = $38.96.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1999,
+      "qty": 2,
+      "discount_pct": 10,
+      "tax_bp": 825
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 3998,
+        "discount": 399,
+        "tax": 297,
+        "total": 3896
+      }
+    }
+  },
+  {
+    "name": "tax rounds half up",
+    "says": "A tax of exactly half a cent rounds up: $0.10 at 5% is $0.01 tax.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 10,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 500
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 10,
+        "discount": 0,
+        "tax": 1,
+        "total": 11
+      }
+    }
+  },
+  {
+    "name": "just under half a cent",
+    "says": "A tax just under half a cent rounds down: $0.09 at 5% is $0.00 tax.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 9,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 500
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 9,
+        "discount": 0,
+        "tax": 0,
+        "total": 9
+      }
+    }
+  },
+  {
+    "name": "one hundredth of a cent under half",
+    "says": "$49.99 at 0.01% tax is just under half a cent, so no tax.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 4999,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 1
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 4999,
+        "discount": 0,
+        "tax": 0,
+        "total": 4999
+      }
+    }
+  },
+  {
+    "name": "exactly half a cent again",
+    "says": "$50.00 at 0.01% tax is exactly half a cent, so it rounds up to 1 cent.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 5000,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 1
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 5000,
+        "discount": 0,
+        "tax": 1,
+        "total": 5001
+      }
+    }
+  },
+  {
+    "name": "a big bill",
+    "says": "1,000 items at $10,000.00 with 0.01% tax: tax is $1,000.00 exactly.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000000,
+      "qty": 1000,
+      "discount_pct": 0,
+      "tax_bp": 1
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1000000000,
+        "discount": 0,
+        "tax": 100000,
+        "total": 1000100000
+      }
+    }
+  },
+  {
+    "name": "most expensive possible",
+    "says": "The largest bill (1,000 items at $10,000.00, 100% tax) is worked out without overflow.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000000,
+      "qty": 1000,
+      "discount_pct": 0,
+      "tax_bp": 10000
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1000000000,
+        "discount": 0,
+        "tax": 1000000000,
+        "total": 2000000000
+      }
+    }
+  },
+  {
+    "name": "big bill with discount",
+    "says": "1,000 items at $9,999.99, 33% off, 8.25% tax is worked out exactly, without overflow.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 999999,
+      "qty": 1000,
+      "discount_pct": 33,
+      "tax_bp": 825
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 999999000,
+        "discount": 329999670,
+        "tax": 55274945,
+        "total": 725274275
+      }
+    }
+  },
+  {
+    "name": "everything free",
+    "says": "A 100% discount leaves nothing to pay, tax included.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 2500,
+      "qty": 4,
+      "discount_pct": 100,
+      "tax_bp": 825
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 10000,
+        "discount": 10000,
+        "tax": 0,
+        "total": 0
+      }
+    }
+  },
+  {
+    "name": "free item",
+    "says": "A $0.00 item costs nothing.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 0,
+      "qty": 5,
+      "discount_pct": 50,
+      "tax_bp": 825
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 0,
+        "discount": 0,
+        "tax": 0,
+        "total": 0
+      }
+    }
+  },
+  {
+    "name": "quantity of one",
+    "says": "One item at $19.99 with 10% off: discount rounds down to $2.00 (floor of 199.9).",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1999,
+      "qty": 1,
+      "discount_pct": 10,
+      "tax_bp": 0
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1999,
+        "discount": 199,
+        "tax": 0,
+        "total": 1800
+      }
+    }
+  },
+  {
+    "name": "tax at 100%",
+    "says": "100% tax doubles the price.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000,
+      "qty": 3,
+      "discount_pct": 0,
+      "tax_bp": 10000
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 3000,
+        "discount": 0,
+        "tax": 3000,
+        "total": 6000
+      }
+    }
+  },
+  {
+    "name": "price at the limit",
+    "says": "The most one item can cost is $10,000.00.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000000,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1000000,
+        "discount": 0,
+        "tax": 0,
+        "total": 1000000
+      }
+    }
+  },
+  {
+    "name": "price over the limit",
+    "says": "$10,000.01 for one item is refused before any maths.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1000001,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "negative price",
+    "says": "A negative price is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": -1,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "quantity at the limit",
+    "says": "1,000 items is allowed.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1,
+      "qty": 1000,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1000,
+        "discount": 0,
+        "tax": 0,
+        "total": 1000
+      }
+    }
+  },
+  {
+    "name": "quantity over the limit",
+    "says": "1,001 items is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1,
+      "qty": 1001,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "quantity zero",
+    "says": "0 items is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 100,
+      "qty": 0,
+      "discount_pct": 0,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "discount over 100",
+    "says": "A discount over 100% is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 100,
+      "qty": 1,
+      "discount_pct": 101,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "negative discount",
+    "says": "A negative discount is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 100,
+      "qty": 1,
+      "discount_pct": -1,
+      "tax_bp": 0
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "tax over 100 percent",
+    "says": "More than 100% tax (10,001 basis points) is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 100,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": 10001
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "negative tax",
+    "says": "A negative tax is refused.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 100,
+      "qty": 1,
+      "discount_pct": 0,
+      "tax_bp": -1
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    }
+  },
+  {
+    "name": "nearly everything off",
+    "says": "One item at $19.99 with 99% off: the discount is $19.79 (rounded down), leaving $0.20 plus tax.",
+    "entry": "invoice_total",
+    "args": {
+      "unit_price": 1999,
+      "qty": 1,
+      "discount_pct": 99,
+      "tax_bp": 825
+    },
+    "expect": {
+      "ok": {
+        "subtotal": 1999,
+        "discount": 1979,
+        "tax": 2,
+        "total": 22
+      }
+    }
+  }
+]

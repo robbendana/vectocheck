@@ -1,0 +1,39 @@
+{
+  "title": "Tip splitter: arithmetic on text people type",
+  "source": "Dogfood project built in Claude Code with the plugin (tools/vectocheck/examples/tip_splitter)",
+  "covers": [
+    "text-to-number parsing (cents, dollar signs, commas, overflow)",
+    "division and remainder at the Int32 limit",
+    "refinement errors before any code runs",
+    "engine parity"
+  ],
+  "checks": [
+    {
+      "kind": "verifies",
+      "project": "reference"
+    },
+    {
+      "kind": "holdout",
+      "project": "reference",
+      "cases": "holdout.json"
+    },
+    {
+      "kind": "engines",
+      "project": "reference",
+      "cases": [
+        "reference/examples.json",
+        "holdout.json"
+      ]
+    },
+    {
+      "kind": "bugs",
+      "project": "reference",
+      "bugs": "bugs.json"
+    },
+    {
+      "kind": "mutation",
+      "project": "reference",
+      "max_survivors": 1
+    }
+  ]
+}

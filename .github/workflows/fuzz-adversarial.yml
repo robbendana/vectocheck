@@ -1,0 +1,27 @@
+name: fuzz-adversarial
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly, Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz-adversarial:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: End-to-end red-team suite and 250-iteration (1,250-probe) property fuzzer
+        working-directory: tests/redteam
+        env:
+          PYTHONPATH: ${{ github.workspace }}/verifiers/python:${{ github.workspace }}/runtimes/python:${{ github.workspace }}/inspector/dashboard:.
+        run: python3 -m unittest discover -s tests -v

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+target/
+*.jsonl
+*.jsonl.head
+tools/vectocheck/examples/*/.vectocheck/
+tools/vectocheck/examples/*/.vectocheck-gateway/
+.vercel/

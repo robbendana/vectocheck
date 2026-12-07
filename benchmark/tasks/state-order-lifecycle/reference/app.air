@@ -1,0 +1,57 @@
+module app.orders version "0.1.0"
+
+// Order lifecycle: which step an order may move to next. Pure rules, nothing outside the app is touched.
+
+type Outcome = Union {
+  Moved(String),        // the new state
+  NotAllowed(String)    // why not
+}
+
+fn known_state(s: String) -> Result[Bool, String]
+  effects []
+{
+  return Ok(contains(["cart", "paid", "packed", "shipped", "delivered", "cancelled", "refunded"], s))
+}
+
+fn step(state: String, event: String) -> Result[Outcome, String]
+  effects []
+{
+  if state == "cart" and event == "pay" {
+    return Ok(Moved("paid"))
+  }
+  if state == "cart" and event == "cancel" {
+    return Ok(Moved("cancelled"))
+  }
+  if state == "paid" and event == "pack" {
+    return Ok(Moved("packed"))
+  }
+  if state == "paid" and event == "cancel" {
+    return Ok(Moved("refunded"))
+  }
+  if state == "packed" and event == "ship" {
+    return Ok(Moved("shipped"))
+  }
+  if state == "shipped" and event == "deliver" {
+    return Ok(Moved("delivered"))
+  }
+  if state == "delivered" and event == "return" {
+    return Ok(Moved("refunded"))
+  }
+  return Ok(NotAllowed(concat(concat("an order that is ", state), concat(" cannot ", event))))
+}
+
+fn next_state(state: String, event: String) -> Result[Outcome, String]
+  effects []
+  ensures match result {
+    Ok(Moved(s)) => contains(["paid", "packed", "shipped", "delivered", "cancelled", "refunded"], s),
+    _ => true
+  }
+{
+  let s = lower(trim(state))
+  let e = lower(trim(event))
+  let known = known_state(s) ?
+  if not known {
+    return Ok(NotAllowed(concat("unknown state ", s)))
+  }
+  return step(s, e)
+}

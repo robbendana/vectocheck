@@ -1,0 +1,209 @@
+[
+ {
+  "table": "real bills typed by people",
+  "says": "bill {bill_text} split {people} ways gives {expect}",
+  "entry": "split_bill",
+  "columns": [
+   "bill_text",
+   "people",
+   "expect"
+  ],
+  "rows": [
+   [
+    " 120 ",
+    4,
+    {
+     "ok": {
+      "tag": "Split",
+      "args": [
+       30,
+       0
+      ]
+     }
+    }
+   ],
+   [
+    "7",
+    3,
+    {
+     "ok": {
+      "tag": "Split",
+      "args": [
+       2,
+       1
+      ]
+     }
+    }
+   ],
+   [
+    "1",
+    20,
+    {
+     "ok": {
+      "tag": "Split",
+      "args": [
+       0,
+       1
+      ]
+     }
+    }
+   ],
+   [
+    "100",
+    1,
+    {
+     "ok": {
+      "tag": "Split",
+      "args": [
+       100,
+       0
+      ]
+     }
+    }
+   ],
+   [
+    "2147483647",
+    20,
+    {
+     "ok": {
+      "tag": "Split",
+      "args": [
+       107374182,
+       7
+      ]
+     }
+    }
+   ],
+   [
+    "120.50",
+    4,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "$120",
+    4,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "1,200",
+    4,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "0",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "-5",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "twelve",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "2147483648",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ],
+   [
+    "99999999999999999999",
+    2,
+    {
+     "ok": {
+      "tag": "Rejected",
+      "args": [
+       "the bill must be a whole number of dollars, 1 or more"
+      ]
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "name": "21 people is refused before anything runs",
+  "entry": "split_bill",
+  "args": {
+   "bill_text": "100",
+   "people": 21
+  },
+  "expect": {
+   "err_contains": "People"
+  }
+ },
+ {
+  "name": "nobody to split with is refused",
+  "entry": "split_bill",
+  "args": {
+   "bill_text": "100",
+   "people": 0
+  },
+  "expect": {
+   "err_contains": "People"
+  }
+ }
+]

@@ -1,0 +1,52 @@
+{
+  "name": "launch-rsvp",
+  "description": "RSVPs for the launch party: 50 spots including guests, then a waitlist; one sign-up per email.",
+  "entrypoints": [
+    "rsvp",
+    "spots_left"
+  ],
+  "capabilities": {
+    "guests.find": {
+      "adapter": "kv.get",
+      "config": {
+        "namespace": "guests",
+        "max_calls": 1
+      }
+    },
+    "guests.add": {
+      "adapter": "kv.put",
+      "config": {
+        "namespace": "guests",
+        "max_calls": 3
+      }
+    },
+    "guests.all": {
+      "adapter": "kv.keys",
+      "config": {
+        "namespace": "guests",
+        "max_calls": 1
+      }
+    },
+    "waitlist.find": {
+      "adapter": "kv.get",
+      "config": {
+        "namespace": "waitlist",
+        "max_calls": 1
+      }
+    },
+    "waitlist.add": {
+      "adapter": "kv.put",
+      "config": {
+        "namespace": "waitlist",
+        "max_calls": 1
+      }
+    },
+    "waitlist.all": {
+      "adapter": "kv.keys",
+      "config": {
+        "namespace": "waitlist",
+        "max_calls": 1
+      }
+    }
+  }
+}

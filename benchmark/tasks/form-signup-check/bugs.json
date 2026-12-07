@@ -1,0 +1,38 @@
+[
+ {
+  "id": "password-7",
+  "what": "Accepts 7-character passwords.",
+  "find": "if len(password) < 8 {",
+  "replace": "if len(password) < 7 {"
+ },
+ {
+  "id": "age-12",
+  "what": "Lets 12-year-olds in.",
+  "find": "if age < 13 {",
+  "replace": "if age < 12 {"
+ },
+ {
+  "id": "age-121",
+  "what": "Lets 121 through.",
+  "find": "if age > 120 {",
+  "replace": "if age > 121 {"
+ },
+ {
+  "id": "no-trim",
+  "what": "Does not trim the typed age.",
+  "find": "parse_int(trim(age_text))",
+  "replace": "parse_int(age_text)"
+ },
+ {
+  "id": "password-is-email",
+  "what": "Allows the email as the password.",
+  "find": "if lower(password) == clean {",
+  "replace": "if lower(password) == \"\" {"
+ },
+ {
+  "id": "two-ats",
+  "what": "Allows two @ signs.",
+  "find": "len(split(email, \"@\")) == 2 and ",
+  "replace": ""
+ }
+]

@@ -1,0 +1,10 @@
+{
+  "exports": [
+    {
+      "language": "json",
+      "out": "native",
+      "calls": "observed",
+      "errors": "text"
+    }
+  ]
+}

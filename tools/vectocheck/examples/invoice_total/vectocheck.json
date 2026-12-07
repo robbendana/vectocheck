@@ -1,0 +1,6 @@
+{
+  "name": "invoice-total",
+  "description": "Invoice total in cents with a percent discount and tax in basis points, rounded half up.",
+  "entrypoints": ["invoice_total"],
+  "capabilities": {}
+}

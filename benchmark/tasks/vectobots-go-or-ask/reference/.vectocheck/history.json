@@ -1,0 +1,293 @@
+{
+ "previous": null,
+ "current": {
+  "contract_sha256": "5411cf44376d4d09d991d31663f7ff68bb9bdce35343cc6affe1ecb89c83c07f",
+  "promises": {
+   "every word in the shared lists (go or ask only) [row 1]": {
+    "says": "get_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 2]": {
+    "says": "list_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 3]": {
+    "says": "search_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 4]": {
+    "says": "read_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 5]": {
+    "says": "find_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 6]": {
+    "says": "fetch_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 7]": {
+    "says": "query_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 8]": {
+    "says": "view_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 9]": {
+    "says": "show_items: {\"ok_kind\": \"Go\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 10]": {
+    "says": "delete_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 11]": {
+    "says": "remove_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 12]": {
+    "says": "trash_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 13]": {
+    "says": "drop_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 14]": {
+    "says": "purge_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 15]": {
+    "says": "erase_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 16]": {
+    "says": "wipe_item: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 17]": {
+    "says": "checkout_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 18]": {
+    "says": "pay_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 19]": {
+    "says": "payment_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 20]": {
+    "says": "purchase_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 21]": {
+    "says": "buy_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 22]": {
+    "says": "charge_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 23]": {
+    "says": "refund_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 24]": {
+    "says": "subscribe_order: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 25]": {
+    "says": "share_doc: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 26]": {
+    "says": "publish_doc: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 27]": {
+    "says": "public_doc: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 28]": {
+    "says": "send_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 29]": {
+    "says": "forward_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 30]": {
+    "says": "reply_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 31]": {
+    "says": "email_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 32]": {
+    "says": "post_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 33]": {
+    "says": "invite_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 34]": {
+    "says": "notify_message: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 35]": {
+    "says": "get_and_create: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 36]": {
+    "says": "get_and_update: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 37]": {
+    "says": "get_and_write: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 38]": {
+    "says": "get_and_add: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 39]": {
+    "says": "get_and_set: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 40]": {
+    "says": "get_and_move: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 41]": {
+    "says": "get_and_edit: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 42]": {
+    "says": "get_and_insert: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 43]": {
+    "says": "get_and_upload: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 44]": {
+    "says": "get_and_rename: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 45]": {
+    "says": "get_and_merge: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 46]": {
+    "says": "get_and_submit: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 47]": {
+    "says": "get_and_label: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 48]": {
+    "says": "get_and_unlabel: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "every word in the shared lists (go or ask only) [row 49]": {
+    "says": "get_and_archive: {\"ok_kind\": \"Ask\"}",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 1]": {
+    "says": "checkout asks as a payment.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 2]": {
+    "says": "check_out is still a checkout.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 3]": {
+    "says": "CheckOut is still a checkout.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 4]": {
+    "says": "a read that mentions payment asks as a payment.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 5]": {
+    "says": "check_in asks as a plain change.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 6]": {
+    "says": "checkIn asks as a plain change.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 7]": {
+    "says": "show_and_send asks as a send.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 8]": {
+    "says": "showAndShare asks as a public share.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 9]": {
+    "says": "get_send asks as a send.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 10]": {
+    "says": "get_delete asks as a delete.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 11]": {
+    "says": "get_pay asks as a payment.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 12]": {
+    "says": "list_and_delete asks as a delete.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 13]": {
+    "says": "search_and_forward asks as a send.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 14]": {
+    "says": "get_then_post_public asks as a public share.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 15]": {
+    "says": "trash_message is a delete, not a send.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 16]": {
+    "says": "unlabel_message is a change, not a send.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 17]": {
+    "says": "get_in goes ahead: in is not a write word.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 18]": {
+    "says": "getaway is not the verb get.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 19]": {
+    "says": "an unknown verb asks as a change.",
+    "passed": true
+   },
+   "the names from the field report (go or ask only) [row 20]": {
+    "says": "a one-word read goes ahead.",
+    "passed": true
+   },
+   "a name with no words is refused": {
+    "says": "A name with no letters or digits is refused before any rule runs.",
+    "passed": true
+   }
+  },
+  "capabilities": {},
+  "functions": {
+   "has": "fn has(ws: List[String], vocab: List[String]) -> Result[Bool, String]\n  effects []",
+   "review": "fn review(name: String) -> Result[Card, String]\n  effects []\n  requires len(words(name)) > 0\n  // Written out, not via the lists, so dropping a word from a list still breaks this promise.\n  ensures result != Ok(Go) or not any(words(name), w => w == \"send\" or w == \"delete\" or w == \"pay\" or w == \"share\")"
+  }
+ }
+}

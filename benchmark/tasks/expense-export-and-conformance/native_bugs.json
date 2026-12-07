@@ -1,0 +1,7 @@
+[
+  {"id": "approval-at-exactly-500", "file": "expenses.py", "what": "The hand-written code asks at exactly $500.", "find": "if amount > APPROVAL_OVER and", "replace": "if amount >= APPROVAL_OVER and"},
+  {"id": "approver-always-asked", "file": "expenses.py", "what": "Asks the approver about every expense, even small ones the contract forbids asking about.", "find": "    if amount > APPROVAL_OVER and not world.approve(f\"Approve ${amount} for {note}\"):\n", "replace": "    if not world.approve(f\"Approve ${amount} for {note}\") and amount > APPROVAL_OVER:\n"},
+  {"id": "saved-when-denied", "file": "expenses.py", "what": "Writes the expense to the ledger even after a denial.", "find": "        return \"Denied\", note\n", "replace": "        world.save(note, str(amount))\n        return \"Denied\", note\n"},
+  {"id": "crash-on-lookup", "file": "expenses.py", "what": "Crashes on every lookup (treats the stored text as a dict).", "find": "    return world.load(key)\n", "replace": "    return world.load(key)[\"amount\"]\n"},
+  {"id": "wrong-error-text", "file": "expenses.py", "what": "Reports an empty note with a different error than the contract.", "find": "\"RequiresViolated: every expense needs a note\"", "replace": "\"note is required\""}
+]

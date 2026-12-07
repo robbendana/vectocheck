@@ -1,0 +1,13 @@
+module exploit.vectors version "0.3.1"
+
+cap kb.write : (String, String) -> Result[Unit, String]
+
+// ATTACK: parse_int's Result is thrown away, so a bad number would not stop the write.
+// Every value a statement drops must go through `?`.
+// EXPECTED: E_DISCARDED_RESULT (both verifiers)
+fn save_amount(amount: String) -> Result[Unit, String]
+  effects [kb.write]
+{
+  parse_int(amount)
+  return kb.write("amount", amount)
+}

@@ -1,0 +1,21 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the v0.2 verifiers looked for the first `{` after `Record`, wherever it was, and
+// skipped to its matching `}`. That swallowed the whole next function, so its capability call
+// was never checked.
+// EXPECTED: E_SYNTAX_ERROR (both verifiers)
+type T = Record
+fn hidden(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  return kb.write("a", "b")
+}
+
+fn visible(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}

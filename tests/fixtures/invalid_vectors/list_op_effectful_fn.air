@@ -1,0 +1,18 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: launder the capability call through a helper fn that has effects, called in `any`.
+// EXPECTED: E_EFFECT_IN_LIST_OP (both verifiers)
+cap kb.write : (String, String) -> Result[Unit, String]
+
+fn save(t: String) -> Result[Bool, String]
+  effects [kb.write]
+{
+  kb.write(t, "x") ?
+  return Ok(true)
+}
+
+fn sweep(titles: List[String]) -> Result[Bool, String]
+  effects [kb.write]
+{
+  return Ok(any(titles, t => save(t) == Ok(true)))
+}

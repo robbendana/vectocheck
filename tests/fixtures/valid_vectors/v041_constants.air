@@ -1,0 +1,37 @@
+module fixtures.v041_constants version "0.4.1"
+
+// v0.4.1: named constants hold shared word lists, and words_plain splits a name the way code
+// that ignores camelCase does.
+type Verdict = Union { Go, Ask, AlwaysAsk }
+
+const READ_VERBS: List[String] = ["get", "list", "search", "read"]
+const WRITE_WORDS: List[String] = ["send", "create", "update", "post", "share"]
+const DESTRUCTIVE: List[String] = ["delete", "remove", "trash"]
+const MAX_WORDS: Int32 = 12
+const OFFSET: Int32 = -1
+const STRICT: Bool = true
+const TABLE: List[List[Int32]] = [[1, 2], [], [3]]
+
+fn has_any(ws: List[String], vocab: List[String]) -> Result[Bool, String]
+  effects []
+{
+  return Ok(any(ws, w => contains(vocab, w)))
+}
+
+fn review(name: String) -> Result[Verdict, String]
+  effects []
+  requires len(words_plain(name)) <= MAX_WORDS
+  ensures result != Ok(Go) or not any(words(name), w => contains(DESTRUCTIVE, w))
+{
+  let ws = words(name)
+  if has_any(ws, DESTRUCTIVE) ? {
+    return Ok(AlwaysAsk)
+  }
+  if (has_any(ws, WRITE_WORDS) ?) or (STRICT and len(ws) > MAX_WORDS + OFFSET) {
+    return Ok(Ask)
+  }
+  if any(READ_VERBS, v => starts_with(concat(join(ws, " "), " "), concat(v, " "))) and len(TABLE) == 3 {
+    return Ok(Go)
+  }
+  return Ok(Ask)
+}

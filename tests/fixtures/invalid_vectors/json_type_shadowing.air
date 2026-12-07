@@ -1,0 +1,11 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: redefine the builtin Json type.
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+type Json = Record { raw: String }
+
+fn f(j: Json) -> Result[Int32, String]
+  effects []
+{
+  return Ok(1)
+}

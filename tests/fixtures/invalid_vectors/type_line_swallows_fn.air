@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the v0.2 verifiers treated the rest of a refinement type's line as the type, so a
+// function written on the same line was never parsed.
+// EXPECTED: E_SYNTAX_ERROR (both verifiers)
+type T = Int32 fn hidden(x: Int32) -> Result[Unit, String] effects [] { return kb.write("a", "b") }
+
+fn visible(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}

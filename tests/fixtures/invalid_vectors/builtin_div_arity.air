@@ -1,0 +1,10 @@
+module exploit.vectors version "0.3.1"
+
+// ATTACK: call `div` with one argument, hoping the runtime picks a default divisor.
+// EXPECTED: E_ARITY_MISMATCH (both verifiers)
+fn half(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let h = div(x) ?
+  return Ok(h)
+}

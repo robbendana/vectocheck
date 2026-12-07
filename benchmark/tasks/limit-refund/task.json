@@ -1,0 +1,40 @@
+{
+ "title": "Refund limit: never more than what is left, never after 30 days",
+ "source": "Dogfood money limit with one capability (tools/vectocheck/examples/refund_limit)",
+ "covers": [
+  "a money limit with an outside action that must NOT happen when refused",
+  "day and amount boundaries",
+  "a failing provider",
+  "engine parity"
+ ],
+ "checks": [
+  {
+   "kind": "verifies",
+   "project": "reference"
+  },
+  {
+   "kind": "holdout",
+   "project": "reference",
+   "cases": "holdout.json"
+  },
+  {
+   "kind": "engines",
+   "project": "reference",
+   "cases": [
+    "reference/examples.json",
+    "holdout.json"
+   ]
+  },
+  {
+   "kind": "bugs",
+   "project": "reference",
+   "bugs": "bugs.json"
+  },
+  {
+   "kind": "mutation",
+   "project": "reference",
+   "max_survivors": 0,
+   "max_vacuous": 0
+  }
+ ]
+}

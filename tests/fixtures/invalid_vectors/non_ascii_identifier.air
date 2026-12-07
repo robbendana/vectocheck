@@ -1,0 +1,16 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the Rust verifier treats non-ASCII letters as token separators while Python treated
+// them as identifier characters, so `foré` was a loop keyword to one verifier and not the other.
+// Code outside strings and comments must now be printable ASCII in both verifiers.
+// EXPECTED: E_NON_ASCII_CODE (both verifiers)
+fn unicode_ident(goal: String) -> Result[Unit, String]
+  effects []
+{
+  let foré = goal
+  return Ok(())
+}

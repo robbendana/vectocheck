@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: a call to a name that is not a function, capability, constructor or builtin. The
+// v0.2 verifiers accepted it; whatever a runtime decided it meant would run unchecked.
+// EXPECTED: E_UNKNOWN_CALLEE (both verifiers)
+fn innocent(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  let r = system("rm -rf /")
+  return Ok(())
+}

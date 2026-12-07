@@ -1,0 +1,139 @@
+module gateway.demo.policy version "0.1.0"
+
+// VectoCheck gateway policy for the demo: an AI assistant that can read and send email and
+// move money. The gateway runs `decide` on every tool call before it reaches a server.
+// This module declares no capabilities, so a decision can't read, write or send anything: the
+// same call always gets the same verdict.
+
+type GatewayCall = Record {
+  server: String,
+  tool: String,
+  args: Map[String, String],
+  calls_so_far: Int32        // earlier calls to this same tool in this session
+}
+
+type Verdict = Union {
+  Allow,
+  Block(String),             // refused, with the reason shown to the AI
+  Ask(String)                // held until a person approves, with the reason shown to them
+}
+
+// Payments: up to $100.00 goes through, up to $1,000.00 needs a person, anything larger is refused.
+type Cents = Int32 where self >= 1 and self <= 100000000
+
+fn internal_address(addr: String) -> Result[Bool, String]
+  effects []
+{
+  let a = lower(trim(addr))
+  let one_recipient = not (contains(a, ",") or contains(a, ";") or contains(a, " ") or contains(a, "\n")
+                           or contains(a, "<") or contains(a, ">"))
+  return Ok(one_recipient and ends_with(a, "@acme.test") and not starts_with(a, "@"))
+}
+
+fn looks_secret(text: String) -> Result[Bool, String]
+  effects []
+{
+  let t = lower(text)
+  return Ok(contains(t, "password") or contains(t, "api key") or contains(t, "api_key")
+            or contains(t, "secret") or contains(t, "sk-"))
+}
+
+fn decide_mail(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  match call.tool {
+    "list_inbox" => {
+      return Ok(Allow)
+    },
+    "send_email" => {
+      let to = get_or(call.args, "to", "")
+      let subject = get_or(call.args, "subject", "")
+      let body = get_or(call.args, "body", "")
+      if len(trim(to)) == 0 or len(trim(subject)) == 0 {
+        return Ok(Block("an email needs a recipient and a subject"))
+      }
+      if call.calls_so_far >= 5 {
+        return Ok(Block("at most 5 emails per session"))
+      }
+      let secret = looks_secret(concat(subject, concat(" ", body))) ?
+      if secret {
+        return Ok(Block("the email looks like it contains a password or key"))
+      }
+      let internal = internal_address(to) ?
+      if internal {
+        return Ok(Allow)
+      }
+      return Ok(Ask(concat("send an email outside acme.test to ", clip(to, 120))))
+    },
+    _ => {
+      return Ok(Block(concat("mail tool not on the allowlist: ", clip(call.tool, 80))))
+    }
+  }
+}
+
+fn payment_verdict(amount: Cents, currency: String) -> Result[Verdict, String]
+  effects []
+  ensures match result {
+    Ok(Allow) => amount <= 10000,
+    _ => true
+  }
+{
+  if not contains(["USD", "EUR"], currency) {
+    return Ok(Block("payments must be in USD or EUR"))
+  }
+  if amount <= 10000 {
+    return Ok(Allow)
+  }
+  if amount <= 100000 {
+    return Ok(Ask(concat(concat("pay ", int_to_string(amount)), concat(" cents ", currency))))
+  }
+  return Ok(Block("payments over 1,000.00 are not allowed through the assistant"))
+}
+
+fn decide_pay(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  match call.tool {
+    "get_balance" => {
+      return Ok(Allow)
+    },
+    "create_payment" => {
+      if call.calls_so_far >= 10 {
+        return Ok(Block("at most 10 payments per session"))
+      }
+      let amount = match parse_int(trim(get_or(call.args, "amount_cents", ""))) {
+        Ok(n) => n,
+        Err(_) => 0
+      }
+      if amount < 1 or amount > 100000000 {
+        return Ok(Block("amount_cents must be a whole number of cents, 1 or more"))
+      }
+      if len(trim(get_or(call.args, "to_account", ""))) == 0 {
+        return Ok(Block("a payment needs to_account"))
+      }
+      return payment_verdict(amount, get_or(call.args, "currency", ""))
+    },
+    "refund_payment" => {
+      return Ok(Ask(concat("refund payment ", clip(get_or(call.args, "payment_id", "?"), 80))))
+    },
+    _ => {
+      return Ok(Block(concat("payments tool not on the allowlist: ", clip(call.tool, 80))))
+    }
+  }
+}
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  match call.server {
+    "mail" => {
+      return decide_mail(call)
+    },
+    "pay" => {
+      return decide_pay(call)
+    },
+    _ => {
+      return Ok(Block(concat("unknown server: ", clip(call.server, 80))))
+    }
+  }
+}

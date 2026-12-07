@@ -1,0 +1,12 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: declare a user constructor named like a builtin Json constructor so patterns on
+// tool-call input match the wrong thing.
+// EXPECTED: E_DUPLICATE_CTOR (both verifiers)
+type Fake = Union { JStr(Int32), Other }
+
+fn f(j: Json) -> Result[Int32, String]
+  effects []
+{
+  return Ok(1)
+}

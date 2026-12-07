@@ -1,0 +1,7 @@
+#!/bin/sh
+# VectoCheck launcher: runs the CLI straight from this checkout, no install needed.
+# Put this folder on your PATH, or call it by its full path.
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+PYTHONPATH="$ROOT/verifiers/python:$ROOT/runtimes/python:$ROOT/tools/vectocheck${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec python3 -m vectocheck "$@"

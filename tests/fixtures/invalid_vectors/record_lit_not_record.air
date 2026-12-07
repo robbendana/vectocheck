@@ -1,0 +1,11 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: use record-literal syntax on a Union type to build a value the type does not allow.
+// EXPECTED: E_NOT_A_RECORD (both verifiers)
+type Verdict = Union { Go, Ask }
+
+fn pick() -> Result[Verdict, String]
+  effects []
+{
+  return Ok(Verdict { tag: 1 })
+}

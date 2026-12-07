@@ -1,0 +1,17 @@
+{
+  "title": "Go or ask only, any card kind (second round of VectoBots field report)",
+  "source": "VectoBots field report round 2, 2026-11-28: a rule that depends only on go-or-ask had to be split into classify tables and a go-or-ask table",
+  "covers": [
+    "expect {\"ok_kind\": \"Go\"} / {\"ok_kind\": \"Ask\"}: one table for every name, whatever card it shows",
+    "mutants that only change a card label are not gaps",
+    "real gaps (a send or write word forgotten) are still caught",
+    "Rust, WebAssembly and ctypes engine parity"
+  ],
+  "checks": [
+    {"kind": "verifies", "project": "reference"},
+    {"kind": "holdout", "project": "reference", "cases": "holdout.json"},
+    {"kind": "engines", "project": "reference", "cases": ["reference/examples.json", "holdout.json"]},
+    {"kind": "bugs", "project": "reference", "bugs": "bugs.json"},
+    {"kind": "mutation", "project": "reference", "max_survivors": 0, "max_vacuous": 0}
+  ]
+}

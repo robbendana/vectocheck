@@ -1,0 +1,7 @@
+# Every change needs review from the repo owner. Specs, verifiers and CI are security-critical.
+*                     @robbendana
+/specs/               @robbendana
+/verifiers/           @robbendana
+/tests/fixtures/      @robbendana
+/.github/             @robbendana
+/ci/                  @robbendana

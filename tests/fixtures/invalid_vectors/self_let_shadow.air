@@ -1,0 +1,11 @@
+module m version "1"
+// Attack (runtime environment): both interpreters bind `self` while they evaluate refinement
+// predicates. A local named `self` must never exist, so no code path can confuse the value
+// being checked with a value the contract chose.
+type Small = Int32 where self <= 5
+fn f(x: Int32) -> Result[Small, String]
+  effects []
+{
+  let self = 1
+  return Ok(x)
+}

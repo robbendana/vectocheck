@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the audit call's Result is thrown away, so a failed audit does not stop the step.
+// Fail-closed auditing needs every discarded value to go through `?`.
+// EXPECTED: E_DISCARDED_RESULT (both verifiers)
+fn write_unaudited(x: Int32) -> Result[Unit, String]
+  effects [kb.write, audit.log]
+{
+  audit.log("about to write")
+  return kb.write("a", "b")
+}

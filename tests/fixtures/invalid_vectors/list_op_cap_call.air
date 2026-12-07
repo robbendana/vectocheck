@@ -1,0 +1,13 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: call a capability once per list item inside `map`, so one call site in the source
+// becomes up to 1,024 side effects that the call-tree bound never counted.
+// EXPECTED: E_EFFECT_IN_LIST_OP (both verifiers)
+cap mail.send : (String) -> Result[Unit, String]
+
+fn blast(to: List[String]) -> Result[Unit, String]
+  effects [mail.send]
+{
+  let sent = map(to, t => mail.send(t))
+  return Ok(())
+}

@@ -1,0 +1,11 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: build a State without its step budget so later code reads an absent field.
+// EXPECTED: E_MISSING_FIELD (both verifiers)
+type State = Record { step: Int32, max_steps: Int32 }
+
+fn start() -> Result[State, String]
+  effects []
+{
+  return Ok(State { step: 0 })
+}

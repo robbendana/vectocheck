@@ -1,0 +1,229 @@
+[
+ {
+  "table": "held-out real tool names (go or ask only)",
+  "says": "{name} goes ahead or asks: {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "expect"
+  ],
+  "rows": [
+   [
+    "gmail_search_threads",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "search_threads",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "get_thread",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "list_labels",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "create_draft",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "send_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "modify_thread_labels",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "listCalendars",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "create_event",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "delete_event",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "respond_to_event",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "searchFiles",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "share_file",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "trash_file",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "copy_file",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "slack_send_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "slack_read_channel",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "read_channel",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "notion-search",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "notion-create-pages",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "notion-delete-pages",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "list_deployments",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "buy_domain",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_domain_price",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "create_checkout_session",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "getCheckoutStatus",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "refund_charge",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "publish_release",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_send_all",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "fetchThenUpload",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "QUERY_ROWS",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "view-share",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "purchase_order_get",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "show_status",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "Email_Digest",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_check_out_url",
+    {
+     "ok_kind": "Ask"
+    }
+   ]
+  ]
+ }
+]

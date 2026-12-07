@@ -1,0 +1,44 @@
+module valid.text_and_math version "0.3.1"
+
+// Exercises the v0.3.1 builtins. Both verifiers must accept it.
+type Percent = Int32 where self >= 0 and self <= 100
+
+fn normalize(email: String) -> Result[String, String]
+  effects []
+  ensures len(result) <= len(email)
+{
+  let e = lower(trim(email))
+  if not contains(e, "@") {
+    return Err("missing @")
+  }
+  if starts_with(e, "@") or ends_with(e, "@") {
+    return Err("incomplete address")
+  }
+  return Ok(e)
+}
+
+fn shout(s: String) -> Result[String, String]
+  effects []
+{
+  return Ok(upper(s))
+}
+
+fn share(total_text: String, people: Int32) -> Result[Int32, String]
+  effects []
+{
+  let total = parse_int(trim(total_text)) ?
+  let each = div(total, people) ?
+  let left = mod(total, people) ?
+  return Ok(each + left)
+}
+
+fn percent(part: Int32, whole: Int32) -> Result[Percent, String]
+  effects []
+  requires part >= 0 and part <= whole
+{
+  let p = match div(part * 100, whole) {
+    Ok(v) => v,
+    Err(_) => 0
+  }
+  return Ok(p)
+}

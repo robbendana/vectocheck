@@ -1,0 +1,276 @@
+[
+  {
+    "table": "allowed steps",
+    "entry": "next_state",
+    "says": "An order that is {state} and gets '{event}' moves on.",
+    "columns": [
+      "state",
+      "event",
+      "expect"
+    ],
+    "rows": [
+      [
+        "cart",
+        "pay",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "paid"
+            ]
+          }
+        }
+      ],
+      [
+        "cart",
+        "cancel",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "cancelled"
+            ]
+          }
+        }
+      ],
+      [
+        "paid",
+        "pack",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "packed"
+            ]
+          }
+        }
+      ],
+      [
+        "paid",
+        "cancel",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "refunded"
+            ]
+          }
+        }
+      ],
+      [
+        "packed",
+        "ship",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "shipped"
+            ]
+          }
+        }
+      ],
+      [
+        "shipped",
+        "deliver",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "delivered"
+            ]
+          }
+        }
+      ],
+      [
+        "delivered",
+        "return",
+        {
+          "ok": {
+            "tag": "Moved",
+            "args": [
+              "refunded"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "steps that are not allowed",
+    "entry": "next_state",
+    "says": "An order that is {state} cannot '{event}'.",
+    "columns": [
+      "state",
+      "event",
+      "expect"
+    ],
+    "rows": [
+      [
+        "shipped",
+        "cancel",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is shipped cannot cancel"
+            ]
+          }
+        }
+      ],
+      [
+        "delivered",
+        "pay",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is delivered cannot pay"
+            ]
+          }
+        }
+      ],
+      [
+        "cancelled",
+        "pay",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is cancelled cannot pay"
+            ]
+          }
+        }
+      ],
+      [
+        "refunded",
+        "ship",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is refunded cannot ship"
+            ]
+          }
+        }
+      ],
+      [
+        "cart",
+        "ship",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is cart cannot ship"
+            ]
+          }
+        }
+      ],
+      [
+        "paid",
+        "ship",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is paid cannot ship"
+            ]
+          }
+        }
+      ],
+      [
+        "packed",
+        "cancel",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is packed cannot cancel"
+            ]
+          }
+        }
+      ],
+      [
+        "delivered",
+        "cancel",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is delivered cannot cancel"
+            ]
+          }
+        }
+      ],
+      [
+        "cancelled",
+        "cancel",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is cancelled cannot cancel"
+            ]
+          }
+        }
+      ],
+      [
+        "refunded",
+        "return",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is refunded cannot return"
+            ]
+          }
+        }
+      ],
+      [
+        "shipped",
+        "return",
+        {
+          "ok": {
+            "tag": "NotAllowed",
+            "args": [
+              "an order that is shipped cannot return"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "capitals and spaces are ignored",
+    "says": "' PAID ' with 'Pack' is treated as paid and pack.",
+    "entry": "next_state",
+    "args": {
+      "state": " PAID ",
+      "event": "Pack"
+    },
+    "expect": {
+      "ok": {
+        "tag": "Moved",
+        "args": [
+          "packed"
+        ]
+      }
+    }
+  },
+  {
+    "name": "unknown state",
+    "says": "A state nobody defined is refused with a reason.",
+    "entry": "next_state",
+    "args": {
+      "state": "lost",
+      "event": "pay"
+    },
+    "expect": {
+      "ok": {
+        "tag": "NotAllowed",
+        "args": [
+          "unknown state lost"
+        ]
+      }
+    }
+  }
+]

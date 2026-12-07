@@ -1,0 +1,9 @@
+{
+  "checker": "vectocheck_py.checker",
+  "verified_at": "2026-11-28T21:06:24Z",
+  "sha256": {
+    "app.air": "5411cf44376d4d09d991d31663f7ff68bb9bdce35343cc6affe1ecb89c83c07f",
+    "vectocheck.json": "b5b08489e1e7fb430512d42e8ba595bd691a4e5284263b70ec63a9458562a9b1",
+    "examples.json": "2478e25dd8a38c573e371074c2633722aca7cb349eade9bd450554f8cb50b7d0"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "$comment": "Hosted demo: the same policy as tools/vectocheck/examples/gateway_demo, guarding the mock servers in api/mock.py. Replace the servers with your real MCP servers' https URLs. Approval is deny here: serverless instances do not share an approval store yet, so calls the policy holds for a person are refused (see docs/GATEWAY.md).",
+  "name": "vectocheck-demo",
+  "policy": "../../tools/vectocheck/examples/gateway_demo/policy.air",
+  "examples": "../../tools/vectocheck/examples/gateway_demo/policy_examples.json",
+  "approval": "deny",
+  "allowed_origins": ["https://claude.ai"],
+  "servers": {
+    "mail": {"url": "${VECTOCHECK_PUBLIC_URL}/api/mock?server=mail",
+             "headers": {"Authorization": "Bearer ${VECTOCHECK_DOWNSTREAM_TOKEN}"}},
+    "pay": {"url": "${VECTOCHECK_PUBLIC_URL}/api/mock?server=pay",
+            "headers": {"Authorization": "Bearer ${VECTOCHECK_DOWNSTREAM_TOKEN}"}}
+  }
+}

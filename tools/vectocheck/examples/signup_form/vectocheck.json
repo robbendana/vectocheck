@@ -1,0 +1,6 @@
+{
+  "name": "signup-form",
+  "description": "Checks a sign-up form: email shape, password length, age 13 to 120.",
+  "entrypoints": ["signup"],
+  "capabilities": {}
+}

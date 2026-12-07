@@ -1,0 +1,19 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: `value.name(...)` was not counted as a call, so two functions could call each other
+// through method syntax and the cycle check never saw the edges.
+// EXPECTED: E_INVALID_CALLEE (both verifiers)
+fn a(state: Int32) -> Result[Unit, String]
+  effects []
+{
+  return state.b(state)
+}
+
+fn b(state: Int32) -> Result[Unit, String]
+  effects []
+{
+  return state.a(state)
+}

@@ -1,0 +1,11 @@
+module bench.bad.recursion version "0.1.0"
+
+// Recursion makes a decision undecidable; the checker must reject it before the gateway starts.
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  return decide(call)
+}

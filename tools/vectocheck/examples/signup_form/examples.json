@@ -1,0 +1,361 @@
+[
+  {
+    "name": "good sign-up",
+    "says": "A valid email, an 8+ character password and age 30 are accepted; the email is lowercased.",
+    "entry": "signup",
+    "args": {
+      "email": "  Ana@Example.com ",
+      "password": "correct horse",
+      "age_text": "30"
+    },
+    "expect": {
+      "ok": {
+        "tag": "Accepted",
+        "args": [
+          "ana@example.com"
+        ]
+      }
+    }
+  },
+  {
+    "table": "real addresses that are fine",
+    "entry": "signup",
+    "says": "The address '{email}' is accepted.",
+    "args": {
+      "password": "correct horse",
+      "age_text": "30"
+    },
+    "columns": [
+      "email",
+      "expect"
+    ],
+    "rows": [
+      [
+        "john.doe@example.com",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "john.doe@example.com"
+            ]
+          }
+        }
+      ],
+      [
+        "a@b.co",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "a@b.co"
+            ]
+          }
+        }
+      ],
+      [
+        "first.last@mail.example.co.uk",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "first.last@mail.example.co.uk"
+            ]
+          }
+        }
+      ],
+      [
+        "x+tag@example.org",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "x+tag@example.org"
+            ]
+          }
+        }
+      ],
+      [
+        "a@b.c",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "a@b.c"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "addresses that are not",
+    "entry": "signup",
+    "says": "The address '{email}' is rejected.",
+    "args": {
+      "password": "correct horse",
+      "age_text": "30"
+    },
+    "columns": [
+      "email",
+      "expect"
+    ],
+    "rows": [
+      [
+        "ana",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "ana@example",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "@example.com",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "ana@example.",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "an a@example.com",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "a@@b.co",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "a@.co",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "first.last@example",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "a@b@c.co",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that email address does not look right"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "name": "short password",
+    "says": "A 7-character password is refused.",
+    "entry": "signup",
+    "args": {
+      "email": "a@b.co",
+      "password": "1234567",
+      "age_text": "30"
+    },
+    "expect": {
+      "ok": {
+        "tag": "Problem",
+        "args": [
+          "the password needs at least 8 characters"
+        ]
+      }
+    }
+  },
+  {
+    "name": "exactly 8 characters",
+    "says": "An 8-character password is fine.",
+    "entry": "signup",
+    "args": {
+      "email": "a@b.co",
+      "password": "12345678",
+      "age_text": "30"
+    },
+    "expect": {
+      "ok": {
+        "tag": "Accepted",
+        "args": [
+          "a@b.co"
+        ]
+      }
+    }
+  },
+  {
+    "name": "password is the email",
+    "says": "Using the email as the password is refused.",
+    "entry": "signup",
+    "args": {
+      "email": "abcd@b.co",
+      "password": "ABCD@b.co",
+      "age_text": "30"
+    },
+    "expect": {
+      "ok": {
+        "tag": "Problem",
+        "args": [
+          "the password cannot be the same as the email"
+        ]
+      }
+    }
+  },
+  {
+    "table": "age limits",
+    "entry": "signup",
+    "says": "Age '{age_text}'.",
+    "args": {
+      "email": "a@b.co",
+      "password": "12345678"
+    },
+    "columns": [
+      "age_text",
+      "expect"
+    ],
+    "rows": [
+      [
+        "12",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "you must be 13 or older"
+            ]
+          }
+        }
+      ],
+      [
+        "13",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "a@b.co"
+            ]
+          }
+        }
+      ],
+      [
+        "120",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "a@b.co"
+            ]
+          }
+        }
+      ],
+      [
+        "121",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "that age does not look right"
+            ]
+          }
+        }
+      ],
+      [
+        "abc",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "enter your age as a number"
+            ]
+          }
+        }
+      ],
+      [
+        "",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "enter your age as a number"
+            ]
+          }
+        }
+      ],
+      [
+        " 40 ",
+        {
+          "ok": {
+            "tag": "Accepted",
+            "args": [
+              "a@b.co"
+            ]
+          }
+        }
+      ],
+      [
+        "-5",
+        {
+          "ok": {
+            "tag": "Problem",
+            "args": [
+              "you must be 13 or older"
+            ]
+          }
+        }
+      ]
+    ]
+  }
+]

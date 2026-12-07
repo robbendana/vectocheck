@@ -1,0 +1,8 @@
+{
+  "name": "refund-limit",
+  "description": "Refunds within 30 days, never more than what is left of what the customer paid.",
+  "entrypoints": ["refund"],
+  "capabilities": {
+    "payments.refund": {"adapter": "kv.put", "config": {"namespace": "refunds", "max_calls": 1}}
+  }
+}

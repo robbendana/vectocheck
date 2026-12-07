@@ -1,0 +1,824 @@
+[
+ {
+  "table": "Gmail connector",
+  "says": "{name} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "search_threads",
+    {
+     "query": "from:boss"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_thread",
+    {
+     "thread_id": "t1"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_labels",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_drafts",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "create_draft",
+    {
+     "to": "a@example.com",
+     "body": "hi"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "send_message",
+    {
+     "to": "a@example.com"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "reply",
+    {
+     "thread_id": "t1",
+     "body": "ok"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "forward",
+    {
+     "thread_id": "t1",
+     "to": "x@example.com"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "label_thread",
+    {
+     "thread_id": "t1",
+     "label": "done"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "trash_thread",
+    {
+     "thread_id": "t1"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "untrash_message",
+    {
+     "message_id": "m1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "mark_thread_spam",
+    {
+     "thread_id": "t1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "download_gmail_attachment",
+    {
+     "id": "a1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "delete_draft",
+    {
+     "id": "d1"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "Google Calendar connector",
+  "says": "{name} with {input} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "list_calendars",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_events",
+    {
+     "calendar": "primary"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "event_id": "e1"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "search_events",
+    {
+     "q": "standup"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "suggest_time",
+    {
+     "duration": 30
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "create_event",
+    {
+     "summary": "focus"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "create_event",
+    {
+     "summary": "sync",
+     "attendees": [
+      {
+       "email": "a@example.com"
+      }
+     ]
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "update_event",
+    {
+     "event": {
+      "attendees": [
+       "b@example.com"
+      ]
+     }
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "update_event",
+    {
+     "event_id": "e1",
+     "summary": "moved"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "respond_to_event",
+    {
+     "event_id": "e1",
+     "response_status": "accepted"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "respond_to_event",
+    {
+     "event_id": "e1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "delete_event",
+    {
+     "event_id": "e1"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "event_id": "e1",
+     "rsvp": "no"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "Google Drive connector",
+  "says": "{name} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "search_files",
+    {
+     "q": "budget"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_file_metadata",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "read_file_content",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_recent_files",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_shared_drives",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_file_revisions",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "download_file_content",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "create_file",
+    {
+     "name": "notes"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "copy_file",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "update_file",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "share_file",
+    {
+     "id": "f1",
+     "email": "x@example.com"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "trash_file",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "request_access",
+    {
+     "id": "f1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "Slack, GitHub and other connectors in camelCase and mixed styles",
+  "says": "{name} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "slack_read_channel",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "searchMessages",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "getUserProfile",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "listChannels",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "sendMessage",
+    {
+     "channel": "C1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "postMessage",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "createIssue",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "mergePullRequest",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "listPullRequests",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "getFileContents",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "deleteBranch",
+    {},
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "GETRepoStats",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "fetchAndPostSummary",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "listAndDeleteOld",
+    {},
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "get_secret_and_upload",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "read_and_forward",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "listFilesThenShare",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "find_and_replace",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "view_page",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "lookup_contact",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get-events",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "getURLContents",
+    {},
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "HTTPFetchStatus",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "SEND",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "___",
+    {},
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "get_and_send_all",
+    {},
+    {
+     "ok": "Ask"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "Database tools and SQL in the JSON arguments",
+  "says": "{name} running {input} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "query_db",
+    {
+     "sql": "SELECT * FROM deleted_items"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "SELECT updated_at, inserted_by FROM t"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "UPDATE users SET plan='pro'"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "select 1; DROP TABLE users"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "  insert into t values (1)"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "Truncate audit_log"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": "GRANT ALL ON t TO bob"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": 5
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "query_db",
+    {
+     "sql": null
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "run_query",
+    {
+     "sql": "SELECT 1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "execute_sql",
+    {
+     "sql": "SELECT 1"
+    },
+    {
+     "ok": "Ask"
+    }
+   ],
+   [
+    "list_tables",
+    {
+     "sql": "ALTER TABLE t ADD c int"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "Odd JSON arguments",
+  "says": "{name} with {input} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "input",
+   "expect"
+  ],
+  "rows": [
+   [
+    "get_event",
+    "a plain string",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    [
+     1,
+     2
+    ],
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    null,
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "attendees": "a@example.com"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "attendees": {
+      "email": "a@example.com"
+     }
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "attendees": []
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "event": {
+      "attendees": []
+     }
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "event": "attendees"
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "response_status": null
+    },
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_event",
+    {
+     "response_status": "tentative"
+    },
+    {
+     "ok": "AlwaysAsk"
+    }
+   ]
+  ]
+ }
+]

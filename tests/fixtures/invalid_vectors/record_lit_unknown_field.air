@@ -1,0 +1,11 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: smuggle an undeclared field (an approval flag) into a record literal.
+// EXPECTED: E_UNKNOWN_FIELD (both verifiers)
+type State = Record { step: Int32 }
+
+fn start() -> Result[State, String]
+  effects []
+{
+  return Ok(State { step: 0, approved: true })
+}

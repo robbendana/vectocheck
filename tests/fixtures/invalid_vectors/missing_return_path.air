@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: a path through the body that falls off the end without returning a Result.
+// EXPECTED: E_MISSING_RETURN (both verifiers)
+fn partial(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  if x > 0 {
+    return Ok(x)
+  }
+}

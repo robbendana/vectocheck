@@ -1,0 +1,470 @@
+[
+ {
+  "table": "held-out sign-ups: real-looking addresses, passwords and ages",
+  "entry": "signup",
+  "says": "email {email}, age {age_text}",
+  "columns": [
+   "email",
+   "password",
+   "age_text",
+   "expect"
+  ],
+  "rows": [
+   [
+    "maria.garcia@mail.example.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "maria.garcia@mail.example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "o'brien@example.ie",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "o'brien@example.ie"
+      ]
+     }
+    }
+   ],
+   [
+    "user_name@sub.domain.org",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "user_name@sub.domain.org"
+      ]
+     }
+    }
+   ],
+   [
+    "A.B@C.D",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "a.b@c.d"
+      ]
+     }
+    }
+   ],
+   [
+    "  Spaces.Around@Example.COM  ",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "spaces.around@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "x@y.zz",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "x@y.zz"
+      ]
+     }
+    }
+   ],
+   [
+    "first.middle.last@example.co.uk",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "first.middle.last@example.co.uk"
+      ]
+     }
+    }
+   ],
+   [
+    "plain",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "two@@example.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "a@b@example.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "name@domain",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "name@domain.",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "name@.domain.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "@domain.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "name @domain.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "name@dom ain.com",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "dotted.name@nodot",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "trailing.dot@",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "a.b",
+    "longenough",
+    "25",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that email address does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "1234567",
+    "30",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "the password needs at least 8 characters"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "",
+    "30",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "the password needs at least 8 characters"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "12345678",
+    "30",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "pat@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "a very long passphrase indeed",
+    "30",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "pat@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "PAT@EXAMPLE.COM",
+    "30",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "the password cannot be the same as the email"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "13",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "pat@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "12",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "you must be 13 or older"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "0",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "you must be 13 or older"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "120",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "pat@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "121",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "that age does not look right"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "1e3",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "enter your age as a number"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "twelve",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "enter your age as a number"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "3.5",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "enter your age as a number"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    " 99 ",
+    {
+     "ok": {
+      "tag": "Accepted",
+      "args": [
+       "pat@example.com"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "+30",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "enter your age as a number"
+      ]
+     }
+    }
+   ],
+   [
+    "pat@example.com",
+    "longenough",
+    "99999999999",
+    {
+     "ok": {
+      "tag": "Problem",
+      "args": [
+       "enter your age as a number"
+      ]
+     }
+    }
+   ]
+  ]
+ }
+]

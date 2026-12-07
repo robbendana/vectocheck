@@ -1,0 +1,61 @@
+module examples.connector_review version "0.1.0"
+
+// Which connector tool calls go ahead and which ask first. Every effect this contract can have
+// is one of the two capabilities below; the embedding app (Rust, JavaScript or Python)
+// supplies them. The app name ("Gmail-work") is never an input, so it cannot trigger a card.
+cap user.confirm  : (String) -> Result[Bool, String]
+cap connector.run : (String) -> Result[String, String]
+
+type Decision = Union { GoAhead, Ask, AlwaysAsk }
+
+type ToolName = String where len(self) >= 1 and len(self) <= 128
+
+// Read-only tools that are known to be safe. Anything not listed asks.
+fn is_listed_read(name: String) -> Result[Bool, String]
+  effects []
+{
+  return Ok(contains(["read_message", "search_threads", "get_thread", "list_labels", "label_message",
+                      "mark_spam", "create_draft", "list_drafts"], name))
+}
+
+fn classify(tool: ToolName) -> Result[Decision, String]
+  effects []
+  ensures match result {
+    Ok(GoAhead) => not contains(lower(tool), "send") and not contains(lower(tool), "trash"),
+    _ => true
+  }
+{
+  let t = lower(tool)
+  if contains(t, "trash") {
+    return Ok(AlwaysAsk)
+  }
+  // A send-like word anywhere beats a read-like prefix: get_and_send_all still asks.
+  if contains(t, "send") or contains(t, "reply") or contains(t, "forward") or contains(t, "pay")
+      or contains(t, "delete") or contains(t, "post") {
+    return Ok(Ask)
+  }
+  let listed = is_listed_read(t) ?
+  if listed {
+    return Ok(GoAhead)
+  }
+  return Ok(Ask)
+}
+
+// Runs the tool if the rules allow it, asking the user first when they say so.
+fn review_and_run(tool: ToolName) -> Result[String, String]
+  effects [user.confirm, connector.run]
+{
+  let d = classify(tool) ?
+  let go = match d {
+    GoAhead => true,
+    Ask => false,
+    AlwaysAsk => false
+  }
+  if not go {
+    let yes = user.confirm(concat("Allow ", tool)) ?
+    if not yes {
+      return Ok("declined")
+    }
+  }
+  return connector.run(tool)
+}

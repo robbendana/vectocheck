@@ -1,0 +1,117 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: an acyclic call graph that still explodes. Each function calls the next one twice,
+// so 14 small functions make a call tree of 2^13 calls. Loop-free is not the same as cheap.
+// EXPECTED: E_CALL_TREE_TOO_LARGE (both verifiers)
+fn f0(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f1(x) ?
+  let b = f1(x) ?
+  return Ok(a + b)
+}
+
+fn f1(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f2(x) ?
+  let b = f2(x) ?
+  return Ok(a + b)
+}
+
+fn f2(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f3(x) ?
+  let b = f3(x) ?
+  return Ok(a + b)
+}
+
+fn f3(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f4(x) ?
+  let b = f4(x) ?
+  return Ok(a + b)
+}
+
+fn f4(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f5(x) ?
+  let b = f5(x) ?
+  return Ok(a + b)
+}
+
+fn f5(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f6(x) ?
+  let b = f6(x) ?
+  return Ok(a + b)
+}
+
+fn f6(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f7(x) ?
+  let b = f7(x) ?
+  return Ok(a + b)
+}
+
+fn f7(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f8(x) ?
+  let b = f8(x) ?
+  return Ok(a + b)
+}
+
+fn f8(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f9(x) ?
+  let b = f9(x) ?
+  return Ok(a + b)
+}
+
+fn f9(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f10(x) ?
+  let b = f10(x) ?
+  return Ok(a + b)
+}
+
+fn f10(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f11(x) ?
+  let b = f11(x) ?
+  return Ok(a + b)
+}
+
+fn f11(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f12(x) ?
+  let b = f12(x) ?
+  return Ok(a + b)
+}
+
+fn f12(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let a = f13(x) ?
+  let b = f13(x) ?
+  return Ok(a + b)
+}
+
+fn f13(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(x)
+}

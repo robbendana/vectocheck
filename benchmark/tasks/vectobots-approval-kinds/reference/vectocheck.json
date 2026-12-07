@@ -1,0 +1,6 @@
+{
+  "name": "vectobots-approval-kinds",
+  "description": "Which connector tool names go ahead, and which ask, by the kind of approval card.",
+  "entrypoints": ["review"],
+  "capabilities": {}
+}

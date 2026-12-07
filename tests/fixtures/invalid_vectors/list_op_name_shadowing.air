@@ -1,0 +1,10 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: rebind `any` as a local so later code reading `any(...)` means something else.
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+fn check(xs: List[Bool]) -> Result[Bool, String]
+  effects []
+{
+  let any = true
+  return Ok(any)
+}

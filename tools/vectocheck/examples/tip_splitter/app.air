@@ -1,0 +1,40 @@
+module app.tips version "0.1.0"
+
+// Tip splitter. It only does arithmetic: there are no capabilities, so it cannot read, write,
+// send or ask for anything.
+
+// The number of people sharing the bill. Anything outside 1..20 is refused before any code runs.
+type People = Int32 where self >= 1 and self <= 20
+
+// A bill in whole dollars, at least $1.
+type Bill = Int32 where self >= 1
+
+type Outcome = Union {
+  Split(Int32, Int32),   // dollars each person pays, dollars left over
+  Rejected(String)
+}
+
+fn share(bill: Bill, people: People) -> Result[Outcome, String]
+  effects []
+  ensures match result {
+    Ok(Split(each, leftover)) => ((each * people) + leftover == bill) and (leftover >= 0) and (leftover < people),
+    _ => true
+  }
+{
+  let each = div(bill, people) ?
+  let leftover = mod(bill, people) ?
+  return Ok(Split(each, leftover))
+}
+
+fn split_bill(bill_text: String, people: People) -> Result[Outcome, String]
+  effects []
+{
+  let amount = match parse_int(trim(bill_text)) {
+    Ok(n) => n,
+    Err(_) => 0
+  }
+  if amount < 1 {
+    return Ok(Rejected("the bill must be a whole number of dollars, 1 or more"))
+  }
+  return share(amount, people)
+}

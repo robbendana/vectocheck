@@ -1,0 +1,7 @@
+module valid.minimal version "1"
+
+fn identity(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(x)
+}

@@ -1,0 +1,11 @@
+module bench.bad.verdicts version "0.1.0"
+
+// A policy with no way to say Ask: the gateway needs exactly Allow, Block(String) and Ask(String).
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  return Ok(Allow)
+}

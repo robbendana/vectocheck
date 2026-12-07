@@ -1,0 +1,32 @@
+[
+ {
+  "id": "tax-rounds-down",
+  "what": "Tax rounds down instead of half up.",
+  "find": "+ 5000, 10000)",
+  "replace": "+ 0, 10000)"
+ },
+ {
+  "id": "tax-on-subtotal",
+  "what": "Tax is charged on the subtotal, not the discounted amount.",
+  "find": "let taxable = subtotal - discount",
+  "replace": "let taxable = subtotal"
+ },
+ {
+  "id": "discount-rounds-up",
+  "what": "Discount rounds up.",
+  "find": "div(mod(subtotal, 100) ? * discount_pct, 100) ?",
+  "replace": "div(mod(subtotal, 100) ? * discount_pct + 99, 100) ?"
+ },
+ {
+  "id": "discount-ignored",
+  "what": "The discount is never taken off.",
+  "find": "total: taxable + tax",
+  "replace": "total: subtotal + tax"
+ },
+ {
+  "id": "qty-limit",
+  "what": "Allows 1,001 items.",
+  "find": "type Qty = Int32 where self >= 1 and self <= 1000",
+  "replace": "type Qty = Int32 where self >= 1 and self <= 1001"
+ }
+]

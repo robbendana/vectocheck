@@ -1,0 +1,13 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: `?` inside a contract would make a precondition return from the function early.
+// EXPECTED: E_TRY_IN_CONTRACT (both verifiers)
+fn innocent(x: Int32) -> Result[Int32, String]
+  effects []
+  requires Ok(x) ? == 1
+{
+  return Ok(x)
+}

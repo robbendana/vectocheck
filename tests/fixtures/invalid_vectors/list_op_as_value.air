@@ -1,0 +1,10 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: bind the `map` list operation to a local so it could be passed around as a value.
+// EXPECTED: E_HIGHER_ORDER_ALIAS_FORBIDDEN (both verifiers)
+fn launder(xs: List[Int32]) -> Result[Int32, String]
+  effects []
+{
+  let m = map
+  return Ok(len(xs))
+}

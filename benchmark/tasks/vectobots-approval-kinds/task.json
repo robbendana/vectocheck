@@ -1,0 +1,36 @@
+{
+  "title": "VectoBots approval card kinds (second field report)",
+  "source": "VectoBots field report 2026-11-28: approval card kinds for connector tool names, run on review.rs",
+  "covers": [
+    "named constants for shared word lists (one table row per listed word)",
+    "words_plain for joined spellings such as check_out",
+    "the field report's names: checkout, check_in, checkIn, show_and_send, showAndShare, get_send, get_delete",
+    "Rust, WebAssembly and ctypes engine parity",
+    "every mutant caught, no vacuous rule"
+  ],
+  "checks": [
+    {
+      "kind": "verifies",
+      "project": "reference"
+    },
+    {
+      "kind": "holdout",
+      "project": "reference",
+      "cases": "holdout.json"
+    },
+    {
+      "kind": "engines",
+      "project": "reference",
+      "cases": [
+        "reference/examples.json",
+        "holdout.json"
+      ]
+    },
+    {
+      "kind": "mutation",
+      "project": "reference",
+      "max_survivors": 0,
+      "max_vacuous": 0
+    }
+  ]
+}

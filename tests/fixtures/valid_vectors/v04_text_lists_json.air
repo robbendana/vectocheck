@@ -1,0 +1,54 @@
+module valid.v04_text_lists_json version "0.4.0"
+
+// Exercises the v0.4 additions: split/words/index_of/replace, bounded map/filter/all/any,
+// record literals with nested field access, and the builtin Json type. Both verifiers accept it.
+type Verdict = Union { Go, Ask, AlwaysAsk }
+type Meta = Record { source: String, tags: List[String] }
+type ToolCall = Record { name: String, input: Json, meta: Meta }
+
+cap audit.log : (String) -> Result[Unit, String]
+
+fn is_write_word(w: String) -> Result[Bool, String]
+  effects []
+{
+  return Ok(contains(["send", "delete", "create", "update", "write", "post", "remove"], w))
+}
+
+fn kind_of(j: Json) -> Result[String, String]
+  effects []
+{
+  return Ok(match j {
+    JNull => "null",
+    JBool(_) => "bool",
+    JInt(_) => "int",
+    JNum(_) => "number",
+    JStr(_) => "string",
+    JList(_) => "list",
+    JObj(_) => "object",
+  })
+}
+
+fn review(name: String, raw_input: String) -> Result[Verdict, String]
+  effects [audit.log]
+  ensures result != Ok(Go) or not any(words(name), w => w == "send")
+{
+  let input = json_parse(raw_input) ?
+  let call = ToolCall { name: name, input: input, meta: Meta { source: "mcp", tags: split("a,b", ",") } }
+  let guests = json_list(json_path(call.input, "event.attendees"))
+  let first = json_str(json_path(call.input, "event.attendees.0.email"))
+  let sql = match json_str(json_get(call.input, "sql")) { Some(s) => lower(s), None => "" }
+  audit.log(replace(call.meta.source, "mcp", "MCP")) ?
+  if len(guests) > 0 or first != None or index_of(sql, "delete ") >= 0 {
+    return Ok(AlwaysAsk)
+  }
+  let ws = words(call.name)
+  let writes = filter(ws, w => match is_write_word(w) { Ok(b) => b, Err(_) => true })
+  if len(writes) > 0 {
+    return Ok(Ask)
+  }
+  let lengths = map(ws, w => len(w))
+  if all(lengths, n => n > 0) and starts_with(name, "get") and kind_of(call.input) == Ok("object") {
+    return Ok(Go)
+  }
+  return Ok(Ask)
+}

@@ -1,0 +1,11 @@
+{
+  "name": "expense-approver",
+  "description": "Records team expenses; anything over $500 needs a person's approval first.",
+  "entrypoints": ["submit_expense", "lookup_expense"],
+  "capabilities": {
+    "boss.approve": {"adapter": "human.approve", "config": {"max_calls": 1}},
+    "ledger.save": {"adapter": "kv.put", "config": {"namespace": "ledger", "max_calls": 1}},
+    "ledger.load": {"adapter": "kv.get", "config": {"namespace": "ledger"}},
+    "clock.today": {"adapter": "clock.today", "config": {}}
+  }
+}

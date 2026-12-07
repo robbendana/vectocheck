@@ -1,0 +1,76 @@
+module app.rsvp version "0.2.0"
+
+// Launch party RSVPs: 50 spots shared by people and their guests, then a waitlist.
+// One sign-up per email. Each guest takes a spot, stored as "<email> guest <n>" (a space can't
+// appear in an email, so these keys never collide with a real sign-up).
+cap guests.find   : (String) -> Result[Option[String], String]
+cap guests.add    : (String, String) -> Result[Unit, String]
+cap guests.all    : (String) -> Result[List[String], String]
+cap waitlist.find : (String) -> Result[Option[String], String]
+cap waitlist.add  : (String, String) -> Result[Unit, String]
+cap waitlist.all  : (String) -> Result[List[String], String]
+
+type GuestCount = Int32 where self >= 0 and self <= 2
+
+type Reply = Union {
+  Confirmed(Int32),
+  Waitlisted(Int32),
+  AlreadyGoing(String),
+  AlreadyWaitlisted(String)
+}
+
+fn capacity() -> Result[Int32, String]
+  effects []
+{
+  return Ok(50)
+}
+
+fn rsvp(name: String, email: String, plus: GuestCount) -> Result[Reply, String]
+  effects [guests.find, guests.add, guests.all, waitlist.find, waitlist.add, waitlist.all]
+  requires len(name) > 0 and len(email) > 0
+{
+  let going = guests.find(email) ?
+  match going {
+    Some(_) => {
+      return Ok(AlreadyGoing(email))
+    },
+    None => {
+      let waiting = waitlist.find(email) ?
+      match waiting {
+        Some(_) => {
+          return Ok(AlreadyWaitlisted(email))
+        },
+        None => {
+          let cap_total = capacity() ?
+          let taken = guests.all("") ?
+          let group = plus + 1
+          if len(taken) + group <= cap_total {
+            guests.add(email, name) ?
+            if plus >= 1 {
+              guests.add(concat(email, " guest 1"), name) ?
+            }
+            if plus >= 2 {
+              guests.add(concat(email, " guest 2"), name) ?
+            }
+            return Ok(Confirmed(cap_total - len(taken) - group))
+          }
+          waitlist.add(email, concat(name, concat(" +", int_to_string(plus)))) ?
+          let queue = waitlist.all("") ?
+          return Ok(Waitlisted(len(queue)))
+        }
+      }
+    }
+  }
+}
+
+fn spots_left() -> Result[Int32, String]
+  effects [guests.all]
+  ensures match result {
+    Ok(n) => n >= 0 and n <= 50,
+    Err(_) => true
+  }
+{
+  let cap_total = capacity() ?
+  let taken = guests.all("") ?
+  return Ok(cap_total - len(taken))
+}

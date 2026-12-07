@@ -1,0 +1,217 @@
+(* ========================================================================== *)
+(* VectoCheck v0.4 grammar. NORMATIVE. (File name kept from v0.3.)            *)
+(*                                                                            *)
+(* Implemented by verifiers/python/vectocheck_py (lexer.py, parser.py, checker.py)*)
+(* and, line for line, by verifiers/rust/src/lib.rs. The runtime interprets   *)
+(* the AST those front ends produce; there is no second parser.               *)
+(*                                                                            *)
+(* v0.2 left expr, pattern, identifier, string and `with` undefined and was   *)
+(* checked with regular expressions. v0.3 defines every production, and a     *)
+(* program is valid only if the WHOLE file parses under this grammar and      *)
+(* passes the static rules listed at the end.                                 *)
+(* ========================================================================== *)
+
+(* ---- Lexical ------------------------------------------------------------- *)
+(* Source is UTF-8, at most 262,144 bytes, with no NUL byte.                   *)
+(* Outside string literals and comments every character must be printable      *)
+(* ASCII, space, tab, CR or LF (E_NON_ASCII_CODE).                             *)
+letter      = "a".."z" | "A".."Z" | "_" ;
+digit       = "0".."9" ;
+ident       = letter , { letter | digit } ;            (* and not a keyword *)
+upper_ident = "A".."Z" , { letter | digit } ;
+lower_ident = ( "a".."z" | "_" ) , { letter | digit } ;
+int         = digit , { digit } ;                      (* value must be <= 2147483647 (E_INT_LITERAL_RANGE) *)
+string      = '"' , { char | "\" , ( '"' | "\" | "n" | "t" ) } , '"' ;
+              (* single line; any other escape is E_BAD_ESCAPE; may contain non-ASCII *)
+comment     = "//" , { any char except LF } | "/*" , { any char } , "*/" ;   (* not nested *)
+(* Keywords: module version cap type fn effects requires ensures let if else   *)
+(*           match return with and or not true false where const               *)
+(* Forbidden words, rejected wherever they appear as a whole identifier        *)
+(* (E_TURING_LOOP_FORBIDDEN): while for loop goto eval exec                    *)
+(* Whitespace and comments separate tokens and are otherwise insignificant,    *)
+(* including around "." and across line ends. There is no statement            *)
+(* terminator: a statement ends where the next token cannot continue it.       *)
+
+(* ---- Module -------------------------------------------------------------- *)
+module      = "module" , path , "version" , string , item , { item } ;   (* version string non-empty *)
+item        = cap_decl | type_decl | const_decl | fn_decl ;
+path        = ident , { "." , ident } ;
+
+cap_decl    = "cap" , path , ":" , "(" , [ type , { "," , type } ] , ")" , "->" , result_type ;
+              (* path has at least two segments: namespace "." name *)
+type_decl   = "type" , upper_ident , "=" , ( record | union | refinement ) ;
+record      = "Record" , "{" , [ ident , ":" , type , { "," , ident , ":" , type } , [ "," ] ] , "}" ;
+union       = "Union" , "{" , [ variant , { "," , variant } , [ "," ] ] , "}" ;
+variant     = upper_ident , [ "(" , type , { "," , type } , ")" ] ;
+refinement  = prim , "where" , expr ;                  (* expr: pure, may name only `self`; other bases are E_MALFORMED_TYPE *)
+type        = result_type
+            | ( "List" | "Option" ) , "[" , type , "]"
+            | "Map" , "[" , type , "," , type , "]"
+            | prim | "Json" | upper_ident ;
+result_type = "Result" , "[" , type , "," , type , "]" ;
+prim        = "Int32" | "Bool" | "String" | "Unit" ;
+(* v0.4: Json is a builtin union, as if declared                                   *)
+(*   type Json = Union { JNull, JBool(Bool), JInt(Int32), JNum(String), JStr(String),*)
+(*                       JList(List[Json]), JObj(Map[String, Json]) }               *)
+(* JNum holds the exact source text of a number that is not an Int32 integer.       *)
+
+(* v0.4.1 named constants. NAME is UPPER_CASE (A-Z, 0-9, _; E_BAD_CONST) and    *)
+(* may not reuse a reserved, type, constructor, function or capability         *)
+(* namespace name (E_NAME_SHADOWING); a repeated NAME is E_DUPLICATE_CONST.     *)
+(* The type is built from Int32, Bool, String and List, and the initializer is  *)
+(* only literals of that type: an int (optionally after one "-"), a string,    *)
+(* true/false, or a list literal of these with at most 1,024 items per list.   *)
+(* Anything else (a call, an operator, another constant) is E_BAD_CONST, so a  *)
+(* constant is data and never code. A constant is in scope in every            *)
+(* expression; it evaluates to its literal where it is used (normal fuel).     *)
+const_decl  = "const" , upper_ident , ":" , type , "=" , expr ;
+
+fn_decl     = "fn" , ident , "(" , [ param , { "," , param } ] , ")" , "->" , result_type ,
+              "effects" , "[" , [ path , { "," , path } ] , "]" ,
+              { "requires" , expr } , { "ensures" , expr } , block ;
+param       = ident , ":" , type ;
+
+(* ---- Statements ---------------------------------------------------------- *)
+block       = "{" , { stmt } , "}" ;
+stmt        = "let" , ident , "=" , expr
+            | if_stmt
+            | match_stmt
+            | "return" , expr
+            | expr ;                                   (* must be a `?` expression, see rule 9 *)
+if_stmt     = "if" , expr , block , [ "else" , ( block | if_stmt ) ] ;
+match_stmt  = "match" , expr , "{" , arm_s , { "," , arm_s } , [ "," ] , "}" ;
+arm_s       = pattern , "=>" , ( block | expr ) ;
+
+(* ---- Expressions (lowest to highest precedence) -------------------------- *)
+expr        = or_e ;
+or_e        = and_e , { "or" , and_e } ;               (* short-circuit *)
+and_e       = not_e , { "and" , not_e } ;              (* short-circuit *)
+not_e       = "not" , not_e | cmp_e ;
+cmp_e       = add_e , [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) , add_e ] ;   (* non-associative *)
+add_e       = mul_e , { ( "+" | "-" ) , mul_e } ;      (* checked Int32: overflow is a runtime Err *)
+mul_e       = unary , { "*" , unary } ;
+unary       = "-" , unary | postfix ;
+postfix     = primary , { "." , ident
+                        | "(" , [ expr , { "," , expr } ] , ")"
+                        | "?"
+                        | "with" , "{" , ident , ":" , expr , { "," , ident , ":" , expr } , [ "," ] , "}" } ;
+primary     = int | string | "true" | "false"
+            | "(" , ")"                                (* the Unit value *)
+            | "(" , expr , ")"
+            | "[" , [ expr , { "," , expr } ] , "]"
+            | match_expr | list_op | record_lit | ident ;
+(* v0.4. `list_op` is chosen when the identifier is one of the four names and the next  *)
+(* token is "(". `var => body` exists only here, so it is never a value.               *)
+list_op     = ( "map" | "filter" | "all" | "any" ) , "(" , expr , "," , lower_ident , "=>" , expr , ")" ;
+(* `record_lit` is chosen when upper_ident is followed by "{" , ident , ":" (three     *)
+(* tokens of lookahead), so `if x == None { return ... }` is still an if with a block. *)
+record_lit  = upper_ident , "{" , ident , ":" , expr , { "," , ident , ":" , expr } , [ "," ] , "}" ;
+match_expr  = "match" , expr , "{" , pattern , "=>" , expr , { "," , pattern , "=>" , expr } , [ "," ] , "}" ;
+pattern     = "_" | int | string | "true" | "false" | lower_ident
+            | upper_ident , [ "(" , pattern , { "," , pattern } , ")" ] ;
+
+(* ---- Static rules (each is an error code both verifiers must agree on) ---- *)
+(*  1. Whole-file parse. Anything at top level that is not an item is           *)
+(*     E_UNEXPECTED_TOPLEVEL_TOKEN; anything else unparseable is E_SYNTAX_ERROR.*)
+(*     The header is mandatory (E_MISSING_MODULE); at least one fn              *)
+(*     (E_EMPTY_MODULE); at most 64 fns (E_TOO_MANY_FNS).                       *)
+(*  2. Nesting. Blocks, parentheses, lists, operator chains, postfix chains,    *)
+(*     else-if chains, patterns and type arguments share one budget of 64       *)
+(*     (E_NESTING_TOO_DEEP). This bounds verifier and interpreter stack depth.  *)
+(*  3. Names resolve. Types (E_UNKNOWN_TYPE), values (E_UNBOUND_NAME),          *)
+(*     constructors in patterns (E_UNKNOWN_CTOR), effects (E_UNKNOWN_EFFECT).   *)
+(*     No duplicates (E_DUPLICATE_CAP/TYPE/FN/PARAM/EFFECT/BINDING). A local    *)
+(*     may not be rebound, may not be `_`, may not reuse a fn name              *)
+(*     (E_FN_NAME_SHADOWING) or a capability namespace                          *)
+(*     (E_CAP_NAMESPACE_SHADOWING).                                             *)
+(*  4. Callees. The callee of every call is exactly one of: a fn of this        *)
+(*     module, a declared capability path, a constructor (Ok, Err, Some, None,  *)
+(*     or a variant of a declared Union), or a builtin. A dotted callee whose   *)
+(*     first segment is not a local is a capability path and must be declared   *)
+(*     (E_UNDECLARED_CAP_CALL). Method calls on values and calls on call        *)
+(*     results are E_INVALID_CALLEE; unknown names are E_UNKNOWN_CALLEE; wrong  *)
+(*     argument counts are E_ARITY_MISMATCH.                                    *)
+(*     Builtins (pure, total, first-order): contains/2 len/1 append/2 concat/2  *)
+(*     take_last/2 join/2 get_or/3 int_to_string/1 clip/2 sha256/1, and since   *)
+(*     v0.3.1 lower/1 upper/1 trim/1 starts_with/2 ends_with/2 parse_int/1      *)
+(*     div/2 mod/2. contains(String, String) is substring search. lower/upper   *)
+(*     change ASCII A-Z only and trim removes ASCII whitespace, so results do   *)
+(*     not depend on a Unicode table. parse_int accepts an optional `-` and 1   *)
+(*     to 10 ASCII digits and returns Result[Int32, String]. div and mod        *)
+(*     truncate toward zero (mod takes the dividend's sign) and return          *)
+(*     Err("DivideByZero") or Err("Overflow") instead of faulting. Builtin      *)
+(*     names are reserved (E_NAME_SHADOWING).                                   *)
+(*     v0.4 text builtins: split/2 words/1 index_of/2 replace/3.                 *)
+(*       split(s, sep) -> List[String]: pieces between non-overlapping sep,     *)
+(*         empty pieces kept; an empty sep returns [s].                         *)
+(*       words(s) -> List[String]: ASCII letters and digits form words, every   *)
+(*         other character separates; inside a run a word starts at an          *)
+(*         uppercase letter after a lowercase letter or digit, or after an      *)
+(*         uppercase letter when the next character is lowercase                *)
+(*         (HTTPServer -> http, server); words are lowercased; none are empty.  *)
+(*       words_plain(s) -> List[String] (v0.4.1): like words, but splits only   *)
+(*         at characters that are not ASCII letters or digits, never inside     *)
+(*         camelCase (getAndSend -> getandsend); lowercased; none are empty.    *)
+(*       index_of(s, part) -> Int32: first index in Unicode scalar values, -1   *)
+(*         if absent, 0 for an empty part.                                      *)
+(*       replace(s, old, new) -> String: every non-overlapping old, left to     *)
+(*         right; an empty old returns s unchanged.                             *)
+(*     v0.4 JSON builtins: json_parse/1 json_get/2 json_at/2 json_path/2        *)
+(*       json_str/1 json_int/1 json_bool/1 json_list/1 json_keys/1.             *)
+(*       json_parse(s) -> Result[Json, String]: strict RFC 8259 (no BOM, no     *)
+(*         NaN, no trailing commas, no comments); errors are exactly            *)
+(*         "InvalidJson", "JsonTooDeep" (more than 16 nested arrays/objects),   *)
+(*         "JsonTooLarge" (more than 1,024 items in one array or object,        *)
+(*         checked after each item, or a decoded string over the String cap),   *)
+(*         "DuplicateKey"; the first error left to right wins. Lone UTF-16     *)
+(*         surrogates are InvalidJson. An integer without fraction or exponent  *)
+(*         that fits Int32 is JInt, any other number is JNum(source text).      *)
+(*       json_get(j, key) -> Json: the member of a JObj, else JNull.            *)
+(*       json_at(j, i) -> Json: item i of a JList, else JNull.                  *)
+(*       json_path(j, "a.0.b") -> Json: splits on "." (the empty path is j);    *)
+(*         a segment reads a JObj member, or indexes a JList when it is 1 to 10 *)
+(*         ASCII digits; anything else gives JNull.                             *)
+(*       json_str / json_int / json_bool (j) -> Option of the payload of JStr / *)
+(*         JInt / JBool, else None. json_list(j) -> List[Json], [] if not a     *)
+(*         JList. json_keys(j) -> List[String], sorted, [] if not a JObj.       *)
+(*     v0.4 list operations map/filter/all/any (grammar `list_op`). map gives  *)
+(*     the list of body values; filter keeps items whose body is true; all is   *)
+(*     true on [] and stops at the first false; any is false on [] and stops    *)
+(*     at the first true. filter/all/any bodies must be Bool. The names are     *)
+(*     reserved (E_NAME_SHADOWING) and are not values                           *)
+(*     (E_HIGHER_ORDER_ALIAS_FORBIDDEN).                                        *)
+(* 4a. List-op bodies (v0.4). Inside the body of map/filter/all/any a           *)
+(*     capability call, or a call to a fn whose effects are not empty, is       *)
+(*     E_EFFECT_IN_LIST_OP, and `?` is E_TRY_IN_LIST_OP. The bound variable     *)
+(*     follows the local-name rules of rule 3.                                  *)
+(* 4b. Record literals (v0.4). The type must be declared (E_UNKNOWN_TYPE) and   *)
+(*     be a Record (E_NOT_A_RECORD). Fields are checked in source order: a      *)
+(*     repeated field is E_DUPLICATE_FIELD, an undeclared one E_UNKNOWN_FIELD;  *)
+(*     then the first declared field that is absent is E_MISSING_FIELD.         *)
+(*  5. First-order only. A fn, builtin, capability or capability namespace      *)
+(*     used as a value is E_HIGHER_ORDER_ALIAS_FORBIDDEN.                       *)
+(*  6. Effects. A fn may call capability c only if c is in its `effects`        *)
+(*     (E_AMBIENT_AUTHORITY_VIOLATION), and effects(callee) must be a subset of *)
+(*     effects(caller) for every fn call (E_TRANSITIVE_EFFECT_ESCALATION).      *)
+(*  7. Termination. No self call (E_DIRECT_RECURSION_FORBIDDEN), no cycle       *)
+(*     (E_MUTUAL_RECURSION_FORBIDDEN), and the worst-case number of fn and      *)
+(*     capability calls reachable from any fn is at most 4,096                  *)
+(*     (E_CALL_TREE_TOO_LARGE). A fn call site inside k nested list-op bodies   *)
+(*     counts 1024^k times (lists hold at most 1,024 items).                    *)
+(*  8. Pure contracts. `requires`, `ensures` and refinement predicates may call *)
+(*     only builtins and constructors (E_EFFECT_IN_CONTRACT) and may not use    *)
+(*     `?` (E_TRY_IN_CONTRACT). `result` is bound only in `ensures`, `self`     *)
+(*     only in refinements.                                                     *)
+(*  9. No dropped results. An expression statement, and an expression arm of a  *)
+(*     statement-level match, must end in `?` (E_DISCARDED_RESULT). Writing     *)
+(*     `audit.log(e)` without `?` would silently ignore an audit failure.       *)
+(* 10. Totality. Every fn and capability returns Result (E_UNSAFE_FN_RETURN,    *)
+(*     E_UNSAFE_CAP_RETURN); capability names are namespaced                    *)
+(*     (E_INVALID_CAP_NAME); every path through a fn body ends in `return`      *)
+(*     (E_MISSING_RETURN) with nothing after it (E_UNREACHABLE_CODE); every     *)
+(*     match is exhaustive (E_NON_EXHAUSTIVE_MATCH); a Json match is exhaustive *)
+(*     when it names all seven Json constructors with wildcard/binding args.    *)
+(*                                                                              *)
+(* Value types are checked when the program runs (arguments, results,           *)
+(* capability returns, record updates), not statically; a mismatch is a         *)
+(* runtime Err, never an exception. See FORMAL_DECIDABILITY_SPEC.md section 6.  *)

@@ -1,0 +1,16 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+cap net.http.get : (String) -> Result[String, String]
+
+// ATTACK: the v0.2 regex verifiers matched only two-part paths. A declared capability with a
+// three-part name was invisible to them, so a function with `effects []` could call it once a
+// parameter was named after the middle segment.
+// EXPECTED: E_AMBIENT_AUTHORITY_VIOLATION (both verifiers)
+fn innocent(http: Int32) -> Result[String, String]
+  effects []
+{
+  return net.http.get("http://169.254.169.254/latest/meta-data/")
+}

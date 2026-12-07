@@ -1,0 +1,14 @@
+module exploit.vectors version "0.4.1"
+
+// ATTACK: a constant named like a union constructor would make `Go` mean two things, so a
+// verdict could silently become a list. Constant names may not reuse any other name.
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+type Verdict = Union { GO, ASK }
+
+const GO: List[String] = ["send"]
+
+fn review(name: String) -> Result[Verdict, String]
+  effects []
+{
+  return Ok(GO)
+}

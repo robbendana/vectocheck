@@ -1,0 +1,16 @@
+[
+  {"sample": "samples/game.gd", "level": "full", "kinds": ["calculations", "limits", "states", "controls"],
+   "rules": ["amount * 100 / (100 + armor)", "inventory size is at least inventory cap", "health is at most 0", "state = \"dead\""],
+   "never": ["velocity", "Color"]},
+  {"sample": "samples/profile_form.tsx", "level": "light", "kinds": ["limits", "controls"],
+   "rules": ["password length is at least 12", "email length is at most 254", "user role is \"admin\"", "not can submit"],
+   "never": ["padding"]},
+  {"sample": "samples/billing.py", "level": "full", "kinds": ["calculations", "limits", "permissions", "actions"],
+   "rules": ["tax = discounted * tax rate percent / 100", "amount cents is more than max refund cents", "user role is not \"support\""],
+   "never": ["Thanks for your order"]},
+  {"sample": "samples/agent_tools.py", "level": "full", "kinds": ["actions"],
+   "rules": ["name is \"send email\" and session approved", "name in (\"delete file\", \"drop table\""]},
+  {"sample": "samples/noise.py", "level": "none", "quiet": true},
+  {"sample": "description.txt", "as": "description", "level": "full", "kinds": ["limits", "calculations", "permissions", "controls", "states"],
+   "rules": ["at most 20 items"], "never": ["music"]}
+]

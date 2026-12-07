@@ -1,0 +1,10 @@
+module m version "1"
+// Attack (runtime environment): both interpreters bind `result` while they evaluate ensures
+// clauses. A parameter named `result` would let the caller supply the value the postcondition
+// checks, so `ensures result == true` would pass while the function returns Ok(false).
+fn pay(result: Bool, amount: Int32) -> Result[Bool, String]
+  effects []
+  ensures result == true
+{
+  return Ok(false)
+}

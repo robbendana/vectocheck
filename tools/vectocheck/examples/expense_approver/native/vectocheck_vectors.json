@@ -1,0 +1,382 @@
+{
+  "format": "vectocheck-testvectors/1",
+  "generated_by": "vectocheck 0.5.0",
+  "project": "expense-approver",
+  "description": "Records team expenses; anything over $500 needs a person's approval first.",
+  "source": {
+    "app.air": "a36b0668ae70c2c2a0cfc35195866df7882837ca1aedfe4c6cb10aa6f0181e3f",
+    "vectocheck.json": "95de9e858fc27946c406811a05f0fdb34e0c81025d038efe59ef8d5955201b12",
+    "examples.json": "6cf65ae8376e93df92e1996978f13f6feccc2a6983b6a07bf1c16d15631aeb21"
+  },
+  "entrypoints": {
+    "submit_expense": {
+      "params": [
+        {
+          "name": "amount",
+          "type": "Amount"
+        },
+        {
+          "name": "category",
+          "type": "String"
+        },
+        {
+          "name": "note",
+          "type": "String"
+        }
+      ],
+      "returns": "Result[Decision, String]"
+    },
+    "lookup_expense": {
+      "params": [
+        {
+          "name": "key",
+          "type": "String"
+        }
+      ],
+      "returns": "Result[Option[String], String]"
+    }
+  },
+  "capabilities": {
+    "boss.approve": {
+      "params": [
+        "String"
+      ],
+      "returns": "Result[Bool, String]",
+      "max_calls": 1
+    },
+    "clock.today": {
+      "params": [],
+      "returns": "Result[String, String]",
+      "max_calls": 100
+    },
+    "ledger.load": {
+      "params": [
+        "String"
+      ],
+      "returns": "Result[Option[String], String]",
+      "max_calls": 100
+    },
+    "ledger.save": {
+      "params": [
+        "String",
+        "String"
+      ],
+      "returns": "Result[Unit, String]",
+      "max_calls": 1
+    }
+  },
+  "cases": [
+    {
+      "name": "small expense is saved without asking",
+      "says": "An expense of $120 for meals is saved under today's date and nobody is asked to approve it.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 120,
+        "category": "meals",
+        "note": "team lunch"
+      },
+      "mocks": {
+        "clock.today": {
+          "mode": "always",
+          "answers": [
+            {
+              "ok": "2026-11-28"
+            }
+          ]
+        },
+        "ledger.save": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": null
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/team lunch"
+          ]
+        }
+      },
+      "expect_calls": [
+        "clock.today",
+        "ledger.save"
+      ],
+      "forbid_calls": [
+        "boss.approve"
+      ],
+      "observed_calls": [
+        "clock.today",
+        "ledger.save"
+      ],
+      "observed_result": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/team lunch"
+          ]
+        }
+      }
+    },
+    {
+      "name": "big expense is saved once approved",
+      "says": "An expense over $500 asks for approval first, and is saved when approved.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 900,
+        "category": "equipment",
+        "note": "laptop"
+      },
+      "mocks": {
+        "boss.approve": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": true
+            }
+          ]
+        },
+        "clock.today": {
+          "mode": "always",
+          "answers": [
+            {
+              "ok": "2026-11-28"
+            }
+          ]
+        },
+        "ledger.save": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": null
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/laptop"
+          ]
+        }
+      },
+      "expect_calls": [
+        "boss.approve",
+        "clock.today",
+        "ledger.save"
+      ],
+      "forbid_calls": [],
+      "observed_calls": [
+        "boss.approve",
+        "clock.today",
+        "ledger.save"
+      ],
+      "observed_result": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/laptop"
+          ]
+        }
+      }
+    },
+    {
+      "name": "denied expense is never saved",
+      "says": "If the approver says no, nothing is written to the ledger.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 900,
+        "category": "equipment",
+        "note": "laptop"
+      },
+      "mocks": {
+        "boss.approve": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": false
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": {
+          "tag": "Denied",
+          "args": [
+            "laptop"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [
+        "ledger.save"
+      ],
+      "observed_calls": [
+        "boss.approve"
+      ],
+      "observed_result": {
+        "ok": {
+          "tag": "Denied",
+          "args": [
+            "laptop"
+          ]
+        }
+      }
+    },
+    {
+      "name": "exactly $500 needs no approval",
+      "says": "The approval threshold is strictly over $500.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 500,
+        "category": "travel",
+        "note": "train"
+      },
+      "mocks": {
+        "clock.today": {
+          "mode": "always",
+          "answers": [
+            {
+              "ok": "2026-11-28"
+            }
+          ]
+        },
+        "ledger.save": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": null
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/train"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [
+        "boss.approve"
+      ],
+      "observed_calls": [
+        "clock.today",
+        "ledger.save"
+      ],
+      "observed_result": {
+        "ok": {
+          "tag": "Saved",
+          "args": [
+            "2026-11-28/train"
+          ]
+        }
+      }
+    },
+    {
+      "name": "unknown category is rejected",
+      "says": "Only travel, meals and equipment are accepted; anything else is rejected without side effects.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 50,
+        "category": "gifts",
+        "note": "flowers"
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "unknown category: gifts"
+          ]
+        }
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "unknown category: gifts"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an empty note is refused",
+      "says": "Every expense needs a note.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 50,
+        "category": "meals",
+        "note": ""
+      },
+      "mocks": {},
+      "expect": {
+        "err_contains": "RequiresViolated"
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "err": "RequiresViolated: submit_expense clause 1"
+      }
+    },
+    {
+      "name": "zero dollars is refused",
+      "says": "Amounts must be between $1 and $100,000.",
+      "entry": "submit_expense",
+      "args": {
+        "amount": 0,
+        "category": "meals",
+        "note": "free lunch"
+      },
+      "mocks": {},
+      "expect": {
+        "err_contains": "amount"
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "err": "RuntimeFault: argument 'amount' of 'submit_expense' does not conform to Amount"
+      }
+    },
+    {
+      "name": "look up a saved expense",
+      "says": "Looking up a saved key returns its amount.",
+      "entry": "lookup_expense",
+      "args": {
+        "key": "2026-11-28/laptop"
+      },
+      "mocks": {
+        "ledger.load": {
+          "mode": "sequence",
+          "answers": [
+            {
+              "ok": "900"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "ok": "900"
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [
+        "ledger.load"
+      ],
+      "observed_result": {
+        "ok": "900"
+      }
+    }
+  ]
+}

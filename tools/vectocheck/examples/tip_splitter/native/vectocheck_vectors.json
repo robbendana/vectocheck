@@ -1,0 +1,456 @@
+{
+  "format": "vectocheck-testvectors/1",
+  "generated_by": "vectocheck 0.5.0",
+  "project": "tip-splitter",
+  "description": "Splits a bill in whole dollars between 1 to 20 people and reports the leftover dollars.",
+  "source": {
+    "app.air": "3733d81407d6ed46affe92b079bc5832bcdcf18cb4e40f950d7bfc78f2740776",
+    "vectocheck.json": "39f9763a2029ae16f8a2df0de0c220543a0f3142ca080bcc8571b9fba19e6ac7",
+    "examples.json": "5837b4e9359bc4e89f87f8172a29565503818e8333924b18b0e5517db6f9d85e"
+  },
+  "entrypoints": {
+    "split_bill": {
+      "params": [
+        {
+          "name": "bill_text",
+          "type": "String"
+        },
+        {
+          "name": "people",
+          "type": "People"
+        }
+      ],
+      "returns": "Result[Outcome, String]"
+    }
+  },
+  "capabilities": {},
+  "cases": [
+    {
+      "name": "even split with spaces around the bill",
+      "says": "A bill typed as ' 120 ' split between 4 people is $30 each with nothing left over.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": " 120 ",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            30,
+            0
+          ]
+        }
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            30,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "uneven split leaves a remainder",
+      "says": "A $100 bill split between 3 people is $33 each with $1 left over.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "100",
+        "people": 3
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            33,
+            1
+          ]
+        }
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            33,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "name": "one person pays it all",
+      "says": "With 1 person (the smallest group), that person pays the whole bill.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "57",
+        "people": 1
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            57,
+            0
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            57,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "twenty people is allowed",
+      "says": "With 20 people (the largest group), a $119 bill is $5 each with $19 left over.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "119",
+        "people": 20
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            5,
+            19
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            5,
+            19
+          ]
+        }
+      }
+    },
+    {
+      "name": "bill smaller than the group",
+      "says": "A $3 bill between 5 people is $0 each with all $3 left over.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "3",
+        "people": 5
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            0,
+            3
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            0,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "name": "smallest bill is one dollar",
+      "says": "A $1 bill is accepted.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "1",
+        "people": 1
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            1,
+            0
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Split",
+          "args": [
+            1,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "name": "zero people is refused",
+      "says": "The group must have at least 1 person.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "120",
+        "people": 0
+      },
+      "mocks": {},
+      "expect": {
+        "err_contains": "people"
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "err": "RuntimeFault: argument 'people' of 'split_bill' does not conform to People"
+      }
+    },
+    {
+      "name": "twenty-one people is refused",
+      "says": "The group can have at most 20 people.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "120",
+        "people": 21
+      },
+      "mocks": {},
+      "expect": {
+        "err_contains": "people"
+      },
+      "expect_calls": [],
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "err": "RuntimeFault: argument 'people' of 'split_bill' does not conform to People"
+      }
+    },
+    {
+      "name": "words are rejected",
+      "says": "A bill that is not a number is rejected.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "lots",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "empty bill is rejected",
+      "says": "A blank bill is rejected.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "   ",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cents are rejected",
+      "says": "A bill with cents such as '120.50' is rejected; whole dollars only.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "120.50",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "dollar sign is rejected",
+      "says": "A bill typed with a dollar sign such as '$120' is rejected; digits only.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "$120",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "negative bill is rejected",
+      "says": "A negative bill is rejected.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "-40",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "zero bill is rejected",
+      "says": "A $0 bill is rejected.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "0",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    },
+    {
+      "name": "absurdly large bill is rejected",
+      "says": "A bill too large to be a real number of dollars is rejected rather than miscalculated.",
+      "entry": "split_bill",
+      "args": {
+        "bill_text": "99999999999",
+        "people": 4
+      },
+      "mocks": {},
+      "expect": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      },
+      "expect_calls": null,
+      "forbid_calls": [],
+      "observed_calls": [],
+      "observed_result": {
+        "ok": {
+          "tag": "Rejected",
+          "args": [
+            "the bill must be a whole number of dollars, 1 or more"
+          ]
+        }
+      }
+    }
+  ]
+}

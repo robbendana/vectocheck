@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 260" width="960" height="260" role="img" aria-label="VectoCheck dark horizontal wordmark">
+  <defs>
+    <linearGradient id="wdkRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D" />
+      <stop offset="55%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#64748B" />
+    </linearGradient>
+    <linearGradient id="wdkLight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+    <linearGradient id="wdkMid" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#475569" />
+      <stop offset="100%" stop-color="#1E293B" />
+    </linearGradient>
+    <linearGradient id="wdkDark" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#334155" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+  </defs>
+
+  <rect width="960" height="260" rx="20" fill="#0B0F17" />
+
+  <g transform="translate(48, 22) scale(0.42)">
+    <polygon points="256,40 443,148 356,288 256,144" fill="url(#wdkLight)" />
+    <polygon points="256,40 256,144 156,288 69,148" fill="#64748B" />
+    <polygon points="69,148 156,288 156,314 69,364" fill="url(#wdkMid)" />
+    <polygon points="443,148 443,364 356,314 356,288" fill="url(#wdkDark)" />
+    <polygon points="69,364 156,314 256,314 256,472" fill="#1E293B" />
+    <polygon points="443,364 256,472 256,314 356,314" fill="#334155" />
+    <polyline points="69,148 256,40 443,148" fill="none" stroke="url(#wdkRim)" stroke-width="7" stroke-linejoin="round" />
+    <polygon points="256,40 443,148 443,364 256,472 69,364 69,148" fill="none" stroke="#475569" stroke-width="2.5" stroke-linejoin="round" />
+    <polygon points="256,144 356,314 156,314" fill="#0B0F17" stroke="#334155" stroke-width="2.5" stroke-linejoin="round" />
+    <circle cx="256" cy="256" r="24" fill="#161E2E" stroke="#334155" stroke-width="2.5" />
+    <line x1="256" y1="234" x2="256" y2="176" stroke="#10B981" stroke-width="6" stroke-linecap="round" />
+    <circle cx="256" cy="170" r="8" fill="#0B0F17" stroke="#10B981" stroke-width="4.5" />
+    <line x1="237" y1="267" x2="188" y2="296" stroke="#F59E0B" stroke-width="6" stroke-linecap="round" />
+    <circle cx="182" cy="300" r="8" fill="#0B0F17" stroke="#F59E0B" stroke-width="4.5" />
+    <line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="6" stroke-linecap="round" />
+    <circle cx="330" cy="300" r="8" fill="#0B0F17" stroke="#EF4444" stroke-width="4.5" />
+  </g>
+
+  <text x="296" y="138" fill="#F8FAFC" font-family="Inter, 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="82" font-weight="700" letter-spacing="-2">VectoCheck</text>
+  <text x="300" y="182" fill="#94A3B8" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="21" font-weight="500" letter-spacing="4">VERIFIED SAFETY GATE FOR AI AGENTS</text>
+</svg>

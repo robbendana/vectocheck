@@ -1,0 +1,528 @@
+[
+  {
+    "name": "first sign-up alone",
+    "says": "The first person, with no guests, is confirmed and 49 spots remain.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Ana",
+      "email": "ana@x.com",
+      "plus": 0
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": null
+        }
+      ],
+      "guests.all": [
+        {
+          "ok": []
+        }
+      ],
+      "guests.add": [
+        {
+          "ok": null
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Confirmed",
+        "args": [
+          49
+        ]
+      }
+    },
+    "expect_calls": [
+      "guests.find",
+      "waitlist.find",
+      "guests.all",
+      "guests.add"
+    ]
+  },
+  {
+    "name": "sign-up with two guests",
+    "says": "Someone bringing 2 guests takes 3 spots.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Bo",
+      "email": "bo@x.com",
+      "plus": 2
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": null
+        }
+      ],
+      "guests.all": [
+        {
+          "ok": [
+            "g0@x.com",
+            "g1@x.com",
+            "g2@x.com",
+            "g3@x.com",
+            "g4@x.com",
+            "g5@x.com",
+            "g6@x.com",
+            "g7@x.com",
+            "g8@x.com",
+            "g9@x.com"
+          ]
+        }
+      ],
+      "guests.add": [
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Confirmed",
+        "args": [
+          37
+        ]
+      }
+    },
+    "expect_calls": [
+      "guests.find",
+      "waitlist.find",
+      "guests.all",
+      "guests.add",
+      "guests.add",
+      "guests.add"
+    ]
+  },
+  {
+    "name": "group fills the last spots exactly",
+    "says": "With 48 spots taken, a person with 2 guests doesn't fit (needs 3) and the whole group goes on the waitlist.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Cy",
+      "email": "cy@x.com",
+      "plus": 2
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": null
+        }
+      ],
+      "guests.all": [
+        {
+          "ok": [
+            "g0@x.com",
+            "g1@x.com",
+            "g2@x.com",
+            "g3@x.com",
+            "g4@x.com",
+            "g5@x.com",
+            "g6@x.com",
+            "g7@x.com",
+            "g8@x.com",
+            "g9@x.com",
+            "g10@x.com",
+            "g11@x.com",
+            "g12@x.com",
+            "g13@x.com",
+            "g14@x.com",
+            "g15@x.com",
+            "g16@x.com",
+            "g17@x.com",
+            "g18@x.com",
+            "g19@x.com",
+            "g20@x.com",
+            "g21@x.com",
+            "g22@x.com",
+            "g23@x.com",
+            "g24@x.com",
+            "g25@x.com",
+            "g26@x.com",
+            "g27@x.com",
+            "g28@x.com",
+            "g29@x.com",
+            "g30@x.com",
+            "g31@x.com",
+            "g32@x.com",
+            "g33@x.com",
+            "g34@x.com",
+            "g35@x.com",
+            "g36@x.com",
+            "g37@x.com",
+            "g38@x.com",
+            "g39@x.com",
+            "g40@x.com",
+            "g41@x.com",
+            "g42@x.com",
+            "g43@x.com",
+            "g44@x.com",
+            "g45@x.com",
+            "g46@x.com",
+            "g47@x.com"
+          ]
+        }
+      ],
+      "waitlist.add": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.all": [
+        {
+          "ok": [
+            "cy@x.com"
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Waitlisted",
+        "args": [
+          1
+        ]
+      }
+    },
+    "forbid_calls": [
+      "guests.add"
+    ]
+  },
+  {
+    "name": "exact fit",
+    "says": "With 47 spots taken, a person with 2 guests takes the last 3 spots.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Di",
+      "email": "di@x.com",
+      "plus": 2
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": null
+        }
+      ],
+      "guests.all": [
+        {
+          "ok": [
+            "g0@x.com",
+            "g1@x.com",
+            "g2@x.com",
+            "g3@x.com",
+            "g4@x.com",
+            "g5@x.com",
+            "g6@x.com",
+            "g7@x.com",
+            "g8@x.com",
+            "g9@x.com",
+            "g10@x.com",
+            "g11@x.com",
+            "g12@x.com",
+            "g13@x.com",
+            "g14@x.com",
+            "g15@x.com",
+            "g16@x.com",
+            "g17@x.com",
+            "g18@x.com",
+            "g19@x.com",
+            "g20@x.com",
+            "g21@x.com",
+            "g22@x.com",
+            "g23@x.com",
+            "g24@x.com",
+            "g25@x.com",
+            "g26@x.com",
+            "g27@x.com",
+            "g28@x.com",
+            "g29@x.com",
+            "g30@x.com",
+            "g31@x.com",
+            "g32@x.com",
+            "g33@x.com",
+            "g34@x.com",
+            "g35@x.com",
+            "g36@x.com",
+            "g37@x.com",
+            "g38@x.com",
+            "g39@x.com",
+            "g40@x.com",
+            "g41@x.com",
+            "g42@x.com",
+            "g43@x.com",
+            "g44@x.com",
+            "g45@x.com",
+            "g46@x.com"
+          ]
+        }
+      ],
+      "guests.add": [
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        },
+        {
+          "ok": null
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Confirmed",
+        "args": [
+          0
+        ]
+      }
+    }
+  },
+  {
+    "name": "full goes to waitlist",
+    "says": "Once all 50 spots are taken, the next person goes on the waitlist and is told their place in line.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Ed",
+      "email": "ed@x.com",
+      "plus": 0
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": null
+        }
+      ],
+      "guests.all": [
+        {
+          "ok": [
+            "g0@x.com",
+            "g1@x.com",
+            "g2@x.com",
+            "g3@x.com",
+            "g4@x.com",
+            "g5@x.com",
+            "g6@x.com",
+            "g7@x.com",
+            "g8@x.com",
+            "g9@x.com",
+            "g10@x.com",
+            "g11@x.com",
+            "g12@x.com",
+            "g13@x.com",
+            "g14@x.com",
+            "g15@x.com",
+            "g16@x.com",
+            "g17@x.com",
+            "g18@x.com",
+            "g19@x.com",
+            "g20@x.com",
+            "g21@x.com",
+            "g22@x.com",
+            "g23@x.com",
+            "g24@x.com",
+            "g25@x.com",
+            "g26@x.com",
+            "g27@x.com",
+            "g28@x.com",
+            "g29@x.com",
+            "g30@x.com",
+            "g31@x.com",
+            "g32@x.com",
+            "g33@x.com",
+            "g34@x.com",
+            "g35@x.com",
+            "g36@x.com",
+            "g37@x.com",
+            "g38@x.com",
+            "g39@x.com",
+            "g40@x.com",
+            "g41@x.com",
+            "g42@x.com",
+            "g43@x.com",
+            "g44@x.com",
+            "g45@x.com",
+            "g46@x.com",
+            "g47@x.com",
+            "g48@x.com",
+            "g49@x.com"
+          ]
+        }
+      ],
+      "waitlist.add": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.all": [
+        {
+          "ok": [
+            "cy@x.com",
+            "ed@x.com"
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Waitlisted",
+        "args": [
+          2
+        ]
+      }
+    },
+    "forbid_calls": [
+      "guests.add"
+    ]
+  },
+  {
+    "name": "three guests refused",
+    "says": "Nobody can bring more than 2 guests.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Fay",
+      "email": "fay@x.com",
+      "plus": 3
+    },
+    "expect": {
+      "err_contains": "plus"
+    },
+    "expect_calls": []
+  },
+  {
+    "name": "no double sign-up",
+    "says": "Someone already going can't sign up again with the same email.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Ana again",
+      "email": "ana@x.com",
+      "plus": 1
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": "Ana"
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "AlreadyGoing",
+        "args": [
+          "ana@x.com"
+        ]
+      }
+    },
+    "forbid_calls": [
+      "guests.add",
+      "waitlist.add"
+    ]
+  },
+  {
+    "name": "no double waitlist",
+    "says": "Someone already on the waitlist can't join it twice.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Cy",
+      "email": "cy@x.com",
+      "plus": 0
+    },
+    "mocks": {
+      "guests.find": [
+        {
+          "ok": null
+        }
+      ],
+      "waitlist.find": [
+        {
+          "ok": "Cy +2"
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "AlreadyWaitlisted",
+        "args": [
+          "cy@x.com"
+        ]
+      }
+    },
+    "forbid_calls": [
+      "guests.add",
+      "waitlist.add"
+    ]
+  },
+  {
+    "name": "empty email refused",
+    "says": "A sign-up needs a name and an email.",
+    "entry": "rsvp",
+    "args": {
+      "name": "Dee",
+      "email": "",
+      "plus": 0
+    },
+    "expect": {
+      "err_contains": "RequiresViolated"
+    },
+    "expect_calls": []
+  },
+  {
+    "name": "spots left",
+    "says": "With 12 spots taken (people and guests), 38 are left.",
+    "entry": "spots_left",
+    "args": {},
+    "mocks": {
+      "guests.all": [
+        {
+          "ok": [
+            "g0@x.com",
+            "g1@x.com",
+            "g2@x.com",
+            "g3@x.com",
+            "g4@x.com",
+            "g5@x.com",
+            "g6@x.com",
+            "g7@x.com",
+            "g8@x.com",
+            "g9@x.com",
+            "g10@x.com",
+            "g11@x.com"
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "ok": 38
+    }
+  }
+]

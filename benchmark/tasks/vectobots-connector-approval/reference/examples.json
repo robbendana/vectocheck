@@ -1,0 +1,463 @@
+[
+  {
+    "name": "plain read goes ahead",
+    "says": "Reading calendar events with no guests goes ahead without asking.",
+    "entry": "review",
+    "args": {
+      "name": "get_events",
+      "input": {
+        "calendar": "primary"
+      }
+    },
+    "expect": {
+      "ok": "Go"
+    }
+  },
+  {
+    "name": "read that also sends asks",
+    "says": "A read-sounding tool that also sends (get_and_send_all) asks first.",
+    "entry": "review",
+    "args": {
+      "name": "get_and_send_all",
+      "input": {}
+    },
+    "expect": {
+      "ok": "Ask"
+    }
+  },
+  {
+    "name": "guest list always asks",
+    "says": "Creating an event with attendees always asks, because it invites other people.",
+    "entry": "review",
+    "args": {
+      "name": "list_free_slots",
+      "input": {
+        "event": {
+          "attendees": [
+            {
+              "email": "a@example.com"
+            }
+          ]
+        }
+      }
+    },
+    "expect": {
+      "ok": "AlwaysAsk"
+    }
+  },
+  {
+    "name": "rsvp always asks",
+    "says": "Answering an invitation always asks.",
+    "entry": "review",
+    "args": {
+      "name": "get_invite",
+      "input": {
+        "rsvp": "yes"
+      }
+    },
+    "expect": {
+      "ok": "AlwaysAsk"
+    }
+  },
+  {
+    "name": "empty name is refused",
+    "says": "A tool with an empty name is refused before any rule runs.",
+    "entry": "review",
+    "args": {
+      "name": "",
+      "input": null
+    },
+    "expect": {
+      "err_contains": "RequiresViolated"
+    }
+  },
+  {
+    "property": "a name that starts with a write word asks first",
+    "says": "{name} asks first",
+    "entry": "review",
+    "for_each": {
+      "name": [
+        "send_email",
+        "sendMessage",
+        "createEvent",
+        "write_note",
+        "post_to_channel",
+        "addLabel"
+      ]
+    },
+    "args": {
+      "input": {}
+    },
+    "expect": {
+      "ok": "Ask"
+    }
+  },
+  {
+    "table": "how names are read",
+    "says": "{name} with input {input} gives {expect}",
+    "entry": "review",
+    "columns": [
+      "name",
+      "input",
+      "expect"
+    ],
+    "rows": [
+      [
+        "list",
+        {},
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "listFiles",
+        {},
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "SearchDocs",
+        {
+          "q": "roadmap"
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "HTTPFetchStatus",
+        {},
+        {
+          "ok": "Ask"
+        }
+      ],
+      [
+        "fetch_status",
+        {},
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "run_query",
+        {
+          "sql": "SELECT * FROM t"
+        },
+        {
+          "ok": "Ask"
+        }
+      ],
+      [
+        "query_db",
+        {
+          "sql": "SELECT updated_at FROM t"
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "query_db",
+        {
+          "sql": "delete from t where 1=1"
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        "query_db",
+        {
+          "sql": "Update t SET a = 1"
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        "getter",
+        {},
+        {
+          "ok": "Ask"
+        }
+      ],
+      [
+        "--",
+        {},
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        "view_event",
+        {
+          "response_status": "accepted"
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        "readme",
+        {},
+        {
+          "ok": "Ask"
+        }
+      ],
+      [
+        "get_slots",
+        {
+          "attendees": [
+            "b@example.com"
+          ]
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ]
+    ]
+  },
+  {
+    "property": "every read verb on its own goes ahead",
+    "says": "{name} only reads, so it goes ahead",
+    "entry": "review",
+    "for_each": {
+      "name": [
+        "get_events",
+        "list_files",
+        "search_mail",
+        "read_doc",
+        "find_contact",
+        "fetch_page",
+        "query_index",
+        "view_sheet",
+        "lookup_user"
+      ]
+    },
+    "args": {
+      "input": {}
+    },
+    "expect": {
+      "ok": "Go"
+    }
+  },
+  {
+    "property": "a read verb followed by a write word still asks",
+    "says": "{name} reads but also changes something, so it asks first",
+    "entry": "review",
+    "for_each": {
+      "name": [
+        "get_and_send_all",
+        "list_and_update",
+        "getAndCreate",
+        "read_then_write",
+        "fetch_and_post",
+        "find_and_add",
+        "get_set",
+        "list_and_move",
+        "find_and_share",
+        "search_and_invite",
+        "read_and_reply",
+        "lookupAndForward",
+        "fetchThenUpload",
+        "view_edit",
+        "query_insert",
+        "get_patch",
+        "get_put"
+      ]
+    },
+    "args": {
+      "input": {}
+    },
+    "expect": {
+      "ok": "Ask"
+    }
+  },
+  {
+    "property": "anything that deletes always asks",
+    "entry": "review",
+    "for_each": {
+      "name": [
+        "delete_file",
+        "trashMessage",
+        "get_and_delete",
+        "list_and_remove",
+        "dropTable",
+        "PurgeCache",
+        "find_then_erase",
+        "destroy_vm",
+        "wipeDisk"
+      ]
+    },
+    "args": {
+      "input": {}
+    },
+    "expect": {
+      "ok": "AlwaysAsk"
+    }
+  },
+  {
+    "property": "SQL that changes data always asks",
+    "says": "a query tool running \"{input}\" always asks",
+    "entry": "review",
+    "for_each": {
+      "input": [
+        {
+          "sql": "INSERT INTO t VALUES (1)"
+        },
+        {
+          "sql": "update t set a=1"
+        },
+        {
+          "sql": "DELETE FROM t"
+        },
+        {
+          "sql": "drop table t"
+        },
+        {
+          "sql": "ALTER TABLE t ADD c int"
+        },
+        {
+          "sql": "truncate t"
+        },
+        {
+          "sql": "grant all on t to bob"
+        }
+      ]
+    },
+    "args": {
+      "name": "run_query"
+    },
+    "expect": {
+      "ok": "AlwaysAsk"
+    }
+  },
+  {
+    "property": "a read verb followed by a word that changes things still asks",
+    "says": "{name} reads but also changes something, so it asks first",
+    "entry": "review",
+    "for_each": {
+      "name": [
+        "find_and_replace",
+        "getAndRenameFile",
+        "list_then_submit",
+        "fetch_and_publish",
+        "get_and_merge_pr",
+        "read_and_respond"
+      ]
+    },
+    "args": {
+      "input": {}
+    },
+    "expect": {
+      "ok": "Ask"
+    }
+  },
+  {
+    "table": "who counts as other people",
+    "says": "attendees given as {input} gives {expect}",
+    "entry": "review",
+    "args": {
+      "name": "get_event"
+    },
+    "columns": [
+      "input",
+      "expect"
+    ],
+    "rows": [
+      [
+        {
+          "attendees": "a@example.com"
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "attendees": "   "
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        {
+          "attendees": "x"
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "attendees": []
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        {
+          "attendees": {}
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        {
+          "attendees": {
+            "email": "a@example.com"
+          }
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "attendees": false
+        },
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        {
+          "attendees": true
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "attendees": 3
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "event": {
+            "attendees": "b@example.com"
+          }
+        },
+        {
+          "ok": "AlwaysAsk"
+        }
+      ],
+      [
+        {
+          "attendees": null
+        },
+        {
+          "ok": "Go"
+        }
+      ]
+    ]
+  }
+]

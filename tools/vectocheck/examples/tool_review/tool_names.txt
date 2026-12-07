@@ -1,0 +1,15 @@
+# A sample corpus: one tool name per line. Try:
+#   vectocheck corpus examples/tool_review tool_names.txt --entry review --arg name --args '{"input": {}}'
+get_events
+list_calendars
+search_messages
+getThread
+send_email
+get_and_send_all
+list_and_delete
+createDraft
+trash_message
+read_file
+HTTPFetchStatus
+update_event
+query_db

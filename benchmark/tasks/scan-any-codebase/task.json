@@ -1,0 +1,13 @@
+{
+  "title": "Point anything at VectoCheck: game, UI, billing and agent code",
+  "source": "Rob's product vision, 2026-11-28: no up-front scoping; VectoCheck finds the rule-shaped part of any project and quietly leaves the rest",
+  "covers": [
+    "game logic: damage and heal math, caps, cooldowns, level-ups, stages",
+    "UI logic: form checks, what enables a button, what each role sees",
+    "billing: formulas, limits, who may refund",
+    "agent tools: sorting tool calls by name, actions that need a go-ahead",
+    "code with no rules at all gets nothing and no talk of what does not apply",
+    "the AI's own description instead of code"
+  ],
+  "checks": [{"kind": "scan", "cases": "cases.json"}]
+}

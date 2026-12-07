@@ -1,0 +1,470 @@
+[
+ {
+  "table": "every word in the shared lists (go or ask only)",
+  "entry": "review",
+  "says": "{name}: {expect}",
+  "columns": [
+   "name",
+   "expect"
+  ],
+  "rows": [
+   [
+    "get_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "list_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "search_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "read_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "find_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "fetch_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "query_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "view_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "show_items",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "delete_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "remove_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "trash_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "drop_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "purge_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "erase_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "wipe_item",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "checkout_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "pay_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "payment_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "purchase_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "buy_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "charge_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "refund_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "subscribe_order",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "share_doc",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "publish_doc",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "public_doc",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "send_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "forward_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "reply_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "email_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "post_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "invite_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "notify_message",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_create",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_update",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_write",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_add",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_set",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_move",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_edit",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_insert",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_upload",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_rename",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_merge",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_submit",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_label",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_unlabel",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_and_archive",
+    {
+     "ok_kind": "Ask"
+    }
+   ]
+  ]
+ },
+ {
+  "table": "the names from the field report (go or ask only)",
+  "entry": "review",
+  "columns": [
+   "name",
+   "says",
+   "expect"
+  ],
+  "rows": [
+   [
+    "checkout",
+    "checkout asks as a payment.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "check_out",
+    "check_out is still a checkout.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "CheckOut",
+    "CheckOut is still a checkout.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "getPaymentLink",
+    "a read that mentions payment asks as a payment.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "check_in",
+    "check_in asks as a plain change.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "checkIn",
+    "checkIn asks as a plain change.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "show_and_send",
+    "show_and_send asks as a send.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "showAndShare",
+    "showAndShare asks as a public share.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_send",
+    "get_send asks as a send.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_delete",
+    "get_delete asks as a delete.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_pay",
+    "get_pay asks as a payment.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "list_and_delete",
+    "list_and_delete asks as a delete.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "search_and_forward",
+    "search_and_forward asks as a send.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_then_post_public",
+    "get_then_post_public asks as a public share.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "trash_message",
+    "trash_message is a delete, not a send.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "unlabel_message",
+    "unlabel_message is a change, not a send.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "get_in",
+    "get_in goes ahead: in is not a write word.",
+    {
+     "ok_kind": "Go"
+    }
+   ],
+   [
+    "getaway_plans",
+    "getaway is not the verb get.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "whoami",
+    "an unknown verb asks as a change.",
+    {
+     "ok_kind": "Ask"
+    }
+   ],
+   [
+    "list",
+    "a one-word read goes ahead.",
+    {
+     "ok_kind": "Go"
+    }
+   ]
+  ],
+  "says": "{name}: {expect}"
+ },
+ {
+  "name": "a name with no words is refused",
+  "says": "A name with no letters or digits is refused before any rule runs.",
+  "entry": "review",
+  "args": {
+   "name": "__"
+  },
+  "expect": {
+   "err_contains": "RequiresViolated"
+  }
+ }
+]

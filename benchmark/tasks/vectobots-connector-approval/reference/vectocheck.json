@@ -1,0 +1,8 @@
+{
+  "name": "vectobots-connector-approval",
+  "description": "Decides whether an agent's connector tool call goes ahead, asks first, or always asks.",
+  "entrypoints": [
+    "review"
+  ],
+  "capabilities": {}
+}

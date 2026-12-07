@@ -1,0 +1,4 @@
+[
+  {"id": "send-word-forgotten", "what": "Forgets the send words: get_and_send_all goes ahead.", "find": "if has(ws, SEND_WORDS) ? {\n    return Ok(Ask(\"send\"))\n  }\n", "replace": ""},
+  {"id": "write-check-dropped", "what": "Forgets the write-word check after a read verb: get_and_create goes ahead.", "find": "if reads and not (has(ws, WRITE_WORDS) ?) {", "replace": "if reads {"}
+]

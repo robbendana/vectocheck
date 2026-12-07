@@ -1,0 +1,746 @@
+[
+ {
+  "table": "every state with every event, from the rule table",
+  "entry": "next_state",
+  "says": "{state} then {event} gives {expect}",
+  "columns": [
+   "state",
+   "event",
+   "expect"
+  ],
+  "rows": [
+   [
+    "cart",
+    "pay",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "paid"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "cancel",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "cancelled"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "cart",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "pack",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "packed"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "cancel",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "refunded"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "paid",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is paid cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "ship",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "shipped"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "cancel",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot cancel"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "packed",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is packed cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "deliver",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "delivered"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "cancel",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot cancel"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "shipped",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is shipped cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "cancel",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot cancel"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "return",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "refunded"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "delivered",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is delivered cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "cancel",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot cancel"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "cancelled",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cancelled cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot pay"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "pack",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot pack"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "ship",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot ship"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "deliver",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot deliver"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "cancel",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot cancel"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "return",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot return"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "refund",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot refund"
+      ]
+     }
+    }
+   ],
+   [
+    "refunded",
+    "reopen",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is refunded cannot reopen"
+      ]
+     }
+    }
+   ],
+   [
+    "PAID",
+    "Pack",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "packed"
+      ]
+     }
+    }
+   ],
+   [
+    "  Shipped ",
+    "DELIVER ",
+    {
+     "ok": {
+      "tag": "Moved",
+      "args": [
+       "delivered"
+      ]
+     }
+    }
+   ],
+   [
+    "pending",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "unknown state pending"
+      ]
+     }
+    }
+   ],
+   [
+    "",
+    "pay",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "unknown state "
+      ]
+     }
+    }
+   ],
+   [
+    "Cart",
+    "",
+    {
+     "ok": {
+      "tag": "NotAllowed",
+      "args": [
+       "an order that is cart cannot "
+      ]
+     }
+    }
+   ]
+  ]
+ }
+]

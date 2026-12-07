@@ -1,0 +1,8 @@
+{
+  "name": "vectobots-go-or-ask",
+  "description": "Which connector tool names go ahead and which ask, whatever the approval card says.",
+  "entrypoints": [
+    "review"
+  ],
+  "capabilities": {}
+}

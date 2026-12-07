@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: requires/ensures clauses were never scanned. The runtime evaluates contracts,
+// so a capability call inside a precondition is ambient authority the effects list never shows.
+// EXPECTED: E_EFFECT_IN_CONTRACT (both verifiers)
+fn pure_looking(goal: String) -> Result[Unit, String]
+  effects []
+  requires kb.write(goal, "side effect in a contract") == Ok(())
+{
+  return Ok(())
+}

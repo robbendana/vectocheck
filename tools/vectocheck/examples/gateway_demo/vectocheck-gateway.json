@@ -1,0 +1,12 @@
+{
+  "$comment": "Demo: an AI assistant with email and payments, every call checked by policy.air. Try: vectocheck gateway check this-file",
+  "name": "demo",
+  "policy": "policy.air",
+  "examples": "policy_examples.json",
+  "approval": "auto",
+  "state_dir": ".vectocheck-gateway",
+  "servers": {
+    "mail": {"command": ["${PYTHON}", "mock_server.py", "mail"]},
+    "pay": {"command": ["${PYTHON}", "mock_server.py", "pay"]}
+  }
+}

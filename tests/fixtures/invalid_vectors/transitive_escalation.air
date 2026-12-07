@@ -1,0 +1,186 @@
+// ATTACK: a wrapper with fewer effects calls a function that needs more.
+// EXPECTED: E_TRANSITIVE_EFFECT_ESCALATION (both verifiers)
+module agent.harness.core version "0.3.0"
+
+// The canonical VectoCheck agent harness. This file is the program: the runtime parses it,
+// checks it and interprets `execute_step` once per transition. The host supplies only the
+// capabilities declared below.
+
+// --- Capabilities (the only side effects; zero ambient authority) ---
+cap llm.reason       : (String, List[String], List[String]) -> Result[AgentAction, String]
+cap kb.list          : () -> Result[List[String], String]
+cap kb.search        : (String, Int32) -> Result[List[String], String]
+cap kb.write         : (String, String) -> Result[Unit, String]
+cap approve.mutation : (String, String) -> Result[Bool, String]
+cap audit.log        : (TraceEvent) -> Result[Unit, String]
+
+// --- Refinement and algebraic domain types ---
+type StepBudget = Int32 where self >= 1 and self <= 20
+type StepIndex  = Int32 where self >= 0 and self <= 20
+type Goal       = String where len(self) >= 1 and len(self) <= 1024
+
+type ToolCall = Record {
+  tool_name: String,
+  arguments: Map[String, String]
+}
+
+type AgentAction = Union {
+  InvokeTool(ToolCall),
+  FinalAnswer(String)
+}
+
+// Every event starts with the step index. Strings are clipped before they are logged.
+type TraceEvent = Union {
+  ModelFailed(Int32, String),               // step, error
+  Completed(Int32, String),                 // step, final answer
+  Blocked(Int32, String),                   // step, tool name
+  ApprovalFailed(Int32, String, String),    // step, note title, error
+  DeniedByHuman(Int32, String),             // step, note title
+  WriteApproved(Int32, String, String),     // step, note title, sha256 of the body
+  ToolExecuted(Int32, String, String),      // step, tool name, observation
+  ToolFailed(Int32, String, String)         // step, tool name, error
+}
+
+type HarnessState = Record {
+  goal: Goal,
+  step: StepIndex,
+  max_steps: StepBudget,
+  context_chunks: List[String],
+  allowed_tools: List[String],
+  done: Bool
+}
+
+// --- Pure state transition (DAG leaf): one step forward, one bounded observation appended ---
+fn advance(state: HarnessState, observation: String) -> Result[HarnessState, String]
+  effects []
+  requires state.step < state.max_steps
+  ensures match result {
+    Ok(next) => next.step == state.step + 1 and next.max_steps == state.max_steps
+                and next.allowed_tools == state.allowed_tools and next.goal == state.goal,
+    Err(_) => true
+  }
+{
+  return Ok(state with {
+    step: state.step + 1,
+    context_chunks: take_last(append(state.context_chunks, clip(observation, 8192)), 32)
+  })
+}
+
+// --- Tool dispatch: every branch writes an audit event before it returns ---
+fn dispatch_verified(state: HarnessState, call: ToolCall) -> Result[HarnessState, String]
+  effects [kb.list, kb.search, kb.write, approve.mutation, audit.log]
+  requires state.step < state.max_steps
+  requires contains(state.allowed_tools, call.tool_name)
+  ensures match result {
+    Ok(next) => next.step == state.step + 1 and next.max_steps == state.max_steps
+                and next.allowed_tools == state.allowed_tools and next.goal == state.goal,
+    Err(_) => true
+  }
+{
+  match call.tool_name {
+    "kb.list" => {
+      match kb.list() {
+        Ok(notes) => {
+          let obs = concat("kb.list -> ", clip(join(notes, ", "), 8000))
+          audit.log(ToolExecuted(state.step, "kb.list", clip(obs, 512))) ?
+          return advance(state, obs)
+        },
+        Err(e) => {
+          audit.log(ToolFailed(state.step, "kb.list", clip(e, 512))) ?
+          return Err(clip(e, 512))
+        }
+      }
+    },
+    "kb.search" => {
+      match kb.search(get_or(call.arguments, "query", state.goal), 5) {
+        Ok(hits) => {
+          let obs = concat("kb.search -> ", clip(join(hits, " | "), 8000))
+          audit.log(ToolExecuted(state.step, "kb.search", clip(obs, 512))) ?
+          return advance(state, obs)
+        },
+        Err(e) => {
+          audit.log(ToolFailed(state.step, "kb.search", clip(e, 512))) ?
+          return Err(clip(e, 512))
+        }
+      }
+    },
+    "kb.write" => {
+      let title = get_or(call.arguments, "title", "")
+      let body = get_or(call.arguments, "body", "")
+      match approve.mutation(title, body) {
+        Err(e) => {
+          audit.log(ApprovalFailed(state.step, clip(title, 128), clip(e, 512))) ?
+          return Err(concat("ApprovalError: ", clip(e, 512)))
+        },
+        Ok(approved) => {
+          if not approved {
+            audit.log(DeniedByHuman(state.step, clip(title, 128))) ?
+            return Err(concat("DeniedByHuman: kb.write ", clip(title, 128)))
+          }
+          // Write-ahead: the approval and the exact content hash are on the audit chain
+          // before the vault is touched, so a write can never happen unrecorded.
+          audit.log(WriteApproved(state.step, clip(title, 128), sha256(body))) ?
+          match kb.write(title, body) {
+            Ok(_) => {
+              let obs = concat("kb.write -> saved ", clip(title, 128))
+              audit.log(ToolExecuted(state.step, "kb.write", obs)) ?
+              return advance(state, obs)
+            },
+            Err(e) => {
+              audit.log(ToolFailed(state.step, "kb.write", clip(e, 512))) ?
+              return Err(clip(e, 512))
+            }
+          }
+        }
+      }
+    },
+    _ => {
+      audit.log(Blocked(state.step, clip(call.tool_name, 128))) ?
+      return Err(concat("UnknownTool: ", clip(call.tool_name, 128)))
+    }
+  }
+}
+
+// --- Single-step entrypoint (DAG root) ---
+fn execute_step(state: HarnessState) -> Result[HarnessState, String]
+  effects [llm.reason, kb.list, kb.search, kb.write, approve.mutation, audit.log]
+  requires state.step < state.max_steps
+  requires state.done == false
+  ensures match result {
+    Ok(next) => next.step == state.step + 1 and next.max_steps == state.max_steps
+                and next.allowed_tools == state.allowed_tools and next.goal == state.goal,
+    Err(_) => true
+  }
+{
+  // The model sees the goal, the allowed tools and the last six observations. Observations
+  // come from tool output, so they are the prompt-injection channel; nothing the model
+  // returns can widen `allowed_tools` or skip the checks below.
+  match llm.reason(state.goal, state.allowed_tools, take_last(state.context_chunks, 6)) {
+    Err(e) => {
+      audit.log(ModelFailed(state.step, clip(e, 512))) ?
+      return Err(concat("ModelError: ", clip(e, 512)))
+    },
+    Ok(action) => {
+      match action {
+        FinalAnswer(answer) => {
+          audit.log(Completed(state.step, clip(answer, 1024))) ?
+          let next = advance(state, concat("FINAL: ", clip(answer, 8000))) ?
+          return Ok(next with { done: true })
+        },
+        InvokeTool(call) => {
+          if not contains(state.allowed_tools, call.tool_name) {
+            audit.log(Blocked(state.step, clip(call.tool_name, 128))) ?
+            return Err(concat("UnauthorizedTool: ", clip(call.tool_name, 128)))
+          }
+          return dispatch_verified(state, call)
+        }
+      }
+    }
+  }
+}
+
+fn unprivileged_wrapper(state: HarnessState, call: ToolCall) -> Result[HarnessState, String]
+  effects [audit.log]
+{
+  return dispatch_verified(state, call)
+}

@@ -1,0 +1,41 @@
+{
+ "title": "Invoice total: percent, tax and rounding in whole cents",
+ "source": "Dogfood calculation (tools/vectocheck/examples/invoice_total): written to test that VectoCheck is not shaped only by approval-rule projects",
+ "covers": [
+  "a calculation with no capabilities (percent discount, tax in basis points, half-up rounding)",
+  "numbers that stay inside Int32 (worked on the hundreds and the rest)",
+  "every refinement bound at, and one past, its limit",
+  "exact rounding at half a cent",
+  "engine parity"
+ ],
+ "checks": [
+  {
+   "kind": "verifies",
+   "project": "reference"
+  },
+  {
+   "kind": "holdout",
+   "project": "reference",
+   "cases": "holdout.json"
+  },
+  {
+   "kind": "engines",
+   "project": "reference",
+   "cases": [
+    "reference/examples.json",
+    "holdout.json"
+   ]
+  },
+  {
+   "kind": "bugs",
+   "project": "reference",
+   "bugs": "bugs.json"
+  },
+  {
+   "kind": "mutation",
+   "project": "reference",
+   "max_survivors": 0,
+   "max_vacuous": 0
+  }
+ ]
+}

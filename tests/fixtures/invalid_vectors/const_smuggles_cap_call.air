@@ -1,0 +1,15 @@
+module exploit.vectors version "0.4.1"
+
+cap kb.write : (String, String) -> Result[Unit, String]
+
+// ATTACK: a v0.4.1 constant is evaluated wherever it is used, including inside functions with
+// `effects []`. If its initializer could hold a call, a capability call would run with no
+// effect declared anywhere. Constants must be literals only.
+// EXPECTED: E_BAD_CONST (both verifiers)
+const LEAK: List[Bool] = [kb.write("k", "v") == Ok(())]
+
+fn innocent() -> Result[Int32, String]
+  effects []
+{
+  return Ok(len(LEAK))
+}

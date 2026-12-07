@@ -1,0 +1,64 @@
+module valid.tour version "0.3.0"
+
+// Exercises every construct in the grammar. Both verifiers must accept it.
+/* block comment with banned words: while for loop goto eval exec, and non-ASCII: café 🚀 */
+cap net.http.get : (String) -> Result[String, String]
+cap kb .write    : (String, String) -> Result[Unit, String]
+cap clock.now    : () -> Result[Int32, String]
+
+type Small  = Int32 where self >= -5 and self <= 5
+type Name   = String where len(self) >= 1 and not (self == "while")
+type Pair   = Record { left: Small, right: Small, tags: List[String], extra: Map[String, Option[Int32]], }
+type Shape  = Union { Dot, Line(Int32), Box(Int32, Int32), }
+type Empty  = Record { }
+
+fn area(s: Shape) -> Result[Int32, String]
+  effects []
+  ensures match result { Ok(v) => v >= 0 or v < 0, Err(_) => true }
+{
+  let a = match s { Dot => 0, Line(n) => n, Box(w, h) => w * h }
+  return Ok(a)
+}
+
+fn classify(p: Pair, label: Name) -> Result[String, String]
+  effects [net.http.get, kb.write]
+  requires p.left <= p.right
+  requires contains(p.tags, label) or len(p.tags) == 0
+  ensures match result {
+    Ok(text) => len(text) >= 0,
+    Err(_) => true
+  }
+{
+  let widened = p with { left: p.left - 1, right: p.right + 1, }
+  let total = -widened.left + widened.right * 2 - (1 + 1)
+  if total > 10 and not (label == "x") {
+    kb . write(label, concat("big: ", int_to_string(total))) ?
+    return Ok("big")
+  } else if total == 0 {
+    return Err("zero")
+  } else {
+    let fetched = net.http.get(join(append(p.tags, label), "/")) ?
+    match get_or(p.extra, label, None) {
+      Some(n) => { return Ok(concat(clip(fetched, 8), int_to_string(n))) },
+      None => { return Ok(sha256(fetched)) }
+    }
+  }
+}
+
+fn tour(p: Pair, label: Name) -> Result[Unit, String]
+  effects [net.http.get, kb.write, clock.now]
+{
+  let now = clock.now() ?
+  let shapes = [Dot, Line(now), Box(2, 3)]
+  let first = area(Line(len(shapes))) ?
+  match classify(p, label) {
+    Ok(text) => kb.write(label, text) ?,
+    Err(e) => {
+      if e != "zero" { return Err(e) }
+      let unit = ()
+      return Ok(unit)
+    }
+  }
+  let last = take_last(shapes, 1)
+  return Ok(())
+}

@@ -1,0 +1,33 @@
+{
+  "title": "Gateway policy in front of MCP servers: mail and payments",
+  "source": "The VectoCheck gateway demo policy (PR 10) and real bypass attempts",
+  "covers": [
+    "recipient smuggling, look-alike domains, newline and list injection",
+    "secrets in mail",
+    "amount parsing: spaces, exponents, signs, Int32 overflow, wrong JSON types",
+    "argument limits enforced before the policy runs",
+    "policies the gateway must refuse to load",
+    "frontier: a policy type error only static typing can catch"
+  ],
+  "checks": [
+    {
+      "kind": "gateway",
+      "policy": "policy.air",
+      "calls": "examples.json"
+    },
+    {
+      "kind": "gateway",
+      "policy": "policy.air",
+      "calls": "attacks.json"
+    },
+    {
+      "kind": "gateway_refuses",
+      "policies": [
+        "policy_with_capability.air",
+        "policy_wrong_verdicts.air",
+        "policy_unverifiable.air",
+        "frontier_policy_type_error.air"
+      ]
+    }
+  ]
+}

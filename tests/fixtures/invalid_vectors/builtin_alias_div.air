@@ -1,0 +1,11 @@
+module exploit.vectors version "0.3.1"
+
+// ATTACK: bind the new `div` builtin to a local so it can be passed around as a value.
+// Builtins are first-order, exactly like functions and capabilities.
+// EXPECTED: E_HIGHER_ORDER_ALIAS_FORBIDDEN (both verifiers)
+fn launder(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let d = div
+  return Ok(x)
+}

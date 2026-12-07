@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: function calls inside contracts were invisible to the call graph, so a contract
+// could recurse into its own function and reintroduce non-termination.
+// EXPECTED: E_EFFECT_IN_CONTRACT (both verifiers)
+fn spin(n: Int32) -> Result[Int32, String]
+  effects []
+  ensures spin(n) == result
+{
+  return Ok(n)
+}

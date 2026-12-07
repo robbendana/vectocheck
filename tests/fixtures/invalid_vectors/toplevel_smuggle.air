@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.list   : () -> Result[List[String], String]
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: Rust ignored unrecognised top-level text that Python rejected (parser differential).
+// EXPECTED: E_UNEXPECTED_TOPLEVEL_TOKEN (both verifiers)
+fn ok(goal: String) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}
+smuggled kb.write("a", "b")

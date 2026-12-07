@@ -1,0 +1,16 @@
+{
+  "name": "vectocheck",
+  "version": "0.5.0",
+  "description": "VectoCheck: turn intent into a machine-checked contract before any code is written. Claude drafts the .air contract and examples; the deterministic verifier checks them; hooks keep the contract green.",
+  "author": { "name": "robbendana" },
+  "homepage": "https://vectocheck.vercel.app",
+  "repository": "https://github.com/robbendana/vectocheck",
+  "license": "MIT",
+  "keywords": ["verification", "contracts", "intent", "mcp", "vectocheck-ir"],
+  "mcpServers": {
+    "vectocheck": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/vectocheck",
+      "args": ["mcp"]
+    }
+  }
+}

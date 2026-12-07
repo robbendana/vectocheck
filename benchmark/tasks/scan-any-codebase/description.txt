@@ -1,0 +1,4 @@
+Players can carry at most 20 items. Fireballs cost 15 mana and have a cooldown of 8 seconds.
+Damage is the attack times 1.5 on a critical hit. When health reaches zero the game is over.
+Only moderators can ban a player. The Start button is disabled until a name is entered.
+The background music fades in when the menu opens.

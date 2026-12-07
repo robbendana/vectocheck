@@ -1,0 +1,10 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: parse untrusted input and ignore a parse failure.
+// EXPECTED: E_DISCARDED_RESULT (both verifiers)
+fn f(raw: String) -> Result[Unit, String]
+  effects []
+{
+  json_parse(raw)
+  return Ok(())
+}

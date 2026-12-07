@@ -1,0 +1,16 @@
+module bench.frontier.policy_type_error version "0.1.0"
+
+// FRONTIER (static typing). For one rare tool the policy returns a number where a Verdict belongs.
+// The gateway fails closed (Block) when it happens, but a type checker should refuse the policy
+// before the gateway ever starts.
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  if call.tool == "rarely_used_export" {
+    return Ok(len(call.args))
+  }
+  return Ok(Block("not on the allowlist"))
+}

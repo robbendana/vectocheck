@@ -1,0 +1,57 @@
+{
+  "title": "Expense approver: contract as the spec for real Python code (test export and conformance)",
+  "source": "The hand-written reference project and its native Python implementation (PR 9)",
+  "covers": [
+    "exported native tests pass on real code and catch planted bugs in it",
+    "conformance over stdin/stdout catches the same bugs, crashes included",
+    "drift between examples and exported tests is detected",
+    "held-out boundary and failure cases (approver down, ledger full)",
+    "Rust, WebAssembly and ctypes engine parity with capabilities",
+    "frontier: a type error only static typing can catch",
+    "mutation guard: the reference examples (written in PR 9) leave 8 survivors, which the held-out boundary cases cover",
+    "every requires/ensures is seen failing on an example or a mutant, and every return is reached by an example"
+  ],
+  "checks": [
+    {
+      "kind": "verifies",
+      "project": "reference"
+    },
+    {
+      "kind": "holdout",
+      "project": "reference",
+      "cases": "holdout.json"
+    },
+    {
+      "kind": "engines",
+      "project": "reference",
+      "cases": [
+        "reference/examples.json",
+        "holdout.json"
+      ]
+    },
+    {
+      "kind": "bugs",
+      "project": "reference",
+      "bugs": "bugs.json"
+    },
+    {
+      "kind": "mutation",
+      "project": "reference",
+      "max_survivors": 8,
+      "max_vacuous": 0
+    },
+    {
+      "kind": "export",
+      "project": "reference",
+      "native": "native/python",
+      "bugs": "native_bugs.json"
+    },
+    {
+      "kind": "conform",
+      "project": "reference",
+      "native": "native/python",
+      "adapter": "conform_adapter.py",
+      "bugs": "native_bugs.json"
+    }
+  ]
+}

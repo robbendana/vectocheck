@@ -1,0 +1,411 @@
+[
+ {
+  "table": "held-out invoices, checked against plain integer maths",
+  "entry": "invoice_total",
+  "says": "price {unit_price} x {qty}, {discount_pct}% off, tax {tax_bp} bp gives {expect}",
+  "columns": [
+   "unit_price",
+   "qty",
+   "discount_pct",
+   "tax_bp",
+   "expect"
+  ],
+  "rows": [
+   [
+    1,
+    1,
+    0,
+    5000,
+    {
+     "ok": {
+      "subtotal": 1,
+      "discount": 0,
+      "tax": 1,
+      "total": 2
+     }
+    }
+   ],
+   [
+    3,
+    7,
+    15,
+    725,
+    {
+     "ok": {
+      "subtotal": 21,
+      "discount": 3,
+      "tax": 1,
+      "total": 19
+     }
+    }
+   ],
+   [
+    99,
+    3,
+    50,
+    1250,
+    {
+     "ok": {
+      "subtotal": 297,
+      "discount": 148,
+      "tax": 19,
+      "total": 168
+     }
+    }
+   ],
+   [
+    2499,
+    12,
+    5,
+    800,
+    {
+     "ok": {
+      "subtotal": 29988,
+      "discount": 1499,
+      "tax": 2279,
+      "total": 30768
+     }
+    }
+   ],
+   [
+    1,
+    1000,
+    100,
+    0,
+    {
+     "ok": {
+      "subtotal": 1000,
+      "discount": 1000,
+      "tax": 0,
+      "total": 0
+     }
+    }
+   ],
+   [
+    333333,
+    3,
+    33,
+    333,
+    {
+     "ok": {
+      "subtotal": 999999,
+      "discount": 329999,
+      "tax": 22311,
+      "total": 692311
+     }
+    }
+   ],
+   [
+    1000000,
+    1000,
+    100,
+    10000,
+    {
+     "ok": {
+      "subtotal": 1000000000,
+      "discount": 1000000000,
+      "tax": 0,
+      "total": 0
+     }
+    }
+   ],
+   [
+    7,
+    13,
+    7,
+    7,
+    {
+     "ok": {
+      "subtotal": 91,
+      "discount": 6,
+      "tax": 0,
+      "total": 85
+     }
+    }
+   ],
+   [
+    250,
+    4,
+    10,
+    1000,
+    {
+     "ok": {
+      "subtotal": 1000,
+      "discount": 100,
+      "tax": 90,
+      "total": 990
+     }
+    }
+   ],
+   [
+    1050,
+    2,
+    0,
+    2000,
+    {
+     "ok": {
+      "subtotal": 2100,
+      "discount": 0,
+      "tax": 420,
+      "total": 2520
+     }
+    }
+   ],
+   [
+    5,
+    1,
+    0,
+    1000,
+    {
+     "ok": {
+      "subtotal": 5,
+      "discount": 0,
+      "tax": 1,
+      "total": 6
+     }
+    }
+   ],
+   [
+    15,
+    1,
+    0,
+    333,
+    {
+     "ok": {
+      "subtotal": 15,
+      "discount": 0,
+      "tax": 0,
+      "total": 15
+     }
+    }
+   ],
+   [
+    8,
+    1,
+    0,
+    625,
+    {
+     "ok": {
+      "subtotal": 8,
+      "discount": 0,
+      "tax": 1,
+      "total": 9
+     }
+    }
+   ],
+   [
+    999999,
+    999,
+    99,
+    9999,
+    {
+     "ok": {
+      "subtotal": 998999001,
+      "discount": 989009010,
+      "tax": 9988992,
+      "total": 19978983
+     }
+    }
+   ],
+   [
+    100,
+    10,
+    25,
+    1900,
+    {
+     "ok": {
+      "subtotal": 1000,
+      "discount": 250,
+      "tax": 143,
+      "total": 893
+     }
+    }
+   ],
+   [
+    339563,
+    971,
+    19,
+    6468,
+    {
+     "ok": {
+      "subtotal": 329715673,
+      "discount": 62645977,
+      "tax": 172740679,
+      "total": 439810375
+     }
+    }
+   ],
+   [
+    682554,
+    50,
+    9,
+    8779,
+    {
+     "ok": {
+      "subtotal": 34127700,
+      "discount": 3071493,
+      "tax": 27264244,
+      "total": 58320451
+     }
+    }
+   ],
+   [
+    98702,
+    375,
+    74,
+    950,
+    {
+     "ok": {
+      "subtotal": 37013250,
+      "discount": 27389805,
+      "tax": 914227,
+      "total": 10537672
+     }
+    }
+   ],
+   [
+    953893,
+    520,
+    27,
+    614,
+    {
+     "ok": {
+      "subtotal": 496024360,
+      "discount": 133926577,
+      "tax": 22232804,
+      "total": 384330587
+     }
+    }
+   ],
+   [
+    90122,
+    445,
+    53,
+    1144,
+    {
+     "ok": {
+      "subtotal": 40104290,
+      "discount": 21255273,
+      "tax": 2156328,
+      "total": 21005345
+     }
+    }
+   ],
+   [
+    252353,
+    93,
+    70,
+    6955,
+    {
+     "ok": {
+      "subtotal": 23468829,
+      "discount": 16428180,
+      "tax": 4896771,
+      "total": 11937420
+     }
+    }
+   ],
+   [
+    61981,
+    847,
+    72,
+    2028,
+    {
+     "ok": {
+      "subtotal": 52497907,
+      "discount": 37798493,
+      "tax": 2981041,
+      "total": 17680455
+     }
+    }
+   ],
+   [
+    993473,
+    229,
+    80,
+    9551,
+    {
+     "ok": {
+      "subtotal": 227505317,
+      "discount": 182004253,
+      "tax": 43458066,
+      "total": 88959130
+     }
+    }
+   ],
+   [
+    993744,
+    64,
+    73,
+    9593,
+    {
+     "ok": {
+      "subtotal": 63599616,
+      "discount": 46427719,
+      "tax": 16473001,
+      "total": 33644898
+     }
+    }
+   ],
+   [
+    415949,
+    51,
+    28,
+    763,
+    {
+     "ok": {
+      "subtotal": 21213399,
+      "discount": 5939751,
+      "tax": 1165379,
+      "total": 16439027
+     }
+    }
+   ],
+   [
+    1000001,
+    1,
+    0,
+    0,
+    {
+     "err_contains": "does not conform to"
+    }
+   ],
+   [
+    0,
+    0,
+    0,
+    0,
+    {
+     "err_contains": "does not conform to"
+    }
+   ],
+   [
+    100,
+    1,
+    101,
+    0,
+    {
+     "err_contains": "does not conform to"
+    }
+   ],
+   [
+    100,
+    1,
+    0,
+    10001,
+    {
+     "err_contains": "does not conform to"
+    }
+   ],
+   [
+    -5,
+    1,
+    0,
+    0,
+    {
+     "err_contains": "does not conform to"
+    }
+   ]
+  ]
+ }
+]

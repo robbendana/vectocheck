@@ -1,0 +1,32 @@
+[
+ {
+  "id": "day-30-too-early",
+  "what": "Refuses on day 30.",
+  "find": "if days_since_purchase > 30 {",
+  "replace": "if days_since_purchase >= 30 {"
+ },
+ {
+  "id": "exact-balance-refused",
+  "what": "Refuses the exact remaining balance.",
+  "find": "if amount > left {",
+  "replace": "if amount >= left {"
+ },
+ {
+  "id": "refund-before-check",
+  "what": "Pays out before checking the limit.",
+  "find": "  let left = paid - already_refunded\n",
+  "replace": "  payments.refund(order_id, int_to_string(amount)) ?\n  let left = paid - already_refunded\n"
+ },
+ {
+  "id": "paid-not-tracked",
+  "what": "Ignores what was already refunded.",
+  "find": "let left = paid - already_refunded",
+  "replace": "let left = paid"
+ },
+ {
+  "id": "zero-pays",
+  "what": "A $0 refund still pays out.",
+  "find": "  if amount == 0 {\n    return Ok(NothingToRefund)\n  }\n",
+  "replace": ""
+ }
+]

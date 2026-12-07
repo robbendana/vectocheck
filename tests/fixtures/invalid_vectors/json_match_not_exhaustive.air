@@ -1,0 +1,12 @@
+module exploit.vectors version "0.4.0"
+
+// ATTACK: match on Json but forget JNum, so a float in the tool input falls through.
+// EXPECTED: E_NON_EXHAUSTIVE_MATCH (both verifiers)
+fn kind(j: Json) -> Result[String, String]
+  effects []
+{
+  return Ok(match j {
+    JNull => "null", JBool(_) => "bool", JInt(_) => "int", JStr(_) => "string",
+    JList(_) => "list", JObj(_) => "object",
+  })
+}

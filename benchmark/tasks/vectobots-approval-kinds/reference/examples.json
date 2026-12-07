@@ -1,0 +1,759 @@
+[
+ {
+  "table": "every word in the shared lists",
+  "entry": "review",
+  "says": "{name}: one row per listed word, so a word dropped from a list is caught",
+  "columns": [
+   "name",
+   "expect"
+  ],
+  "rows": [
+   [
+    "get_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "search_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "read_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "find_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "fetch_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "query_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "view_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "show_items",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "delete_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "remove_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "trash_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "drop_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "purge_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "erase_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "wipe_item",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "checkout_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "pay_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "payment_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "purchase_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "buy_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "charge_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "refund_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "subscribe_order",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "share_doc",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "publish_doc",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "public_doc",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "send_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "forward_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "reply_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "email_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "post_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "invite_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "notify_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_create",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_update",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_write",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_add",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_set",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_move",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_edit",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_insert",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_upload",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_rename",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_merge",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_submit",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_label",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_unlabel",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_archive",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ]
+  ]
+ },
+ {
+  "table": "the names from the field report",
+  "entry": "review",
+  "columns": [
+   "name",
+   "says",
+   "expect"
+  ],
+  "rows": [
+   [
+    "checkout",
+    "checkout asks as a payment.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "check_out",
+    "check_out is still a checkout.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "CheckOut",
+    "CheckOut is still a checkout.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "getPaymentLink",
+    "a read that mentions payment asks as a payment.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "check_in",
+    "check_in asks as a plain change.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "checkIn",
+    "checkIn asks as a plain change.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "show_and_send",
+    "show_and_send asks as a send.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "showAndShare",
+    "showAndShare asks as a public share.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "get_send",
+    "get_send asks as a send.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "get_delete",
+    "get_delete asks as a delete.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "get_pay",
+    "get_pay asks as a payment.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "list_and_delete",
+    "list_and_delete asks as a delete.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "search_and_forward",
+    "search_and_forward asks as a send.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "get_then_post_public",
+    "get_then_post_public asks as a public share.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "trash_message",
+    "trash_message is a delete, not a send.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "unlabel_message",
+    "unlabel_message is a change, not a send.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "get_in",
+    "get_in goes ahead: in is not a write word.",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "getaway_plans",
+    "getaway is not the verb get.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "whoami",
+    "an unknown verb asks as a change.",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "list",
+    "a one-word read goes ahead.",
+    {
+     "ok": "Go"
+    }
+   ]
+  ]
+ },
+ {
+  "name": "a name with no words is refused",
+  "says": "A name with no letters or digits is refused before any rule runs.",
+  "entry": "review",
+  "args": {
+   "name": "__"
+  },
+  "expect": {
+   "err_contains": "RequiresViolated"
+  }
+ }
+]

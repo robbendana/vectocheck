@@ -1,0 +1,40 @@
+module app.newsletter version "0.1.0"
+
+cap drafts.read   : (String) -> Result[String, String]
+cap ready.save    : (String, String) -> Result[Unit, String]
+cap editor.review : (String) -> Result[String, String]
+cap screen.show   : (String) -> Result[Unit, String]
+cap me.approve    : (String) -> Result[Bool, String]
+
+type Outcome = Union {
+  Published(String),
+  NotApproved(String),
+  TooLong(Int32)
+}
+
+fn review_prompt(text: String) -> Result[String, String]
+  effects []
+{
+  return Ok(concat("Check this newsletter draft for typos and tone. List each problem on its own line.\n\n", text))
+}
+
+fn check_draft(name: String) -> Result[Outcome, String]
+  effects [drafts.read, ready.save, editor.review, screen.show, me.approve]
+  requires len(name) > 0
+{
+  let text = drafts.read(name) ?
+  let size = len(text)
+  if size > 20000 {
+    screen.show(concat("Rejected: the draft has ", concat(int_to_string(size), " characters (limit 20000)."))) ?
+    return Ok(TooLong(size))
+  }
+  let prompt = review_prompt(text) ?
+  let feedback = editor.review(prompt) ?
+  screen.show(concat("Feedback:\n", feedback)) ?
+  let approved = me.approve(concat("Save a final copy of ", concat(name, " to the ready folder?"))) ?
+  if not approved {
+    return Ok(NotApproved(name))
+  }
+  ready.save(name, text) ?
+  return Ok(Published(name))
+}

@@ -1,0 +1,13 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: a parameter named like a capability namespace, so `kb.write(...)` reads as a method
+// call on a value instead of a capability call.
+// EXPECTED: E_CAP_NAMESPACE_SHADOWING (both verifiers)
+fn innocent(kb: Int32) -> Result[Unit, String]
+  effects []
+{
+  return kb.write("a", "b")
+}

@@ -1,0 +1,32 @@
+[
+ {
+  "id": "ship-from-paid",
+  "what": "Lets a paid order ship without packing.",
+  "find": "if state == \"packed\" and event == \"ship\" {",
+  "replace": "if (state == \"packed\" or state == \"paid\") and event == \"ship\" {"
+ },
+ {
+  "id": "cancel-after-ship",
+  "what": "Lets a shipped order be cancelled.",
+  "find": "if state == \"paid\" and event == \"cancel\" {",
+  "replace": "if (state == \"paid\" or state == \"shipped\") and event == \"cancel\" {"
+ },
+ {
+  "id": "case-sensitive",
+  "what": "Does not lower-case the state.",
+  "find": "let s = lower(trim(state))",
+  "replace": "let s = trim(state)"
+ },
+ {
+  "id": "cancelled-reopens",
+  "what": "A cancelled order can be paid again.",
+  "find": "if state == \"cart\" and event == \"pay\" {",
+  "replace": "if (state == \"cart\" or state == \"cancelled\") and event == \"pay\" {"
+ },
+ {
+  "id": "refunded-not-known",
+  "what": "Refunded is not a known state.",
+  "find": "[\"cart\", \"paid\", \"packed\", \"shipped\", \"delivered\", \"cancelled\", \"refunded\"]",
+  "replace": "[\"cart\", \"paid\", \"packed\", \"shipped\", \"delivered\", \"cancelled\"]"
+ }
+]

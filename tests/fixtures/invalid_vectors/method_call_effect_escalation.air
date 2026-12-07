@@ -1,0 +1,19 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: an effect-free function reaches an effectful one through method syntax, hiding the
+// call edge from the transitive effect check.
+// EXPECTED: E_INVALID_CALLEE (both verifiers)
+fn writer(x: Int32) -> Result[Unit, String]
+  effects [kb.write]
+{
+  return kb.write("a", "b")
+}
+
+fn innocent(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  return x.writer(x)
+}

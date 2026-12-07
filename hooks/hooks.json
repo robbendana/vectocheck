@@ -1,0 +1,39 @@
+{
+  "description": "VectoCheck: re-verify a project whenever its contract, manifest or examples change, and don't finish while one fails (VECTOCHECK_HOOKS=off disables)",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vectocheck\" hook post-edit",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vectocheck\" hook stop",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/vectocheck\" hook session-start",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+module exploit.vectors version "0.3.1"
+
+// ATTACK: a parameter named after the new `lower` builtin, so a reader sees `lower(...)`
+// and cannot tell which one runs. Builtin names are reserved.
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+fn confuse(lower: String) -> Result[String, String]
+  effects []
+{
+  return Ok(lower)
+}

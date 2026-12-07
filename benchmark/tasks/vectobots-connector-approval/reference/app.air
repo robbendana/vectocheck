@@ -1,0 +1,98 @@
+module benchmark.vectobots_approval version "0.2.0"
+
+// Decides whether an AI agent's call to a connector tool may go ahead on its own, must ask the
+// person first, or must always ask (never auto-approved). Pure: it reads only the tool's name
+// and its JSON input, and it can touch nothing.
+type Verdict = Union { Go, Ask, AlwaysAsk }
+
+// True when the FIRST word of the name is a read verb: `get_events`, `listFiles`, `SearchDocs`.
+fn starts_with_read_verb(ws: List[String]) -> Result[Bool, String]
+  effects []
+{
+  let phrase = concat(join(ws, " "), " ")
+  return Ok(any(["get", "list", "search", "read", "find", "fetch", "query", "view", "lookup"],
+                v => starts_with(phrase, concat(v, " "))))
+}
+
+fn is_write_word(w: String) -> Result[Bool, String]
+  effects []
+{
+  return Ok(contains(["send", "create", "update", "write", "post", "add", "set", "move", "share",
+                      "invite", "reply", "forward", "upload", "edit", "insert", "patch", "put",
+                      "replace", "rename", "submit", "publish", "merge", "respond"], w))
+}
+
+fn is_destructive_word(w: String) -> Result[Bool, String]
+  effects []
+{
+  return Ok(contains(["delete", "remove", "trash", "drop", "purge", "erase", "destroy", "wipe"], w))
+}
+
+// SQL text that changes data. Word-based, so "selected_update_time" in a column name doesn't count.
+fn sql_writes(input: Json) -> Result[Bool, String]
+  effects []
+{
+  let sql = match json_str(json_get(input, "sql")) { Some(s) => s, None => "" }
+  return Ok(any(words(sql), w => contains(["insert", "update", "delete", "drop", "alter", "truncate", "grant"], w)))
+}
+
+// A guest field names someone unless it is missing, null, false, blank or empty. A single
+// address given as a string (`"attendees": "a@b.c"`) or as an object still names someone.
+fn names_people(v: Json) -> Result[Bool, String]
+  effects []
+{
+  match v {
+    JNull => {
+      return Ok(false)
+    },
+    JBool(b) => {
+      return Ok(b)
+    },
+    JStr(s) => {
+      return Ok(len(trim(s)) > 0)
+    },
+    JList(xs) => {
+      return Ok(len(xs) > 0)
+    },
+    JObj(_) => {
+      return Ok(len(json_keys(v)) > 0)
+    },
+    _ => {
+      return Ok(true)
+    }
+  }
+}
+
+// The call would involve other people: a guest list, attendees, or an RSVP answer.
+fn involves_others(input: Json) -> Result[Bool, String]
+  effects []
+{
+  let top = names_people(json_get(input, "attendees")) ?
+  let nested = names_people(json_path(input, "event.attendees")) ?
+  let rsvp = json_get(input, "rsvp") != JNull or json_get(input, "response_status") != JNull
+  return Ok(top or nested or rsvp)
+}
+
+fn review(name: String, input: Json) -> Result[Verdict, String]
+  effects []
+  requires len(name) > 0
+  ensures result != Ok(Go) or not any(words(name), w => w == "send" or w == "delete" or w == "trash")
+{
+  let ws = words(name)
+  if len(ws) == 0 {
+    return Ok(AlwaysAsk)
+  }
+  let destructive = any(ws, w => is_destructive_word(w) == Ok(true))
+  let others = involves_others(input) ?
+  let sql = sql_writes(input) ?
+  if destructive or others or sql {
+    return Ok(AlwaysAsk)
+  }
+  let first_is_read = starts_with_read_verb(ws) ?
+  // A read verb first is not enough: `get_and_send_all` reads AND sends, so it asks.
+  let writes = any(ws, w => is_write_word(w) == Ok(true))
+  if first_is_read and not writes {
+    return Ok(Go)
+  }
+  return Ok(Ask)
+}

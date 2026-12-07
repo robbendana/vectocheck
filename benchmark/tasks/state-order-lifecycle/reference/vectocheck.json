@@ -1,0 +1,6 @@
+{
+  "name": "order-lifecycle",
+  "description": "Which step an order may move to next: cart, paid, packed, shipped, delivered, cancelled or refunded.",
+  "entrypoints": ["next_state"],
+  "capabilities": {}
+}

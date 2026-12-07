@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+cap net.http.get : (String) -> Result[String, String]
+
+// ATTACK: same blind spot, used to take a three-part capability as a first-class value.
+// EXPECTED: E_HIGHER_ORDER_ALIAS_FORBIDDEN (both verifiers)
+fn innocent(x: Int32) -> Result[String, String]
+  effects [net.http.get]
+{
+  let fetch = net.http.get
+  return Ok("aliased")
+}

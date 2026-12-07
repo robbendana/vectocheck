@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectocheck-runtime"
+version = "0.3.0"
+description = "VectoCheck contract interpreter and host: SQLite FTS5 vault, tamper-evident audit log, SSRF-guarded model client"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []

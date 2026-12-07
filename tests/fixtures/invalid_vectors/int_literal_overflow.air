@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: an integer literal outside Int32, which would put a value no type admits into a
+// local and (at thousands of digits) crash an integer parser.
+// EXPECTED: E_INT_LITERAL_RANGE (both verifiers)
+fn innocent(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let big = 99999999999999999999
+  return Ok(x)
+}

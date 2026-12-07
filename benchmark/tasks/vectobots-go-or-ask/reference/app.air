@@ -1,0 +1,53 @@
+module benchmark.vectobots_approval_kinds version "0.1.0"
+
+// From the second VectoBots field report (2026-11-28): which connector tool names go ahead, and
+// which ask, by the kind of approval card shown. The word lists are data, so they are named
+// constants that every rule shares. Pure: it reads only the tool's name and can touch nothing.
+type Card = Union { Go, Ask(String) }
+
+const READ_VERBS: List[String] = ["get", "list", "search", "read", "find", "fetch", "query", "view", "show"]
+const DELETE_WORDS: List[String] = ["delete", "remove", "trash", "drop", "purge", "erase", "wipe"]
+// checkout, payment and purchase are not here: PAY_STEMS already catches them (the mutation check showed it).
+const PAY_WORDS: List[String] = ["pay", "buy", "charge", "refund", "subscribe"]
+const PUBLIC_WORDS: List[String] = ["share", "publish", "public"]
+const SEND_WORDS: List[String] = ["send", "forward", "reply", "email", "post", "invite", "notify"]
+const WRITE_WORDS: List[String] = ["create", "update", "write", "add", "set", "move", "edit", "insert",
+                                   "upload", "rename", "merge", "submit", "label", "unlabel", "archive"]
+// Joined-up spellings a word split cannot see: `check_out` and `CheckOut` are still a checkout.
+const PAY_STEMS: List[String] = ["checkout", "payment", "purchase"]
+
+fn has(ws: List[String], vocab: List[String]) -> Result[Bool, String]
+  effects []
+{
+  return Ok(any(ws, w => contains(vocab, w)))
+}
+
+fn review(name: String) -> Result[Card, String]
+  effects []
+  requires len(words(name)) > 0
+  // Written out, not via the lists, so dropping a word from a list still breaks this promise.
+  ensures result != Ok(Go) or not any(words(name), w => w == "send" or w == "delete" or w == "pay" or w == "share")
+{
+  let ws = words(name)
+  // words_plain keeps camelCase together, so "check_out", "checkOut" and "CHECK-OUT" all join to "checkout".
+  let joined = join(words_plain(name), "")
+  if has(ws, DELETE_WORDS) ? {
+    return Ok(Ask("delete"))
+  }
+  if (has(ws, PAY_WORDS) ?) or any(PAY_STEMS, p => contains(joined, p)) {
+    return Ok(Ask("payment"))
+  }
+  if has(ws, PUBLIC_WORDS) ? {
+    return Ok(Ask("public_share"))
+  }
+  if has(ws, SEND_WORDS) ? {
+    return Ok(Ask("send"))
+  }
+  // A read verb first goes ahead only when nothing else in the name writes.
+  let first = join(ws, " ")
+  let reads = any(READ_VERBS, v => starts_with(concat(first, " "), concat(v, " ")))
+  if reads and not (has(ws, WRITE_WORDS) ?) {
+    return Ok(Go)
+  }
+  return Ok(Ask("change"))
+}

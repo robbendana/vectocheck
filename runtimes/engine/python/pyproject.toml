@@ -1,0 +1,6 @@
+[project]
+name = "vectocheck-engine"
+version = "0.3.1"
+description = "Python binding (ctypes, standard library only) for the VectoCheck Rust engine"
+requires-python = ">=3.11"
+dependencies = []

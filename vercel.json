@@ -1,0 +1,37 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "**": false,
+      "release": true
+    }
+  },
+  "functions": {
+    "api/mcp.py": {
+      "maxDuration": 60,
+      "includeFiles": "{tools/vectocheck/vectocheck/**,verifiers/python/vectocheck_py/**,runtimes/python/vectocheck_runtime/**,tools/vectocheck/examples/gateway_demo/**,deploy/vercel/**,specs/grammar/**}"
+    },
+    "api/mock.py": {
+      "maxDuration": 60,
+      "includeFiles": "{tools/vectocheck/vectocheck/**,verifiers/python/vectocheck_py/**,runtimes/python/vectocheck_runtime/**,tools/vectocheck/examples/gateway_demo/**,deploy/vercel/**,specs/grammar/**}"
+    },
+    "api/tools.py": {
+      "maxDuration": 60,
+      "includeFiles": "{tools/vectocheck/vectocheck/**,tools/vectocheck/examples/expense_approver/**,verifiers/python/vectocheck_py/**,runtimes/python/vectocheck_runtime/**,specs/grammar/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/mcp",
+      "destination": "/api/mcp"
+    },
+    {
+      "source": "/",
+      "destination": "/api/tools"
+    },
+    {
+      "source": "/mcp-tools",
+      "destination": "/api/tools"
+    }
+  ]
+}

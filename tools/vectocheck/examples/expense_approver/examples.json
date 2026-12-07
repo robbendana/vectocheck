@@ -1,0 +1,71 @@
+[
+  {
+    "name": "small expense is saved without asking",
+    "says": "An expense of $120 for meals is saved under today's date and nobody is asked to approve it.",
+    "entry": "submit_expense",
+    "args": {"amount": 120, "category": "meals", "note": "team lunch"},
+    "mocks": {"clock.today": {"ok": "2026-11-28"}, "ledger.save": [{"ok": null}]},
+    "expect": {"ok": {"tag": "Saved", "args": ["2026-11-28/team lunch"]}},
+    "expect_calls": ["clock.today", "ledger.save"],
+    "forbid_calls": ["boss.approve"]
+  },
+  {
+    "name": "big expense is saved once approved",
+    "says": "An expense over $500 asks for approval first, and is saved when approved.",
+    "entry": "submit_expense",
+    "args": {"amount": 900, "category": "equipment", "note": "laptop"},
+    "mocks": {"boss.approve": [{"ok": true}], "clock.today": {"ok": "2026-11-28"}, "ledger.save": [{"ok": null}]},
+    "expect": {"ok": {"tag": "Saved", "args": ["2026-11-28/laptop"]}},
+    "expect_calls": ["boss.approve", "clock.today", "ledger.save"]
+  },
+  {
+    "name": "denied expense is never saved",
+    "says": "If the approver says no, nothing is written to the ledger.",
+    "entry": "submit_expense",
+    "args": {"amount": 900, "category": "equipment", "note": "laptop"},
+    "mocks": {"boss.approve": [{"ok": false}]},
+    "expect": {"ok": {"tag": "Denied", "args": ["laptop"]}},
+    "forbid_calls": ["ledger.save"]
+  },
+  {
+    "name": "exactly $500 needs no approval",
+    "says": "The approval threshold is strictly over $500.",
+    "entry": "submit_expense",
+    "args": {"amount": 500, "category": "travel", "note": "train"},
+    "mocks": {"clock.today": {"ok": "2026-11-28"}, "ledger.save": [{"ok": null}]},
+    "expect": {"ok": {"tag": "Saved", "args": ["2026-11-28/train"]}},
+    "forbid_calls": ["boss.approve"]
+  },
+  {
+    "name": "unknown category is rejected",
+    "says": "Only travel, meals and equipment are accepted; anything else is rejected without side effects.",
+    "entry": "submit_expense",
+    "args": {"amount": 50, "category": "gifts", "note": "flowers"},
+    "expect": {"ok": {"tag": "Rejected", "args": ["unknown category: gifts"]}},
+    "expect_calls": []
+  },
+  {
+    "name": "an empty note is refused",
+    "says": "Every expense needs a note.",
+    "entry": "submit_expense",
+    "args": {"amount": 50, "category": "meals", "note": ""},
+    "expect": {"err_contains": "RequiresViolated"},
+    "expect_calls": []
+  },
+  {
+    "name": "zero dollars is refused",
+    "says": "Amounts must be between $1 and $100,000.",
+    "entry": "submit_expense",
+    "args": {"amount": 0, "category": "meals", "note": "free lunch"},
+    "expect": {"err_contains": "amount"},
+    "expect_calls": []
+  },
+  {
+    "name": "look up a saved expense",
+    "says": "Looking up a saved key returns its amount.",
+    "entry": "lookup_expense",
+    "args": {"key": "2026-11-28/laptop"},
+    "mocks": {"ledger.load": [{"ok": "900"}]},
+    "expect": {"ok": "900"}
+  }
+]

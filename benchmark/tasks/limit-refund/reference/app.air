@@ -1,0 +1,33 @@
+module app.refunds version "0.1.0"
+
+// Refund limits: refund within 30 days, never more than what is left of what the customer paid.
+
+cap payments.refund : (String, String) -> Result[Unit, String]
+
+type Cents = Int32 where self >= 0 and self <= 100000000
+
+type Outcome = Union {
+  Refunded(Int32),      // cents refunded
+  TooMuch(Int32),       // the most that could be refunded
+  Expired,
+  NothingToRefund
+}
+
+fn refund(order_id: String, paid: Cents, already_refunded: Cents, amount: Cents, days_since_purchase: Int32)
+  -> Result[Outcome, String]
+  effects [payments.refund]
+  requires already_refunded <= paid and len(order_id) > 0
+{
+  if amount == 0 {
+    return Ok(NothingToRefund)
+  }
+  if days_since_purchase > 30 {
+    return Ok(Expired)
+  }
+  let left = paid - already_refunded
+  if amount > left {
+    return Ok(TooMuch(left))
+  }
+  payments.refund(order_id, int_to_string(amount)) ?
+  return Ok(Refunded(amount))
+}

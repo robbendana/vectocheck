@@ -1,0 +1,6 @@
+[
+  {"id": "leftover-dropped", "what": "Forgets the leftover dollars.", "find": "  return Ok(Split(each, leftover))\n", "replace": "  return Ok(Split(each, 0))\n"},
+  {"id": "zero-bill-allowed", "what": "Accepts a $0 bill.", "find": "  if amount < 1 {\n", "replace": "  if amount < 0 {\n"},
+  {"id": "spaces-not-trimmed", "what": "Does not trim spaces, so ' 120 ' is rejected.", "find": "parse_int(trim(bill_text))", "replace": "parse_int(bill_text)"},
+  {"id": "rounds-up", "what": "Rounds each share up instead of down.", "find": "  let each = div(bill, people) ?\n", "replace": "  let each = div(bill + people - 1, people) ?\n"}
+]

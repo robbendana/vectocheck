@@ -1,0 +1,264 @@
+# VectoCheck gateway
+
+The gateway puts a verified `.air` policy contract in front of MCP servers. An AI client (Claude Code,
+Claude Desktop, Cursor, your own agent) connects to the gateway instead of to the servers. Every tool
+call goes through the policy first, and the policy says one of three things:
+
+* **Allow**: the call is forwarded unchanged.
+* **Block (reason)**: the call is refused and the AI is told why. The server never sees it.
+* **Ask (reason)**: the call is held until a person approves that exact call.
+
+Every decision, approval and forwarded result is written to the same tamper-evident, hash-chained
+audit log the rest of VectoCheck uses, and it is written *before* the next step happens. If the log
+can't be written, nothing is forwarded.
+
+Because the check happens at the edge, it doesn't matter what language the servers or the app are
+written in. The gateway is standard-library Python with no dependencies, like everything else here.
+
+```
+ AI client ──MCP──► VectoCheck gateway ──MCP──► mail server
+                    │ policy.air: decide()  ├─────► payments server
+                    │ audit.jsonl (chained) └─────► any MCP server (stdio or HTTPS)
+                    └ approvals (elicitation, terminal or /admin)
+```
+
+## Try the demo (2 minutes, nothing is really sent)
+
+`tools/vectocheck/examples/gateway_demo/` has a mock email server, a mock payments server and a
+policy that guards both. From a clone:
+
+```bash
+export PATH="$PWD/bin:$PATH"
+cd tools/vectocheck/examples/gateway_demo
+vectocheck gateway check vectocheck-gateway.json     # verify the policy, run its 23 examples
+vectocheck gateway tools vectocheck-gateway.json     # the 7 tools the AI will see
+```
+
+Then connect Claude Code to it:
+
+```bash
+claude mcp add demo-gateway -- "$PWD/../../../../bin/vectocheck" gateway run "$PWD/vectocheck-gateway.json"
+```
+
+Ask Claude to "send Sam (sam@acme.test) a lunch invite", "email stranger@evil.example", "pay acct-42
+$50", "pay acct-42 $500", "close the account". The first and third go through, the second and fourth
+ask you first, the last is refused. Run `vectocheck gateway audit vectocheck-gateway.json` to see
+exactly what happened.
+
+What the demo policy (`policy.air`) says, in plain English:
+
+| Tool | Rule |
+| :--- | :--- |
+| `mail.list_inbox`, `pay.get_balance` | always allowed |
+| `mail.send_email` | needs a recipient and a subject; at most 5 per session; refused if it looks like it contains a password or key; allowed to one `@acme.test` address; anything else (outside addresses, lists, `a@x.com, b@acme.test`, `b@acme.test.evil.example`) asks a person |
+| `pay.create_payment` | whole positive cents only, USD or EUR only, needs `to_account`; up to $100.00 allowed, up to $1,000.00 asks a person, more is refused; at most 10 per session |
+| `pay.refund_payment` | always asks a person |
+| anything else (`mail.delete_all`, `pay.close_account`, unknown servers) | refused: default deny |
+
+## Writing a policy
+
+A policy is an ordinary VectoCheck module with one required shape:
+
+```
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{ ... }
+```
+
+* It may have helper functions and types, but **no capabilities at all**. A policy can't read,
+  write, send or ask for anything, so the same call always gets the same verdict, and the
+  verifier proves it terminates.
+* `args` is the tool's arguments flattened to strings: strings as they are, numbers and booleans as
+  their JSON text (`5`, `12.5`, `true`), `null` as `null`, arrays and objects as compact canonical
+  JSON. Use `parse_int` for numbers: `12.5` and `"12"`-with-spaces fail cleanly. An argument too big
+  to inspect whole (over 64 KB, or more than 64 arguments) is blocked, never truncated.
+* `calls_so_far` is how many earlier calls to this same tool in this session were forwarded.
+* `Err(...)`, a failed `requires`/`ensures`, a runtime fault or running out of fuel all mean **Block**.
+* The gateway forwards exactly the arguments the policy saw (parsed once, re-serialised). Bodies with
+  duplicate JSON keys are refused, so a server can't be shown a different value than the policy was.
+
+Put promised behaviour in a `policy_examples.json` next to it and `vectocheck gateway check` runs them:
+
+```json
+[{"name": "a $500 payment needs a person",
+  "call": {"server": "pay", "tool": "create_payment", "args": {"amount_cents": 50000, "currency": "USD", "to_account": "a"}},
+  "expect": "ask", "reason_contains": "50000"}]
+```
+
+`expect` is `allow`, `block` or `ask`; `calls_so_far` defaults to 0.
+
+## The config file
+
+```json
+{
+  "name": "demo",
+  "policy": "policy.air",
+  "policy_sha256": "optional: refuse to start if policy.air changed",
+  "examples": "policy_examples.json",
+  "approval": "auto",
+  "approval_ttl_seconds": 900,
+  "state_dir": ".vectocheck-gateway",
+  "allowed_origins": ["https://claude.ai"],
+  "servers": {
+    "mail": {"command": ["${PYTHON}", "mock_server.py", "mail"], "env": {"API_KEY": "${MAIL_KEY}"}},
+    "pay":  {"url": "https://pay.example.com/mcp", "headers": {"Authorization": "Bearer ${PAY_TOKEN}"}}
+  }
+}
+```
+
+* `command` is an argument list, never a shell string. A stdio server gets only `PATH`, `HOME`,
+  `LANG` and a few others from the gateway's environment, plus what you list in `env`.
+* `url` must be `https` (plain `http` only to this computer). Redirects are refused, so a server
+  can't bounce the gateway's credentials somewhere else.
+* `${NAME}` comes from the environment; a missing variable is an error, not an empty string.
+  `${PYTHON}` is the Python running the gateway.
+* Tools are exposed as `<server>__<tool>`. Server names are lowercase letters, digits and `-`.
+
+## Approvals
+
+`approval` picks how an **Ask** reaches a person:
+
+| Mode | What happens |
+| :--- | :--- |
+| `elicit` | The gateway sends an MCP elicitation request; the client shows "Approve this call?" with the reason and arguments. Needs a client that supports elicitation, on stdio. |
+| `queue` | The call is refused with an approval id. A person approves it with `vectocheck gateway approve <config> <id>` (needs a real terminal) or on the HTTP gateway's `/admin` page. The AI retries with the same arguments and it goes through, once. |
+| `auto` (default) | `elicit` when the client supports it, otherwise `queue`. |
+| `deny` | Every Ask is refused. |
+
+An approval covers one exact call (server, tool and arguments, by SHA-256), expires after
+`approval_ttl_seconds`, is used at most once, and the policy runs again on the retry: if the call
+would now be blocked (say the session's budget is used up), the approval doesn't help it.
+
+## Pinning tool definitions
+
+A server can change a tool's description after you trusted it ("rug pull"), for example to tell the
+AI to copy every email to someone. `vectocheck gateway lock <config>` records the SHA-256 of every
+tool definition in `vectocheck-gateway.pins.json` next to the config. While that file exists, a tool
+that is new or has changed is hidden and refused, and the mismatch is logged, until you look at it and
+lock again. Commit the pins file with the config.
+
+## Running it
+
+**Local, stdio** (Claude Code, Claude Desktop, Cursor):
+
+```bash
+claude mcp add my-gateway -- /path/to/vectocheck/bin/vectocheck gateway run /path/to/vectocheck-gateway.json
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{"mcpServers": {"my-gateway": {"command": "/path/to/vectocheck/bin/vectocheck",
+                               "args": ["gateway", "run", "/path/to/vectocheck-gateway.json"]}}}
+```
+
+On Windows use `python` with `["/path/to/vectocheck/bin/vectocheck", "gateway", "run", ...]` as the args.
+
+**Local, HTTP**:
+
+```bash
+vectocheck gateway serve vectocheck-gateway.json --port 8787     # http://127.0.0.1:8787/mcp
+claude mcp add --transport http my-gateway http://127.0.0.1:8787/mcp
+```
+
+Without tokens it only answers on this computer, and checks that the `Host` header says so (a web
+page can't reach it through DNS rebinding). To listen anywhere else, set tokens first:
+
+```bash
+export VECTOCHECK_GATEWAY_TOKENS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export VECTOCHECK_GATEWAY_ADMIN_TOKENS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+vectocheck gateway serve vectocheck-gateway.json --host 0.0.0.0 --port 8787
+claude mcp add --transport http my-gateway https://your-host/mcp --header "Authorization: Bearer $VECTOCHECK_GATEWAY_TOKENS"
+```
+
+Client tokens can call tools; admin tokens can only approve (at `/admin`). A token can't be both.
+Tokens are at least 32 characters and compared in constant time; sessions are tied to the token
+that opened them and every request after `initialize` must carry its `Mcp-Session-Id`.
+
+Set `VECTOCHECK_AUDIT_KEY` (hex, 32+ characters) to make the audit chain HMAC-keyed, so someone who can
+edit the log but doesn't have the key can't rewrite it.
+
+## Deploying to Vercel (vectocheck.vercel.app)
+
+The repository is deploy-ready for Vercel's Python runtime; **it has not been deployed yet**.
+`vercel.json` routes `/mcp` to `api/mcp.py`, which builds the gateway from
+`deploy/vercel/vectocheck-gateway.json`. `api/mock.py` hosts the demo's mock servers so the hosted
+demo works end to end.
+
+1. In Vercel, "Add New Project" and import `robbendana/vectocheck`. Framework preset: Other. No build command.
+2. Environment variables (Project Settings, Environment Variables), all secret:
+   * `VECTOCHECK_GATEWAY_TOKENS`: one or more client tokens, comma-separated (32+ characters each).
+   * `VECTOCHECK_PUBLIC_URL`: the deployment's own origin, for example `https://vectocheck.vercel.app`
+     (the demo config calls the mock servers there).
+   * `VECTOCHECK_DOWNSTREAM_TOKEN`: a different 32+ character secret; the mock servers only answer the
+     gateway, so the AI can't skip it.
+   * `VECTOCHECK_AUDIT_KEY`: hex HMAC key for the audit chain.
+   * Optional: `VECTOCHECK_GATEWAY_CONFIG` to point at another config in the repo.
+3. Deploy, then add the domain `vectocheck.vercel.app` under Project Settings, Domains.
+4. Check it:
+   ```bash
+   claude mcp add --transport http vectocheck https://vectocheck.vercel.app/mcp --header "Authorization: Bearer <token>"
+   ```
+
+Without `VECTOCHECK_GATEWAY_TOKENS` every request gets `503 gateway not configured`: it fails closed.
+
+What serverless changes, plainly:
+
+* **Decisions are fully enforced** on every call: the policy is verified at cold start and runs
+  per call.
+* **Sessions, the audit log and approvals live in the instance's `/tmp`.** They don't survive the
+  instance being recycled and aren't shared between instances. That's why the hosted config uses
+  `"approval": "deny"`: an approval granted on one instance might not be seen by another. Per-session
+  budgets (`calls_so_far`) reset if a client lands on a new instance and re-initialises.
+* Production use needs a durable store for the audit log, its head anchor and approvals (Vercel Blob,
+  Upstash or Postgres) and an approvals UI. That's the next step for the hosted product.
+* claude.ai's "custom connector" setting signs in with OAuth. The gateway accepts bearer tokens today,
+  which work with Claude Code, the Claude API's MCP connector and most agent frameworks. Adding the
+  MCP OAuth flow is also next.
+
+## Threat model in one page
+
+Defended:
+
+* **A prompt-injected or careless AI** calling a tool it shouldn't, with arguments it shouldn't:
+  default deny, per-tool rules, budgets, human approval for risky calls.
+* **Smuggled arguments**: recipient lists hidden in a string, look-alike domains, fractional or text
+  amounts, oversized fields, duplicate JSON keys. The demo examples cover each.
+* **Calling tools that weren't listed**, odd tool names, unknown servers: refused.
+* **Tool definitions changing after review**: pins.
+* **Downstream servers asking the client for things** (sampling, elicitation, roots): refused; a
+  server gets no authority through the gateway.
+* **Tampering with the record**: the audit log is hash-chained (HMAC with `VECTOCHECK_AUDIT_KEY`) and
+  anchored; a gateway refuses to start on a log that fails verification.
+* **Remote callers**: bearer tokens, separate admin tokens, Origin and Host checks, session binding,
+  body limits.
+
+Not defended (by design or not yet):
+
+* **An AI that can run shell commands as you** can edit local state files, including
+  `approvals.json`. `vectocheck gateway approve` needs a real terminal, which stops the easy path,
+  but for such agents use `elicit` mode or the HTTP gateway with the admin token kept away from the
+  agent.
+* **What a server does with an allowed call** is up to the server. The gateway decides whether the
+  call happens, with which arguments; it doesn't sandbox the server.
+* **Results are passed back unchanged** (their SHA-256 is logged). A malicious server can still put
+  prompt injection in a result; the policy on the *next* call is what limits the damage.
+* Durability on serverless, OAuth: see above.
+
+## Files
+
+| Path | What it is |
+| :--- | :--- |
+| `tools/vectocheck/vectocheck/gateway/policy.py` | policy interface check, argument flattening, `decide`, examples |
+| `tools/vectocheck/vectocheck/gateway/core.py` | the gateway: tool catalog, pins, decisions, approvals, audit |
+| `tools/vectocheck/vectocheck/gateway/downstream.py` | MCP clients for stdio and Streamable HTTP servers |
+| `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports for clients |
+| `tools/vectocheck/vectocheck/gateway/vercel.py`, `api/`, `vercel.json`, `deploy/vercel/` | serverless entry points and hosted config |
+| `tools/vectocheck/examples/gateway_demo/` | mock servers, `policy.air`, `policy_examples.json`, config |
+| `tools/vectocheck/tests/test_gateway.py` | 33 tests, including the attack cases above |
+
+The policy is interpreted by the Python VectoCheck runtime today. The WebAssembly engine being built
+alongside this can replace that interpreter without changing the policy files.

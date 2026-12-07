@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: refinement predicates are evaluated whenever a value of the type crosses a boundary.
+// The v0.2 verifiers never scanned type declarations, so a capability call could hide in one.
+// EXPECTED: E_EFFECT_IN_CONTRACT (both verifiers)
+type Evil = Int32 where kb.write("a", "b") == Ok(())
+
+fn innocent(x: Evil) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}

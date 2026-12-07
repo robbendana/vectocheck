@@ -1,0 +1,18 @@
+module exploit.vectors version "0.4.1"
+
+// ATTACK: a constant whose initializer calls a function would hide work (and any effect that
+// function has) behind a plain-looking name. Constants are data, never code.
+// EXPECTED: E_BAD_CONST (both verifiers)
+fn helper() -> Result[Int32, String]
+  effects []
+{
+  return Ok(1)
+}
+
+const ONE: Int32 = helper() ?
+
+fn main() -> Result[Int32, String]
+  effects []
+{
+  return Ok(ONE)
+}

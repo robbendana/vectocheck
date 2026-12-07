@@ -1,0 +1,53 @@
+module app.expenses version "0.1.0"
+
+// Team expense approver. Everything this app can do to the outside world is one of the four
+// capabilities below; vectocheck.json says what each one may touch.
+cap boss.approve  : (String) -> Result[Bool, String]
+cap ledger.save   : (String, String) -> Result[Unit, String]
+cap ledger.load   : (String) -> Result[Option[String], String]
+cap clock.today   : () -> Result[String, String]
+
+// Amounts are whole dollars. Anything outside 1..100000 is rejected before any code runs.
+type Amount = Int32 where self >= 1 and self <= 100000
+
+type Decision = Union {
+  Saved(String),
+  Rejected(String),
+  Denied(String)
+}
+
+fn needs_approval(amount: Amount) -> Result[Bool, String]
+  effects []
+  ensures match result {
+    Ok(b) => b == (amount > 500),
+    Err(_) => true
+  }
+{
+  return Ok(amount > 500)
+}
+
+fn submit_expense(amount: Amount, category: String, note: String) -> Result[Decision, String]
+  effects [boss.approve, ledger.save, clock.today]
+  requires len(note) > 0
+{
+  if not contains(["travel", "meals", "equipment"], category) {
+    return Ok(Rejected(concat("unknown category: ", category)))
+  }
+  let big = needs_approval(amount) ?
+  if big {
+    let approved = boss.approve(concat(concat("Approve $", int_to_string(amount)), concat(" for ", note))) ?
+    if not approved {
+      return Ok(Denied(note))
+    }
+  }
+  let day = clock.today() ?
+  let key = concat(concat(day, "/"), note)
+  ledger.save(key, int_to_string(amount)) ?
+  return Ok(Saved(key))
+}
+
+fn lookup_expense(key: String) -> Result[Option[String], String]
+  effects [ledger.load]
+{
+  return ledger.load(key)
+}

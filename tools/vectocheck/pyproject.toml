@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectocheck"
+version = "0.5.0"
+description = "Intent-to-contract-to-product tooling for VectoCheck: Claude drafts a .air contract, the verifier checks it, the runtime runs it"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+vectocheck = "vectocheck.cli:main"

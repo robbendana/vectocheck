@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: the v0.2 verifiers treated the rest of a `cap` line as its return type, so a
+// function written on the same line was never parsed. A real parser sees the function.
+// EXPECTED: E_AMBIENT_AUTHORITY_VIOLATION (both verifiers)
+cap a.b : () -> Result[Unit, String] fn hidden(x: Int32) -> Result[Unit, String] effects [] { return kb.write("a", "b") }
+
+fn visible(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  return Ok(())
+}

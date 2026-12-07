@@ -1,0 +1,35 @@
+{
+  "exports": [
+    {
+      "language": "json",
+      "out": "native",
+      "calls": "observed",
+      "errors": "text"
+    },
+    {
+      "language": "go",
+      "out": "native/go",
+      "calls": "observed",
+      "errors": "text",
+      "go_package": "expenses"
+    },
+    {
+      "language": "python",
+      "out": "native/python",
+      "calls": "observed",
+      "errors": "text"
+    },
+    {
+      "language": "rust",
+      "out": "native/rust/tests",
+      "calls": "observed",
+      "errors": "text"
+    },
+    {
+      "language": "typescript",
+      "out": "native/typescript",
+      "calls": "observed",
+      "errors": "text"
+    }
+  ]
+}

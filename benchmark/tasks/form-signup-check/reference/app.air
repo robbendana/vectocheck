@@ -1,0 +1,48 @@
+module app.signup version "0.1.0"
+
+// Sign-up form check: the first problem found, or accepted. Pure rules, nothing outside the app is touched.
+
+type Outcome = Union {
+  Accepted(String),     // the cleaned-up email
+  Problem(String)       // what to fix
+}
+
+fn email_ok(email: String) -> Result[Bool, String]
+  effects []
+{
+  // exactly one "@" with something before it, no space, nothing like "@." and the last dot comes after the "@"
+  // and is followed by something (the language has no list indexing, so we look at the last piece after a dot)
+  let one_at = len(split(email, "@")) == 2 and index_of(email, "@") >= 1
+  let dot_after_at = all(take_last(split(email, "."), 1), piece => len(piece) >= 1 and not contains(piece, "@"))
+  return Ok(one_at and dot_after_at and index_of(email, "@.") == -1 and not contains(email, " "))
+}
+
+fn signup(email: String, password: String, age_text: String) -> Result[Outcome, String]
+  effects []
+{
+  let clean = lower(trim(email))
+  let good = email_ok(clean) ?
+  if not good {
+    return Ok(Problem("that email address does not look right"))
+  }
+  if len(password) < 8 {
+    return Ok(Problem("the password needs at least 8 characters"))
+  }
+  if lower(password) == clean {
+    return Ok(Problem("the password cannot be the same as the email"))
+  }
+  match parse_int(trim(age_text)) {
+    Err(_) => {
+      return Ok(Problem("enter your age as a number"))
+    },
+    Ok(age) => {
+      if age < 13 {
+        return Ok(Problem("you must be 13 or older"))
+      }
+      if age > 120 {
+        return Ok(Problem("that age does not look right"))
+      }
+    }
+  }
+  return Ok(Accepted(clean))
+}

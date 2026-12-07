@@ -1,0 +1,64 @@
+name: Release to Vercel
+
+# Vercel only deploys the "release" branch (see vercel.json and docs/RELEASING.md).
+# Run this by hand (Actions tab > Release to Vercel > Run workflow) to ship everything
+# merged to main since the last release, as one production deploy.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Release even if the last release was under 2 hours ago"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-to-vercel
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Point the release branch at main
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          main_sha=$(git rev-parse origin/main)
+          if git ls-remote --exit-code --heads origin release >/dev/null; then
+            git fetch -q origin release
+            release_sha=$(git rev-parse origin/release)
+            if [ "$release_sha" = "$main_sha" ]; then
+              echo "Release branch already matches main ($main_sha). Nothing to deploy."
+              exit 0
+            fi
+            last=$(git log -1 --format=%ct origin/release)
+            # The time the branch was last moved is not stored in git, so use the
+            # release marker tag written below when it exists.
+            if git ls-remote --exit-code --tags origin last-release >/dev/null; then
+              git fetch -q origin "refs/tags/last-release:refs/tags/last-release" --force
+              last=$(git for-each-ref --format='%(taggerdate:unix)' refs/tags/last-release)
+            fi
+            age=$(( $(date +%s) - last ))
+            if [ "$FORCE" != "true" ] && [ "$age" -lt 7200 ]; then
+              echo "::error::Last release was $((age / 60)) minutes ago. Wait, or run again with 'force' ticked."
+              exit 1
+            fi
+          fi
+          echo "Releasing main $main_sha"
+          git log --oneline "${release_sha:-$main_sha~10}..$main_sha" || true
+          git push --force origin "$main_sha:refs/heads/release"
+          # Record when this release happened (an annotated tag carries its own timestamp).
+          git -c user.name="release-bot" -c user.email="release-bot@users.noreply.github.com" \
+            tag -f -a last-release -m "Released $main_sha at $(date -u +%FT%TZ)" "$main_sha"
+          git push --force origin refs/tags/last-release
+          echo "Pushed. Vercel now builds one production deploy from the release branch."

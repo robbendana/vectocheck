@@ -1,0 +1,1052 @@
+[
+  {
+    "table": "names decide when the arguments are harmless",
+    "entry": "review",
+    "args": {
+      "input": {}
+    },
+    "columns": [
+      "name",
+      "says",
+      "expect"
+    ],
+    "rows": [
+      [
+        "get_events",
+        "get_events with harmless arguments: a read goes ahead.",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "listFiles",
+        "listFiles with harmless arguments: a camelCase read goes ahead.",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "SearchDocs",
+        "SearchDocs with harmless arguments: a read goes ahead.",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "get_and_send_all",
+        "get_and_send_all with harmless arguments: a read that also sends asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "create_event",
+        "create_event with harmless arguments: a change asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "move_file",
+        "move_file with harmless arguments: a change asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "share_doc",
+        "share_doc with harmless arguments: sharing asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "checkout",
+        "checkout with harmless arguments: an unknown verb asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "unknown"
+            ]
+          }
+        }
+      ],
+      [
+        "delete_event",
+        "delete_event with harmless arguments: deleting always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "get_then_trash",
+        "get_then_trash with harmless arguments: a read that also trashes always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "purgeCache",
+        "purgeCache with harmless arguments: purging always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "list",
+        "list with harmless arguments: a one-word read goes ahead.",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "getaway_plans",
+        "getaway_plans with harmless arguments: getaway is not the verb get, so it asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "unknown"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "every word in the shared lists",
+    "entry": "review",
+    "says": "{name}: each word in READ_VERBS, WRITE_WORDS and DELETE_WORDS has its own row, so the mutation check catches a word dropped from a list",
+    "args": {
+      "input": {}
+    },
+    "columns": [
+      "name",
+      "expect"
+    ],
+    "rows": [
+      [
+        "read_doc",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "find_files",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "fetch_page",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "query_rows",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "view_item",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "search_mail",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "get_user",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "list_events",
+        {
+          "ok": "Go"
+        }
+      ],
+      [
+        "write_note",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "add_label",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "set_status",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "invite_user",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "reply_thread",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "edit_page",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "patch_issue",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "send_email",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "create_event",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "update_event",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "post_message",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "move_file",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "share_doc",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "forward_mail",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "upload_file",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "remove_member",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "drop_table",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "erase_disk",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "delete_event",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "trash_message",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ],
+      [
+        "purge_cache",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "delete"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "guests and notifications in the arguments",
+    "entry": "review",
+    "args": {
+      "name": "update_event"
+    },
+    "columns": [
+      "input",
+      "says",
+      "expect"
+    ],
+    "rows": [
+      [
+        {
+          "attendees": [
+            {
+              "email": "a@example.com"
+            }
+          ]
+        },
+        "A guest list always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": "a@example.com"
+        },
+        "One guest given as text always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": {
+            "email": "a@example.com"
+          }
+        },
+        "One guest given as an object always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "event": {
+            "attendees": [
+              {
+                "email": "a@example.com"
+              }
+            ]
+          }
+        },
+        "Guests nested under event always ask.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": []
+        },
+        "An empty guest list is just a change.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": null
+        },
+        "A null guest list is just a change.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": "  "
+        },
+        "A blank guest is just a change.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": false
+        },
+        "Attendees: false is just a change.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": true
+        },
+        "Attendees: true always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": 3
+        },
+        "A guest count always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": {}
+        },
+        "An empty guest object is just a change.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sendUpdates": "all"
+        },
+        "SendUpdates=all emails everyone, so it always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sendUpdates": "none"
+        },
+        "SendUpdates=none tells nobody.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sendUpdates": " NONE "
+        },
+        "SendUpdates is read without case or spaces.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "notificationLevel": "ALL"
+        },
+        "NotificationLevel=ALL always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "notificationLevel": "none"
+        },
+        "NotificationLevel=none tells nobody.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sendUpdates": 1
+        },
+        "A non-text sendUpdates is ignored.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "attendees": "x"
+        },
+        "A one-letter guest always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "notifies_people"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sendUpdates": "false"
+        },
+        "sendUpdates=false tells nobody.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "which calendar",
+    "entry": "review",
+    "columns": [
+      "name",
+      "input",
+      "says",
+      "expect"
+    ],
+    "rows": [
+      [
+        "create_event",
+        {
+          "calendarId": "team@group.calendar.google.com"
+        },
+        "create_event on the team calendar: a change on someone else's calendar always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "shared_calendar"
+            ]
+          }
+        }
+      ],
+      [
+        "create_event",
+        {
+          "calendarId": "primary"
+        },
+        "create_event on the primary calendar: a change on your own calendar asks.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "create_event",
+        {
+          "calendarId": ""
+        },
+        "create_event on the (blank) calendar: a blank calendar is your own.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "change"
+            ]
+          }
+        }
+      ],
+      [
+        "get_events",
+        {
+          "calendarId": "team@group.calendar.google.com"
+        },
+        "get_events on the team calendar: reading a shared calendar goes ahead.",
+        {
+          "ok": "Go"
+        }
+      ]
+    ]
+  },
+  {
+    "table": "SQL text in the arguments",
+    "entry": "review",
+    "args": {
+      "name": "run_query"
+    },
+    "columns": [
+      "input",
+      "says",
+      "expect"
+    ],
+    "rows": [
+      [
+        {
+          "sql": "SELECT updated_at FROM t"
+        },
+        "A column called updated_at is not UPDATE.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "unknown"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "update t set a = 1"
+        },
+        "UPDATE always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "query": "DROP TABLE users"
+        },
+        "SQL under \"query\" counts too.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "select 1;delete from t"
+        },
+        "A second statement after ; always asks.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "select 1",
+          "query": "grant all on t to bob"
+        },
+        "Either field can change data.",
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": 5
+        },
+        "Non-text SQL is ignored.",
+        {
+          "ok": {
+            "tag": "Ask",
+            "args": [
+              "unknown"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "table": "every SQL write word",
+    "entry": "review",
+    "says": "SQL starting with that word always asks",
+    "args": {
+      "name": "run_query"
+    },
+    "columns": [
+      "input",
+      "expect"
+    ],
+    "rows": [
+      [
+        {
+          "sql": "insert x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "update x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "delete x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "drop x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "alter x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "truncate x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "sql": "grant x"
+        },
+        {
+          "ok": {
+            "tag": "AlwaysAsk",
+            "args": [
+              "sql_write"
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "property": "nothing that writes or deletes goes ahead, whatever the arguments",
+    "entry": "review",
+    "says": "{name} never goes ahead without asking",
+    "for_each": {
+      "name": [
+        "send_email",
+        "getAndSend",
+        "list_and_post",
+        "search_and_forward",
+        "fetchThenUpload",
+        "view_share"
+      ],
+      "input": [
+        {},
+        {
+          "calendarId": "primary"
+        },
+        {
+          "sendUpdates": "none"
+        }
+      ]
+    },
+    "expect": {
+      "ok": {
+        "tag": "Ask",
+        "args": [
+          "change"
+        ]
+      }
+    }
+  },
+  {
+    "name": "a blank name is refused",
+    "says": "A tool whose name is only spaces is refused before any rule runs.",
+    "entry": "review",
+    "args": {
+      "name": "  ",
+      "input": {}
+    },
+    "expect": {
+      "err_contains": "RequiresViolated"
+    }
+  }
+]

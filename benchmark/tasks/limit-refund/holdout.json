@@ -1,0 +1,514 @@
+[
+ {
+  "name": "paid 5000, already refunded 0, asking 5000, day 1",
+  "says": "paid 5000, already refunded 0, asking 5000, day 1",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 5000,
+   "already_refunded": 0,
+   "amount": 5000,
+   "days_since_purchase": 1
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     5000
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 5000, already refunded 0, asking 5001, day 1",
+  "says": "paid 5000, already refunded 0, asking 5001, day 1",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 5000,
+   "already_refunded": 0,
+   "amount": 5001,
+   "days_since_purchase": 1
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "TooMuch",
+    "args": [
+     5000
+    ]
+   }
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 5000, already refunded 2500, asking 2500, day 30",
+  "says": "paid 5000, already refunded 2500, asking 2500, day 30",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 5000,
+   "already_refunded": 2500,
+   "amount": 2500,
+   "days_since_purchase": 30
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     2500
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 5000, already refunded 2500, asking 2501, day 30",
+  "says": "paid 5000, already refunded 2500, asking 2501, day 30",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 5000,
+   "already_refunded": 2500,
+   "amount": 2501,
+   "days_since_purchase": 30
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "TooMuch",
+    "args": [
+     2500
+    ]
+   }
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 5000, already refunded 2500, asking 100, day 31",
+  "says": "paid 5000, already refunded 2500, asking 100, day 31",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 5000,
+   "already_refunded": 2500,
+   "amount": 100,
+   "days_since_purchase": 31
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": "Expired"
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 0, already refunded 0, asking 1, day 1",
+  "says": "paid 0, already refunded 0, asking 1, day 1",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 0,
+   "already_refunded": 0,
+   "amount": 1,
+   "days_since_purchase": 1
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "TooMuch",
+    "args": [
+     0
+    ]
+   }
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 0, already refunded 0, asking 0, day 1",
+  "says": "paid 0, already refunded 0, asking 0, day 1",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 0,
+   "already_refunded": 0,
+   "amount": 0,
+   "days_since_purchase": 1
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": "NothingToRefund"
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 1, already refunded 0, asking 1, day 0",
+  "says": "paid 1, already refunded 0, asking 1, day 0",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 1,
+   "already_refunded": 0,
+   "amount": 1,
+   "days_since_purchase": 0
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     1
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 100000000, already refunded 99999999, asking 1, day 15",
+  "says": "paid 100000000, already refunded 99999999, asking 1, day 15",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 100000000,
+   "already_refunded": 99999999,
+   "amount": 1,
+   "days_since_purchase": 15
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     1
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 100000000, already refunded 99999999, asking 2, day 15",
+  "says": "paid 100000000, already refunded 99999999, asking 2, day 15",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 100000000,
+   "already_refunded": 99999999,
+   "amount": 2,
+   "days_since_purchase": 15
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "TooMuch",
+    "args": [
+     1
+    ]
+   }
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 10000, already refunded 10000, asking 0, day 5",
+  "says": "paid 10000, already refunded 10000, asking 0, day 5",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 10000,
+   "already_refunded": 10000,
+   "amount": 0,
+   "days_since_purchase": 5
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": "NothingToRefund"
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 10000, already refunded 9999, asking 1, day 30",
+  "says": "paid 10000, already refunded 9999, asking 1, day 30",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 10000,
+   "already_refunded": 9999,
+   "amount": 1,
+   "days_since_purchase": 30
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     1
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 10000, already refunded 0, asking 10000, day 30",
+  "says": "paid 10000, already refunded 0, asking 10000, day 30",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 10000,
+   "already_refunded": 0,
+   "amount": 10000,
+   "days_since_purchase": 30
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     10000
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 10000, already refunded 0, asking 10000, day 31",
+  "says": "paid 10000, already refunded 0, asking 10000, day 31",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 10000,
+   "already_refunded": 0,
+   "amount": 10000,
+   "days_since_purchase": 31
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": "Expired"
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 10000, already refunded 0, asking 10000, day 365",
+  "says": "paid 10000, already refunded 0, asking 10000, day 365",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 10000,
+   "already_refunded": 0,
+   "amount": 10000,
+   "days_since_purchase": 365
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": "Expired"
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 777, already refunded 111, asking 666, day 12",
+  "says": "paid 777, already refunded 111, asking 666, day 12",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 777,
+   "already_refunded": 111,
+   "amount": 666,
+   "days_since_purchase": 12
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     666
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 777, already refunded 111, asking 667, day 12",
+  "says": "paid 777, already refunded 111, asking 667, day 12",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 777,
+   "already_refunded": 111,
+   "amount": 667,
+   "days_since_purchase": 12
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "TooMuch",
+    "args": [
+     666
+    ]
+   }
+  },
+  "expect_calls": [],
+  "forbid_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "paid 300, already refunded 0, asking 100, day -1",
+  "says": "paid 300, already refunded 0, asking 100, day -1",
+  "entry": "refund",
+  "args": {
+   "order_id": "o1",
+   "paid": 300,
+   "already_refunded": 0,
+   "amount": 100,
+   "days_since_purchase": -1
+  },
+  "mocks": {
+   "payments.refund": {
+    "ok": null
+   }
+  },
+  "expect": {
+   "ok": {
+    "tag": "Refunded",
+    "args": [
+     100
+    ]
+   }
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ },
+ {
+  "name": "provider failure is passed on",
+  "says": "provider failure",
+  "entry": "refund",
+  "args": {
+   "order_id": "o9",
+   "paid": 5000,
+   "already_refunded": 0,
+   "amount": 100,
+   "days_since_purchase": 3
+  },
+  "mocks": {
+   "payments.refund": {
+    "err": "provider down"
+   }
+  },
+  "expect": {
+   "err": "provider down"
+  },
+  "expect_calls": [
+   "payments.refund"
+  ]
+ }
+]

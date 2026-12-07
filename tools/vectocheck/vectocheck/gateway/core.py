@@ -1,0 +1,440 @@
+"""The gateway itself, independent of transport.
+
+`Gateway.list_tools()` returns the downstream tools under `<server>__<tool>` names.
+`Gateway.call_tool(session, name, args, ask_human)` decides, audits, maybe asks a person,
+forwards, audits again, and returns an MCP CallToolResult. It never raises.
+
+Order of events for one call (each line is an audit record, written before the next step):
+  Decision          policy verdict for (server, tool, args fingerprint)
+  ApprovalRequested / ApprovalAnswered / ApprovalUsed     only for Ask
+  Forwarded         downstream outcome and SHA-256 of the result (or DownstreamFailed)
+If any audit write fails, the call is refused (or, after forwarding, reported as failed).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from ..air import sha256_text  # first: puts the verifier and runtime on sys.path if needed
+from vectocheck_runtime.agent_harness import Err as RtErr  # noqa: E402
+from vectocheck_runtime.agent_harness import HashChainedAuditLog  # noqa: E402
+from .config import SEP, GatewayConfig
+from .downstream import DownstreamError, connect
+from .policy import Decision, Policy, PolicyError, call_fingerprint, load_policy
+
+TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\Z")
+PINS_FILE = "vectocheck-gateway.pins.json"
+CLIP = 300
+AUDIT_KEY_ENV = "VECTOCHECK_AUDIT_KEY"
+
+INSTRUCTIONS = (
+    "These tools reach their servers through the VectoCheck gateway. A verified policy contract decides every "
+    "call: it is allowed, blocked with a reason, or held for a person's approval. If a result says approval is "
+    "pending, tell the person the approval id and what it is for, wait for them, then call the tool again with "
+    "exactly the same arguments. Do not try to work around a blocked call with a different tool."
+)
+
+
+def _clip(v: Any) -> Any:
+    if isinstance(v, str):
+        return v if len(v) <= CLIP else v[:CLIP] + f"...(+{len(v) - CLIP})"
+    if isinstance(v, list):
+        return [_clip(x) for x in v[:20]]
+    if isinstance(v, dict):
+        return {str(k)[:64]: _clip(x) for k, x in list(v.items())[:30]}
+    return v
+
+
+def tool_digest(tool: dict) -> str:
+    keep = {k: tool.get(k) for k in ("name", "description", "inputSchema", "outputSchema", "annotations")}
+    return sha256_text(json.dumps(keep, sort_keys=True, separators=(",", ":"), ensure_ascii=False))
+
+
+def text_result(text: str, is_error: bool = True, **structured: Any) -> dict:
+    out: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": is_error}
+    if structured:
+        out["structuredContent"] = {"report": text, **structured}
+    return out
+
+
+@dataclass
+class Session:
+    id: str = field(default_factory=lambda: secrets.token_hex(8))
+    counts: dict[str, int] = field(default_factory=dict)
+    created: float = field(default_factory=time.time)
+    last_seen: float = field(default_factory=time.time)
+    # One call at a time per session, from decision to forwarded result, so parallel requests
+    # can't all be decided against the same calls_so_far and overrun a budget.
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+
+
+# ------------------------------------------------------------------ approvals (file, cross-process)
+class _FileLock:
+    """O_EXCL lock file: works on Linux, macOS and Windows with the standard library only."""
+
+    def __init__(self, path: Path, stale: float = 30.0):
+        self.path = path
+        self.stale = stale
+
+    def __enter__(self):
+        deadline = time.time() + 10
+        while True:
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > self.stale:
+                        self.path.unlink()
+                        continue
+                except FileNotFoundError:
+                    continue
+                if time.time() > deadline:
+                    raise TimeoutError(f"could not lock {self.path}")
+                time.sleep(0.02)
+
+    def __exit__(self, *exc):
+        try:
+            self.path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+class ApprovalStore:
+    """Pending and decided approvals in <state>/approvals.json. An approval is bound to the call's
+    fingerprint (server, tool, exact arguments), expires, and is used at most once."""
+
+    def __init__(self, state_dir: Path, ttl: int):
+        self.path = state_dir / "approvals.json"
+        self.lock = _FileLock(state_dir / "approvals.lock")
+        self.ttl = ttl
+
+    def _load(self) -> dict[str, dict]:
+        if not self.path.exists():
+            return {}
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            return d if isinstance(d, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save(self, d: dict[str, dict]) -> None:
+        now = time.time()
+        d = {k: v for k, v in d.items() if v.get("expires", 0) > now - 86400}  # keep a day of history
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def all(self) -> list[dict]:
+        with self.lock:
+            d = self._load()
+        now = time.time()
+        for v in d.values():
+            if v["status"] == "pending" and v["expires"] <= now:
+                v["status"] = "expired"
+        return sorted(d.values(), key=lambda v: v["created"])
+
+    def request(self, fp: str, server: str, tool: str, args: Any, reason: str, session: str) -> dict:
+        now = time.time()
+        with self.lock:
+            d = self._load()
+            for v in d.values():
+                if v["fingerprint"] == fp and v["status"] == "pending" and v["expires"] > now:
+                    return v
+            aid = secrets.token_hex(4).upper()
+            while aid in d:
+                aid = secrets.token_hex(4).upper()
+            v = {"id": aid, "fingerprint": fp, "server": server, "tool": tool, "args": _clip(args),
+                 "reason": reason, "session": session, "status": "pending", "created": now,
+                 "expires": now + self.ttl}
+            d[aid] = v
+            self._save(d)
+            return v
+
+    def take_granted(self, fp: str) -> dict | None:
+        """Consume an approved, unexpired approval for exactly this call, if there is one."""
+        now = time.time()
+        with self.lock:
+            d = self._load()
+            for v in d.values():
+                if v["fingerprint"] == fp and v["status"] == "approved" and v["expires"] > now:
+                    v["status"] = "used"
+                    v["used_at"] = now
+                    self._save(d)
+                    return v
+            return None
+
+    def denied(self, fp: str) -> dict | None:
+        now = time.time()
+        with self.lock:
+            for v in self._load().values():
+                if v["fingerprint"] == fp and v["status"] == "denied" and v["expires"] > now:
+                    return v
+        return None
+
+    def decide(self, aid: str, approve: bool, by: str) -> dict:
+        now = time.time()
+        with self.lock:
+            d = self._load()
+            v = d.get(aid.strip().upper())
+            if v is None:
+                raise KeyError(f"no approval with id {aid}")
+            if v["status"] != "pending":
+                raise ValueError(f"approval {v['id']} is already {v['status']}")
+            if v["expires"] <= now:
+                raise ValueError(f"approval {v['id']} has expired; ask the AI to try again")
+            v["status"] = "approved" if approve else "denied"
+            v["decided_by"] = by
+            v["decided_at"] = now
+            self._save(d)
+            return v
+
+
+# ------------------------------------------------------------------ gateway
+AskHuman = Callable[[str, dict], "bool | None"]
+
+
+class Gateway:
+    def __init__(self, cfg: GatewayConfig, connect_fn: Callable = connect, audit_key: bytes | None = None):
+        self.cfg = cfg
+        self.policy: Policy = load_policy(cfg.policy_path)
+        if cfg.policy_sha256 and cfg.policy_sha256 != self.policy.sha256:
+            raise PolicyError(f"{cfg.policy_path.name} changed: its SHA-256 is {self.policy.sha256}, but the config "
+                              f"pins {cfg.policy_sha256}. Review the change, then update policy_sha256.")
+        cfg.state_dir.mkdir(parents=True, exist_ok=True)
+        if audit_key is None:
+            key_hex = os.environ.get(AUDIT_KEY_ENV, "").strip()
+            audit_key = bytes.fromhex(key_hex) if key_hex else None
+        self.audit_log = HashChainedAuditLog(cfg.state_dir / "audit.jsonl", hmac_key=audit_key)
+        self.approvals = ApprovalStore(cfg.state_dir, cfg.approval_ttl)
+        self._connect = connect_fn
+        self._clients: dict[str, Any] = {}
+        self._lock = threading.RLock()
+        self._catalog: dict[str, tuple[str, str, dict]] = {}
+        self.pins = self._load_pins()
+        if not self.audit({"event": "GatewayStarted", "gateway": cfg.name, "policy": self.policy.module_name,
+                           "policy_version": self.policy.version, "policy_sha256": self.policy.sha256,
+                           "servers": sorted(cfg.servers), "approval": cfg.approval,
+                           "pinned": self.pins is not None}):
+            raise RuntimeError("could not write the audit log; refusing to start")
+
+    # -- audit
+    def audit(self, event: dict) -> bool:
+        with self._lock:
+            return not isinstance(self.audit_log.append(event), RtErr)
+
+    # -- pins
+    @property
+    def pins_path(self) -> Path:
+        return self.cfg.path.parent / PINS_FILE
+
+    def _load_pins(self) -> dict[str, str] | None:
+        p = self.pins_path
+        if not p.exists():
+            return None
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            tools = d["tools"]
+            assert isinstance(tools, dict) and all(isinstance(v, str) for v in tools.values())
+            return dict(tools)
+        except Exception:
+            raise PolicyError(f"{p.name} is unreadable; delete it and run `vectocheck gateway lock` again") from None
+
+    def write_pins(self) -> dict[str, str]:
+        tools = {name: tool_digest(t) for name, (_, _, t) in self._scan(enforce_pins=False).items()}
+        self.pins_path.write_text(json.dumps({"comment": "SHA-256 of each downstream tool definition, from "
+                                              "`vectocheck gateway lock`. Tools that are new or changed are hidden "
+                                              "and refused until you re-lock.", "tools": tools},
+                                             indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        self.pins = tools
+        return tools
+
+    # -- downstream
+    def client(self, server: str):
+        with self._lock:
+            c = self._clients.get(server)
+            if c is None:
+                c = self._connect(self.cfg.servers[server])
+                self._clients[server] = c
+            return c
+
+    def _drop(self, server: str) -> None:
+        with self._lock:
+            c = self._clients.pop(server, None)
+        if c is not None:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    def _scan(self, enforce_pins: bool = True) -> dict[str, tuple[str, str, dict]]:
+        catalog: dict[str, tuple[str, str, dict]] = {}
+        for server in self.cfg.servers:
+            try:
+                tools = self.client(server).list_tools()
+            except Exception as e:
+                self._drop(server)
+                self.audit({"event": "DownstreamUnavailable", "server": server, "error": _clip(str(e))})
+                continue
+            for t in tools:
+                exposed = f"{server}{SEP}{t['name']}"
+                if not TOOL_NAME_RE.match(exposed):
+                    self.audit({"event": "ToolSkipped", "server": server, "tool": _clip(t["name"]),
+                                "why": "name is not a valid MCP tool name"})
+                    continue
+                if enforce_pins and self.pins is not None:
+                    want = self.pins.get(exposed)
+                    if want != tool_digest(t):
+                        self.audit({"event": "ToolPinMismatch", "server": server, "tool": t["name"],
+                                    "why": "new tool" if want is None else "definition changed since lock"})
+                        continue
+                catalog[exposed] = (server, t["name"], t)
+        return catalog
+
+    def list_tools(self) -> list[dict]:
+        catalog = self._scan()
+        with self._lock:
+            self._catalog = catalog
+        out = []
+        for exposed, (server, _, t) in catalog.items():
+            d = {k: v for k, v in t.items() if k in ("description", "inputSchema", "outputSchema", "annotations", "title")}
+            d["name"] = exposed
+            d["description"] = f"[{server} via VectoCheck gateway] " + str(t.get("description") or "")
+            d.setdefault("inputSchema", {"type": "object"})
+            out.append(d)
+        return out
+
+    # -- the call path
+    def call_tool(self, session: Session, name: Any, args: Any, ask_human: AskHuman | None = None) -> dict:
+        try:
+            with session.lock:
+                return self._call(session, name, args, ask_human)
+        except Exception as e:  # fail closed, never crash a transport
+            self.audit({"event": "GatewayFault", "session": session.id, "error": f"{type(e).__name__}: {_clip(str(e))}"})
+            return text_result(f"Blocked: the gateway failed ({type(e).__name__}); nothing was forwarded.")
+
+    def _call(self, session: Session, name: Any, args: Any, ask_human: AskHuman | None) -> dict:
+        session.last_seen = time.time()
+        if not isinstance(name, str) or SEP not in name:
+            return text_result(f"Unknown tool {str(name)[:80]!r}.")
+        if args is None:
+            args = {}
+        with self._lock:
+            known = name in self._catalog
+        if not known:
+            self.list_tools()  # the client may call without listing first
+            with self._lock:
+                known = name in self._catalog
+        if not known:
+            self.audit({"event": "Decision", "session": session.id, "tool_name": _clip(name), "verdict": "block",
+                        "reason": "not an exposed tool"})
+            return text_result(f"Blocked: {name[:80]!r} is not a tool this gateway exposes.")
+        with self._lock:
+            server, tool, _ = self._catalog[name]
+        key = f"{server}{SEP}{tool}"
+        fp = call_fingerprint(server, tool, args)
+        if not isinstance(args, dict):
+            decision = Decision("block", "BadArguments: tool arguments must be a JSON object")
+        else:
+            decision = self.policy.decide(server, tool, args, session.counts.get(key, 0))
+        if not self.audit({"event": "Decision", "session": session.id, "server": server, "tool": tool,
+                           "fingerprint": fp, "args": _clip(args), "calls_so_far": session.counts.get(key, 0),
+                           "verdict": decision.verdict, "reason": _clip(decision.reason),
+                           "policy_sha256": self.policy.sha256}):
+            return text_result("Blocked: the audit log could not be written, so nothing was forwarded.")
+        if decision.verdict == "block":
+            return text_result(f"Blocked by the VectoCheck policy: {decision.reason}",
+                               verdict="block", reason=decision.reason)
+        if decision.verdict == "ask":
+            held = self._approve(session, server, tool, args, fp, decision, ask_human)
+            if held is not None:
+                return held
+        return self._forward(session, server, tool, args, fp, key)
+
+    def _approve(self, session, server, tool, args, fp, decision, ask_human) -> dict | None:
+        """None means approved and the call may go ahead; otherwise the result to return."""
+        mode = self.cfg.approval
+        if mode == "auto":
+            mode = "elicit" if ask_human is not None else "queue"
+        if mode == "deny":
+            self.audit({"event": "ApprovalAnswered", "session": session.id, "fingerprint": fp, "approved": False,
+                        "via": "deny-mode"})
+            return text_result(f"Blocked: this call needs a person's approval ({decision.reason}), and this gateway "
+                               "is set to refuse such calls.", verdict="ask", reason=decision.reason)
+        if mode == "elicit":
+            if ask_human is None:
+                return text_result("Blocked: this call needs approval, but the client cannot ask the person.",
+                                   verdict="ask", reason=decision.reason)
+            if not self.audit({"event": "ApprovalRequested", "session": session.id, "fingerprint": fp,
+                               "via": "elicit", "reason": _clip(decision.reason)}):
+                return text_result("Blocked: the audit log could not be written.")
+            msg = (f"VectoCheck policy: {decision.reason}\n\nTool: {server}.{tool}\nArguments:\n"
+                   + json.dumps(args, indent=2, ensure_ascii=False)[:2000])
+            try:
+                answer = ask_human(msg, {"server": server, "tool": tool, "reason": decision.reason})
+            except Exception:
+                answer = None
+            approved = answer is True
+            if not self.audit({"event": "ApprovalAnswered", "session": session.id, "fingerprint": fp,
+                               "approved": approved, "via": "elicit",
+                               "answer": "approve" if approved else ("decline" if answer is False else "none")}):
+                return text_result("Blocked: the audit log could not be written.")
+            if not approved:
+                return text_result(f"Blocked: the person did not approve this call ({decision.reason}).",
+                                   verdict="denied", reason=decision.reason)
+            return None
+        # queue
+        granted = self.approvals.take_granted(fp)
+        if granted is not None:
+            if not self.audit({"event": "ApprovalUsed", "session": session.id, "fingerprint": fp,
+                               "approval_id": granted["id"], "decided_by": granted.get("decided_by", "?")}):
+                return text_result("Blocked: the audit log could not be written.")
+            return None
+        denied = self.approvals.denied(fp)
+        if denied is not None:
+            return text_result(f"Blocked: the person denied approval {denied['id']} for this exact call.",
+                               verdict="denied", approval_id=denied["id"])
+        pending = self.approvals.request(fp, server, tool, args, decision.reason, session.id)
+        if not self.audit({"event": "ApprovalRequested", "session": session.id, "fingerprint": fp, "via": "queue",
+                           "approval_id": pending["id"], "reason": _clip(decision.reason)}):
+            return text_result("Blocked: the audit log could not be written.")
+        mins = max(1, int((pending["expires"] - time.time()) // 60))
+        return text_result(
+            f"Held for approval (id {pending['id']}): {decision.reason}. Nothing was sent. Ask the person to approve "
+            f"it with `vectocheck gateway approve {self.cfg.path} {pending['id']}` (or on the gateway's /admin page), then "
+            f"call this tool again with exactly the same arguments within {mins} minutes.",
+            verdict="pending", approval_id=pending["id"], reason=decision.reason)
+
+    def _forward(self, session, server, tool, args, fp, key) -> dict:
+        try:
+            res = self.client(server).call_tool(tool, args)
+        except DownstreamError as e:
+            self._drop(server)
+            self.audit({"event": "DownstreamFailed", "session": session.id, "server": server, "tool": tool,
+                        "fingerprint": fp, "error": _clip(str(e))})
+            return text_result(f"The call was allowed, but {server} failed: {str(e)[:300]}")
+        session.counts[key] = session.counts.get(key, 0) + 1
+        digest = sha256_text(json.dumps(res, sort_keys=True, ensure_ascii=False, default=str))
+        if not self.audit({"event": "Forwarded", "session": session.id, "server": server, "tool": tool,
+                           "fingerprint": fp, "is_error": bool(res.get("isError")), "result_sha256": digest}):
+            return text_result("The call ran, but the audit log could not be written; treat this session as failed.")
+        return res
+
+    # -- admin
+    def decide_approval(self, aid: str, approve: bool, by: str) -> dict:
+        v = self.approvals.decide(aid, approve, by)
+        self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
+                    "approved": approve, "by": by})
+        return v
+
+    def close(self) -> None:
+        for s in list(self._clients):
+            self._drop(s)

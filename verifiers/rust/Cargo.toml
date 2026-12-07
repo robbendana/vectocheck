@@ -1,0 +1,20 @@
+[package]
+name = "vectocheck-validator"
+version = "0.3.0"
+edition = "2021"
+description = "Zero-dependency parser-based static verifier for VectoCheck (.air), a port of the Python verifier"
+license = "MIT"
+
+[lib]
+name = "vectocheck_validator"
+path = "src/lib.rs"
+
+[[bin]]
+name = "vectocheck-check"
+path = "src/main.rs"
+
+# Runs verified contracts with the Rust interpreter. Reads one JSON request per line on stdin
+# (see src/run_main.rs); used by the Python/Rust runtime differential fuzzer.
+[[bin]]
+name = "vectocheck-run"
+path = "src/run_main.rs"

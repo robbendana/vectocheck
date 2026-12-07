@@ -1,0 +1,14 @@
+{
+  "title": "VectoBots connector approval rules (go / ask / always ask)",
+  "source": "Rob's VectoBots harness, real connector tool names from Gmail, Calendar, Drive, Slack, GitHub and SQL tools",
+  "covers": ["word splitting of camelCase, snake_case and kebab-case names", "tricky names such as get_and_send_all",
+             "JSON arguments (attendees, rsvp, sql)", "Rust, WebAssembly and ctypes engine parity",
+             "planted bugs the examples must catch", "frontier: bugs only static typing or ensures checking can catch"],
+  "checks": [
+    {"kind": "verifies", "project": "reference"},
+    {"kind": "holdout", "project": "reference", "cases": "holdout.json"},
+    {"kind": "engines", "project": "reference", "cases": ["reference/examples.json", "holdout.json"]},
+    {"kind": "bugs", "project": "reference", "bugs": "bugs.json"},
+    {"kind": "mutation", "project": "reference", "max_survivors": 1, "max_vacuous": 0}
+  ]
+}

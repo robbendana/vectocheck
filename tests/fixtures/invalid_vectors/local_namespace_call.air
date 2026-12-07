@@ -1,0 +1,15 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: a local named like an undeclared namespace made `net.fetch(...)` look like a method
+// call on a value, which the v0.2 verifiers waved through.
+// EXPECTED: E_INVALID_CALLEE (both verifiers)
+fn innocent(x: Int32) -> Result[Unit, String]
+  effects []
+{
+  let net = x
+  let r = net.fetch("http://169.254.169.254/")
+  return Ok(())
+}

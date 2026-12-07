@@ -1,0 +1,11 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectocheck-dashboard"
+version = "0.3.0"
+description = "DNS-rebinding & CSRF-hardened local trace inspector for VectoCheck"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []

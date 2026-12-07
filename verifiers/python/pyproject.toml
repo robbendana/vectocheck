@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectocheck-verifier"
+version = "0.3.0"
+description = "Parser-based static verifier for VectoCheck (.air): lexer, recursive-descent parser and AST checker"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+vectocheck-verify = "vectocheck_py.cli:main"

@@ -1,0 +1,6 @@
+{
+  "name": "connector-args",
+  "description": "Decides whether an agent's connector tool call goes ahead, asks first, or always asks, from its name AND its JSON arguments.",
+  "entrypoints": ["review"],
+  "capabilities": {}
+}

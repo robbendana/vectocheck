@@ -1,0 +1,32 @@
+name: rust-zero-dep-audit
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-zero-dep-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Manifests declare zero third-party dependencies
+        run: python3 ci/check_zero_deps.py
+
+      - name: Cargo.lock resolves to the local crate only
+        working-directory: verifiers/rust
+        run: |
+          cargo metadata --locked --format-version 1 --no-deps > /dev/null
+          count=$(grep -c '^\[\[package\]\]' Cargo.lock)
+          if [ "$count" -ne 1 ]; then
+            echo "FATAL: Cargo.lock lists $count packages; only vectocheck-validator is allowed"
+            exit 1
+          fi

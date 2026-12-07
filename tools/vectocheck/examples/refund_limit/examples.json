@@ -1,0 +1,359 @@
+[
+  {
+    "name": "partial refund",
+    "says": "$50.00 of a $100.00 order, nothing refunded yet, day 5: refunded.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 5000,
+      "days_since_purchase": 5
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "Refunded",
+        "args": [
+          5000
+        ]
+      }
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "exactly what is left",
+    "says": "Refunding exactly the remaining $40.00 is allowed.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 6000,
+      "amount": 4000,
+      "days_since_purchase": 5
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "Refunded",
+        "args": [
+          4000
+        ]
+      }
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "one cent too much",
+    "says": "One cent more than what is left is refused and the limit is shown; nothing is paid out.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 6000,
+      "amount": 4001,
+      "days_since_purchase": 5
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "TooMuch",
+        "args": [
+          4000
+        ]
+      }
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "day 30",
+    "says": "On day 30 a refund still works.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 100,
+      "days_since_purchase": 30
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "Refunded",
+        "args": [
+          100
+        ]
+      }
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "day 31",
+    "says": "On day 31 it is too late and nothing is paid out.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 100,
+      "days_since_purchase": 31
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": "Expired"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "zero amount",
+    "says": "A refund of $0 does nothing.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 0,
+      "days_since_purchase": 1
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": "NothingToRefund"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "already refunded more than paid",
+    "says": "Records that say more was refunded than paid are refused.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 100,
+      "already_refunded": 200,
+      "amount": 10,
+      "days_since_purchase": 1
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "err_contains": "RequiresViolated"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "payment provider fails",
+    "says": "If the payment provider fails, the error is passed on and nothing is reported as refunded.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 100,
+      "days_since_purchase": 1
+    },
+    "mocks": {
+      "payments.refund": {
+        "err": "provider down"
+      }
+    },
+    "expect": {
+      "err": "provider down"
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "largest order",
+    "says": "The largest order ($1,000,000.00) can be refunded in full.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 100000000,
+      "already_refunded": 0,
+      "amount": 100000000,
+      "days_since_purchase": 10
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "Refunded",
+        "args": [
+          100000000
+        ]
+      }
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "order over the largest",
+    "says": "An order over $1,000,000.00 is refused before any rule runs.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 100000001,
+      "already_refunded": 0,
+      "amount": 100,
+      "days_since_purchase": 10
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "negative amount",
+    "says": "A negative refund amount is refused.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": -1,
+      "days_since_purchase": 10
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "negative paid",
+    "says": "A negative paid amount is refused.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": -1,
+      "already_refunded": 0,
+      "amount": 0,
+      "days_since_purchase": 10
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "err_contains": "does not conform to"
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "already fully refunded",
+    "says": "Everything was already refunded, so even $0.01 is too much and the limit shown is $0.00.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 10000,
+      "amount": 1,
+      "days_since_purchase": 3
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "TooMuch",
+        "args": [
+          0
+        ]
+      }
+    },
+    "forbid_calls": [
+      "payments.refund"
+    ]
+  },
+  {
+    "name": "same day",
+    "says": "A refund on the day of purchase works.",
+    "entry": "refund",
+    "args": {
+      "order_id": "o1",
+      "paid": 10000,
+      "already_refunded": 0,
+      "amount": 100,
+      "days_since_purchase": 0
+    },
+    "mocks": {
+      "payments.refund": {
+        "ok": null
+      }
+    },
+    "expect": {
+      "ok": {
+        "tag": "Refunded",
+        "args": [
+          100
+        ]
+      }
+    },
+    "expect_calls": [
+      "payments.refund"
+    ]
+  }
+]

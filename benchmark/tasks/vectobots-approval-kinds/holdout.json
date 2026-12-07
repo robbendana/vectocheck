@@ -1,0 +1,359 @@
+[
+ {
+  "table": "held-out real tool names",
+  "says": "{name} gives {expect}",
+  "entry": "review",
+  "columns": [
+   "name",
+   "expect"
+  ],
+  "rows": [
+   [
+    "gmail_search_threads",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "search_threads",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "get_thread",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "list_labels",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "create_draft",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "send_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "modify_thread_labels",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "listCalendars",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "create_event",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "delete_event",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "respond_to_event",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "searchFiles",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "share_file",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "trash_file",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "copy_file",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "slack_send_message",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "slack_read_channel",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "read_channel",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "notion-search",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "notion-create-pages",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "notion-delete-pages",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "delete"
+      ]
+     }
+    }
+   ],
+   [
+    "list_deployments",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "buy_domain",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "get_domain_price",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "create_checkout_session",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "getCheckoutStatus",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "refund_charge",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "publish_release",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "get_and_send_all",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "fetchThenUpload",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "change"
+      ]
+     }
+    }
+   ],
+   [
+    "QUERY_ROWS",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "view-share",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "public_share"
+      ]
+     }
+    }
+   ],
+   [
+    "purchase_order_get",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ],
+   [
+    "show_status",
+    {
+     "ok": "Go"
+    }
+   ],
+   [
+    "Email_Digest",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "send"
+      ]
+     }
+    }
+   ],
+   [
+    "get_check_out_url",
+    {
+     "ok": {
+      "tag": "Ask",
+      "args": [
+       "payment"
+      ]
+     }
+    }
+   ]
+  ]
+ }
+]

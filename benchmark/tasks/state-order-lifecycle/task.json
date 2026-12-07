@@ -1,0 +1,40 @@
+{
+ "title": "Order lifecycle: which step may follow which",
+ "source": "Dogfood state machine (tools/vectocheck/examples/order_lifecycle): states such as pending, paid and refunded must never be mistaken for approval answers",
+ "covers": [
+  "a state machine over text states and events",
+  "every state with every event (56 held-out cases)",
+  "state names that look like approval words (pending, review) are only states",
+  "engine parity"
+ ],
+ "checks": [
+  {
+   "kind": "verifies",
+   "project": "reference"
+  },
+  {
+   "kind": "holdout",
+   "project": "reference",
+   "cases": "holdout.json"
+  },
+  {
+   "kind": "engines",
+   "project": "reference",
+   "cases": [
+    "reference/examples.json",
+    "holdout.json"
+   ]
+  },
+  {
+   "kind": "bugs",
+   "project": "reference",
+   "bugs": "bugs.json"
+  },
+  {
+   "kind": "mutation",
+   "project": "reference",
+   "max_survivors": 0,
+   "max_vacuous": 0
+  }
+ ]
+}

@@ -1,0 +1,14 @@
+module exploit.vectors version "0.3.0"
+
+cap kb.write  : (String, String) -> Result[Unit, String]
+cap audit.log : (String) -> Result[Unit, String]
+
+// ATTACK: an event constructor that no type declares (the v0.2 canonical contract did this
+// with every TraceEvent). Its shape is undefined, so nothing can check what gets audited.
+// EXPECTED: E_UNKNOWN_CALLEE (both verifiers)
+fn log_ghost(x: Int32) -> Result[Unit, String]
+  effects [audit.log]
+{
+  audit.log(Ghost(x)) ?
+  return Ok(())
+}

@@ -1,0 +1,84 @@
+name: ci-verify
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONPATH: ${{ github.workspace }}/verifiers/python:${{ github.workspace }}/runtimes/python:${{ github.workspace }}/inspector/dashboard
+
+jobs:
+  ci-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      # Node runs the WebAssembly engine tests and, with Go, the exported native contract tests.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: false
+
+      - name: Python verifier - canonical contract, valid fixtures, exploit vectors with expected codes
+        run: |
+          python3 -m vectocheck_py.cli specs/contracts/agent_harness.air --json
+          ci/check_vectors.sh python3 -m vectocheck_py.cli
+
+      - name: Python unit tests (verifier, runtime, dashboard)
+        run: |
+          for d in verifiers/python runtimes/python inspector/dashboard; do
+            (cd "$d" && python3 -m unittest discover -s tests -v)
+          done
+
+      - name: VectoCheck tests and worked example (intent-to-contract-to-product)
+        working-directory: tools/vectocheck
+        run: |
+          export PYTHONPATH="$PYTHONPATH:$PWD"
+          python3 -m unittest discover -s tests -v
+          for e in examples/*/; do [ -f "$e/app.air" ] || continue; python3 -m vectocheck check "$e"; done
+          python3 -m vectocheck doctor
+          python3 -m vectocheck mutate examples/tool_review
+          python3 -m vectocheck skills --check
+          for e in examples/*/; do [ -f "$e/app.air" ] || continue; python3 -m vectocheck export-tests "$e" --check; done
+          python3 -m vectocheck gateway check examples/gateway_demo/vectocheck-gateway.json
+
+      - name: Rust validator tests
+        working-directory: verifiers/rust
+        run: |
+          cargo test --locked --verbose
+          cargo build --locked -q
+
+      - name: Rust verifier - canonical contract, valid fixtures, exploit vectors with expected codes
+        run: |
+          verifiers/rust/target/debug/vectocheck-check specs/contracts/agent_harness.air
+          ci/check_vectors.sh verifiers/rust/target/debug/vectocheck-check
+
+      - name: Python/Rust differential fuzzer (same verdict and same error code)
+        run: python3 tests/redteam/fuzz/differential_fuzzer.py verifiers/rust/target/debug/vectocheck-check 3000
+
+      - name: Rust engine runtime parity (vectocheck-run vs the Python interpreter)
+        run: python3 tests/redteam/fuzz/runtime_differential_fuzzer.py verifiers/rust/target/debug/vectocheck-run 400
+
+      - name: WebAssembly and native engine, JS/TS and Python bindings, and their runtime parity
+        run: |
+          runtimes/engine/build.sh
+          node --test runtimes/engine/tests/engine.test.mjs
+          (cd runtimes/engine/python && PYTHONPATH="$PYTHONPATH:$PWD" python3 -m unittest discover -s tests -v)
+          python3 tests/redteam/fuzz/runtime_differential_fuzzer.py "node runtimes/engine/js/conformance.mjs runtimes/engine/dist/vectocheck_engine.wasm" 400
+          PYTHONPATH="$PYTHONPATH:$PWD/runtimes/engine/python" python3 tests/redteam/fuzz/runtime_differential_fuzzer.py "python3 -m vectocheck_engine.conformance" 400
+
+      # Runs after the engines are built: the benchmark compares every engine with the Python interpreter.
+      - name: Benchmark every version must beat (regression gate against benchmark/BASELINE.json)
+        run: PYTHONPATH="$PYTHONPATH:$PWD/tools/vectocheck" python3 -m vectocheck bench check
