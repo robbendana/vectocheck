@@ -17,7 +17,7 @@ Click any download link below to open or save the standalone file in [`docs/asse
 | **Wordmark Lockup (Dark)** | Dark presentations, headers, video banners | Vector SVG | [`vectocheck-wordmark-dark.svg`](docs/assets/vectocheck-wordmark-dark.svg) |
 | **Wordmark Lockup (Light)** | White slides, blogs, Notion pages, print docs | Vector SVG | [`vectocheck-wordmark-light.svg`](docs/assets/vectocheck-wordmark-light.svg) |
 | **High-Res Square Icon** | Social posts, thumbnails, app tiles | High-Res PNG | [`vectocheck-logo.png`](docs/assets/vectocheck-logo.png) |
-| **Hero Safety Gate Banner** | Repository homepage and launch announcements | High-Res PNG (16:9) | [`vectocheck-hero.png`](docs/assets/vectocheck-hero.png) |
+| **Dual-Architecture Hero Banner** | Repository homepage and launch announcements | High-Res PNG (16:9) | [`vectocheck-hero.png`](docs/assets/vectocheck-hero.png) |
 | **Two-Layer Architecture Diagram** | Explaining the live safety gate alongside the code guard | High-Res PNG (16:9) | [`vectocheck-architecture.png`](docs/assets/vectocheck-architecture.png) |
 | **Dual-Engine Parity Graph** | Architecture talks and verification deep dives | High-Res PNG (16:9) | [`vectocheck-verification-graph.png`](docs/assets/vectocheck-verification-graph.png) |
 

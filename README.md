@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/vectocheck-hero.png" alt="VectoCheck: Build-time rule checker and runtime Allow / Ask Human / Block MCP safety gateway" width="100%" />
+<img src="docs/assets/vectocheck-hero.png" alt="VectoCheck Dual-Layer AI Safety Architecture: Contract-First Code Guard before you ship and Self-Hosted Runtime Allow / Ask Human / Block Safety Gate while agents run" width="100%" />
 
 <br />
 
@@ -26,11 +26,16 @@
 
 ## In Plain English
 
-**If you use AI to build software or automate work, plain chat instructions wear out fast.**
+**AI models are great at writing code and calling tools, but unreliable at obeying hard rules.**
 
-Telling an AI in chat "never refund more than $500 without asking me" works like a sticky note on a desk. Once the thread grows, the model forgets edge cases, misreads boundaries, or gets nudged by untrusted text inside an email or web page.
+When a critical rule lives only inside a prompt, long conversations or untrusted text from outside data can push an agent past the boundaries you set. Commercial AI-guardrail platforms charge enterprise subscriptions to enforce those limits. VectoCheck gives you an open-source, self-hosted alternative with zero third-party dependencies.
 
-VectoCheck is a tiny, loop-free rule language (`.air`), an automated contract checker, and a local MCP proxy built for software rules that touch money, approvals, user roles, or data safety. You can use it in two distinct ways. First, you can connect the hosted build-time MCP at `https://vectocheck.vercel.app` so your AI audits code, asks plain-English edge-case questions, and exports permanent regression tests. Second, you can run `vectocheck gateway` locally in front of live MCP servers so every real tool call passes an **Allow**, **Ask Human**, or **Block** rule check and writes to a hash-chained audit log before running. Zero third-party packages sit under the hood.
+VectoCheck uses a **dual architecture** that protects both your code and your live AI agents:
+
+1. **Contract-First Code Guard (Before You Ship):** Connect the free hosted MCP at [`https://vectocheck.vercel.app`](https://vectocheck.vercel.app) (zero install, no sign-in) or run it locally. VectoCheck scans your codebase or takes your plain-English rules, asks short confirmation questions on edge cases, stress-tests every boundary, and exports standard unit tests with a drift guard. Once exported, your test suite catches rule regressions at zero AI token cost whenever code changes.
+2. **Self-Hosted Runtime Safety Gate (While Agents Run):** Download and run `vectocheck gateway` on your own computer or VPS as a live relay between your AI agent and external tools (payments, email, CRM, cloud ops). Every live tool call hits a deterministic, loop-free policy returning **Allow**, **Ask Human**, or **Block**, and logs to a tamper-evident audit chain before the downstream service ever sees the request.
+
+Because the runtime relay runs on your own hardware, traffic stays inside your infrastructure with no per-call gateway fees or vendor lock-in. Both layers share the same verified rule engine in Python and Rust (compiling to native C and WebAssembly), so the exact rules verified at build time are the rules enforced in production.
 
 ---
 
