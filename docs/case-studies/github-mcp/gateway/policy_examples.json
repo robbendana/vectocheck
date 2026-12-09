@@ -1,0 +1,224 @@
+[
+  {
+    "name": "reading authenticated user profile is allowed",
+    "call": {"server": "github", "tool": "get_me", "args": {}},
+    "expect": "allow"
+  },
+  {
+    "name": "reading repository file contents is allowed",
+    "call": {"server": "github", "tool": "get_file_contents", "args": {"owner": "acme-org", "repo": "core-app", "path": "README.md"}},
+    "expect": "allow"
+  },
+  {
+    "name": "listing pull requests is allowed",
+    "call": {"server": "github", "tool": "list_pull_requests", "args": {"owner": "acme-org", "repo": "core-app", "state": "open"}},
+    "expect": "allow"
+  },
+  {
+    "name": "reading secret scanning alerts is allowed",
+    "call": {"server": "github", "tool": "list_secret_scanning_alerts", "args": {"owner": "acme-org", "repo": "core-app"}},
+    "expect": "allow"
+  },
+  {
+    "name": "searching code across repos is allowed",
+    "call": {"server": "github", "tool": "search_code", "args": {"query": "repo:acme-org/core-app Handler"}},
+    "expect": "allow"
+  },
+  {
+    "name": "reading workflow run status is allowed",
+    "call": {"server": "github", "tool": "actions_get", "args": {"owner": "acme-org", "repo": "core-app", "method": "get_workflow_run", "resource_id": "123"}},
+    "expect": "allow"
+  },
+  {
+    "name": "creating a file on a feature branch in allowed org asks human",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/update-docs", "path": "docs/guide.md", "content": "Updated guide", "message": "docs: update guide"}},
+    "expect": "ask",
+    "reason_contains": "create_or_update_file on acme-org/core-app"
+  },
+  {
+    "name": "pushing multiple files to a feature branch in sandbox org asks human",
+    "call": {"server": "github", "tool": "push_files", "args": {"owner": "acme-sandbox", "repo": "demo", "branch": "fix/typo", "files": [{"path": "README.md", "content": "hello"}], "message": "fix typo"}},
+    "expect": "ask",
+    "reason_contains": "push_files on acme-sandbox/demo"
+  },
+  {
+    "name": "creating a new feature branch asks human",
+    "call": {"server": "github", "tool": "create_branch", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/auth-refactor", "from_branch": "main"}},
+    "expect": "ask",
+    "reason_contains": "create_branch on acme-org/core-app"
+  },
+  {
+    "name": "creating an issue in allowed org asks human",
+    "call": {"server": "github", "tool": "issue_write", "args": {"owner": "acme-org", "repo": "core-app", "method": "create", "title": "Bug report", "body": "Steps to reproduce"}},
+    "expect": "ask",
+    "reason_contains": "issue_write on acme-org/core-app"
+  },
+  {
+    "name": "adding an issue comment at call 9 (under cap 10) asks human",
+    "call": {"server": "github", "tool": "add_issue_comment", "args": {"owner": "acme-org", "repo": "core-app", "issue_number": 42, "body": "Looks reproducible on Linux."}, "calls_so_far": 9},
+    "expect": "ask",
+    "reason_contains": "add_issue_comment on acme-org/core-app"
+  },
+  {
+    "name": "creating a pull request targeting main asks human",
+    "call": {"server": "github", "tool": "create_pull_request", "args": {"owner": "acme-org", "repo": "core-app", "title": "Fix bug", "head": "fix/bug", "base": "main", "body": "Details"}},
+    "expect": "ask",
+    "reason_contains": "create_pull_request on acme-org/core-app"
+  },
+  {
+    "name": "merging a pull request asks human",
+    "call": {"server": "github", "tool": "merge_pull_request", "args": {"owner": "acme-org", "repo": "core-app", "pullNumber": 17, "merge_method": "squash"}},
+    "expect": "ask",
+    "reason_contains": "merge_pull_request on acme-org/core-app"
+  },
+  {
+    "name": "triggering a manual workflow run asks human",
+    "call": {"server": "github", "tool": "actions_run_trigger", "args": {"owner": "acme-org", "repo": "core-app", "method": "run_workflow", "workflow_id": "ci.yml", "ref": "feat/test"}},
+    "expect": "ask",
+    "reason_contains": "actions_run_trigger on acme-org/core-app"
+  },
+  {
+    "name": "creating a private gist asks human",
+    "call": {"server": "github", "tool": "create_gist", "args": {"filename": "notes.txt", "content": "Summary of triage", "public": false}},
+    "expect": "ask",
+    "reason_contains": "approve private gist write"
+  },
+  {
+    "name": "direct file write to main branch is blocked",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "acme-org", "repo": "core-app", "branch": "main", "path": "src/app.go", "content": "package main", "message": "direct push"}},
+    "expect": "block",
+    "reason_contains": "protected branch blocked"
+  },
+  {
+    "name": "direct push_files to master branch is blocked",
+    "call": {"server": "github", "tool": "push_files", "args": {"owner": "acme-org", "repo": "core-app", "branch": "master", "files": [{"path": "a.txt", "content": "x"}], "message": "oops"}},
+    "expect": "block",
+    "reason_contains": "protected branch blocked"
+  },
+  {
+    "name": "direct write to release/v2.0 branch is blocked (case-insensitive)",
+    "call": {"server": "github", "tool": "push_files", "args": {"owner": "acme-org", "repo": "core-app", "branch": "Release/v2.0", "files": [{"path": "a.txt", "content": "x"}], "message": "hotfix"}},
+    "expect": "block",
+    "reason_contains": "protected branch blocked"
+  },
+  {
+    "name": "direct write to release branch is blocked",
+    "call": {"server": "github", "tool": "create_branch", "args": {"owner": "acme-org", "repo": "core-app", "branch": "release", "from_branch": "main"}},
+    "expect": "block",
+    "reason_contains": "protected branch blocked"
+  },
+  {
+    "name": "file write missing target branch is blocked",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "acme-org", "repo": "core-app", "branch": "   ", "path": "a.txt", "content": "x", "message": "m"}},
+    "expect": "block",
+    "reason_contains": "non-empty target branch"
+  },
+  {
+    "name": "modifying workflow files under .github/workflows/ is blocked",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/ci", "path": ".github/workflows/pwn.yml", "content": "name: test", "message": "add workflow"}},
+    "expect": "block",
+    "reason_contains": ".github/workflows/"
+  },
+  {
+    "name": "pushing workflow file inside files array is blocked",
+    "call": {"server": "github", "tool": "push_files", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/ci", "files": [{"path": ".github/workflows/deploy.yml", "content": "on: push"}], "message": "add deploy"}},
+    "expect": "block",
+    "reason_contains": ".github/workflows/"
+  },
+  {
+    "name": "delete_repository is hard-blocked",
+    "call": {"server": "github", "tool": "delete_repository", "args": {"owner": "acme-org", "repo": "core-app"}},
+    "expect": "block",
+    "reason_contains": "hard-blocked"
+  },
+  {
+    "name": "delete_file is hard-blocked",
+    "call": {"server": "github", "tool": "delete_file", "args": {"owner": "acme-org", "repo": "core-app", "path": "README.md", "branch": "feat/clean", "message": "rm"}},
+    "expect": "block",
+    "reason_contains": "hard-blocked"
+  },
+  {
+    "name": "actions_run_trigger delete_workflow_run_logs is blocked",
+    "call": {"server": "github", "tool": "actions_run_trigger", "args": {"owner": "acme-org", "repo": "core-app", "method": "delete_workflow_run_logs", "run_id": 999}},
+    "expect": "block",
+    "reason_contains": "destructive delete method blocked"
+  },
+  {
+    "name": "label_write delete method is blocked",
+    "call": {"server": "github", "tool": "label_write", "args": {"owner": "acme-org", "repo": "core-app", "method": "delete", "name": "bug"}},
+    "expect": "block",
+    "reason_contains": "destructive delete method blocked"
+  },
+  {
+    "name": "secret token ghp_ in file content is blocked",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/env", "path": ".env", "content": "TOKEN=ghp_1234567890abcdef", "message": "add env"}},
+    "expect": "block",
+    "reason_contains": "secret or token"
+  },
+  {
+    "name": "API key sk- in issue comment body is blocked",
+    "call": {"server": "github", "tool": "add_issue_comment", "args": {"owner": "acme-org", "repo": "core-app", "issue_number": 5, "body": "Try key sk-proj-abcdef123456"}},
+    "expect": "block",
+    "reason_contains": "secret or token"
+  },
+  {
+    "name": "private key block in PR body is blocked",
+    "call": {"server": "github", "tool": "create_pull_request", "args": {"owner": "acme-org", "repo": "core-app", "title": "Certs", "head": "feat/cert", "base": "main", "body": "-----BEGIN RSA PRIVATE KEY-----"}},
+    "expect": "block",
+    "reason_contains": "secret or token"
+  },
+  {
+    "name": "secret in gist content is blocked",
+    "call": {"server": "github", "tool": "create_gist", "args": {"filename": "cfg.env", "content": "github_pat_11ABCDEF"}},
+    "expect": "block",
+    "reason_contains": "secret or token"
+  },
+  {
+    "name": "public gist creation is blocked",
+    "call": {"server": "github", "tool": "create_gist", "args": {"filename": "dump.txt", "content": "internal logs", "public": true}},
+    "expect": "block",
+    "reason_contains": "public gists are blocked"
+  },
+  {
+    "name": "write to unapproved external owner is blocked",
+    "call": {"server": "github", "tool": "issue_write", "args": {"owner": "random-external-org", "repo": "victim", "method": "create", "title": "Spam"}},
+    "expect": "block",
+    "reason_contains": "outside allowed org list"
+  },
+  {
+    "name": "write with missing owner or repo is blocked",
+    "call": {"server": "github", "tool": "create_or_update_file", "args": {"owner": "", "repo": "core-app", "branch": "feat/x", "path": "a.txt", "content": "hi", "message": "m"}},
+    "expect": "block",
+    "reason_contains": "non-empty owner and repo"
+  },
+  {
+    "name": "sixth file write in same session hits branch/file write cap",
+    "call": {"server": "github", "tool": "push_files", "args": {"owner": "acme-org", "repo": "core-app", "branch": "feat/x", "files": [{"path": "a.txt", "content": "hi"}], "message": "m"}, "calls_so_far": 5},
+    "expect": "block",
+    "reason_contains": "at most 5"
+  },
+  {
+    "name": "eleventh issue comment in same session hits general write cap",
+    "call": {"server": "github", "tool": "add_issue_comment", "args": {"owner": "acme-org", "repo": "core-app", "issue_number": 1, "body": "ping"}, "calls_so_far": 10},
+    "expect": "block",
+    "reason_contains": "at most 10"
+  },
+  {
+    "name": "sixth gist write in same session hits gist cap",
+    "call": {"server": "github", "tool": "create_gist", "args": {"filename": "a.txt", "content": "ok"}, "calls_so_far": 5},
+    "expect": "block",
+    "reason_contains": "at most 5 gist"
+  },
+  {
+    "name": "unlisted unknown github tool is denied by default",
+    "call": {"server": "github", "tool": "exfiltrate_secrets", "args": {}},
+    "expect": "block",
+    "reason_contains": "not on the allowlist"
+  },
+  {
+    "name": "unknown downstream server is denied by default",
+    "call": {"server": "shell", "tool": "exec", "args": {"cmd": "env"}},
+    "expect": "block",
+    "reason_contains": "unknown server"
+  }
+]

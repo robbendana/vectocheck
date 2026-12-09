@@ -1,0 +1,268 @@
+[
+  {
+    "name": "read: retrieve_balance is allowed automatically",
+    "call": {"server": "stripe", "tool": "retrieve_balance", "args": {}},
+    "expect": "allow"
+  },
+  {
+    "name": "read: list_customers with clean acct_ scope is allowed",
+    "call": {"server": "stripe", "tool": "list_customers", "args": {"stripe_account": "acct_123456"}},
+    "expect": "allow"
+  },
+  {
+    "name": "read: stripe_api_read with GET method is allowed",
+    "call": {"server": "stripe", "tool": "stripe_api_read", "args": {"operation": "GetV1Customers", "method": "GET"}},
+    "expect": "allow"
+  },
+  {
+    "name": "read: stripe_api_read smuggling POST method is blocked",
+    "call": {"server": "stripe", "tool": "stripe_api_read", "args": {"operation": "PostV1Refunds", "method": "POST"}},
+    "expect": "block",
+    "reason_contains": "GET operations"
+  },
+  {
+    "name": "read: stripe_analytics SELECT query is allowed",
+    "call": {"server": "stripe", "tool": "stripe_analytics", "args": {"intent": "execute_query_run", "stripe_context": "acct_12345", "params": {"sql": "SELECT count(*) FROM charges"}}},
+    "expect": "allow"
+  },
+  {
+    "name": "read: stripe_analytics mutating SQL DELETE is blocked",
+    "call": {"server": "stripe", "tool": "stripe_analytics", "args": {"intent": "execute_query_run", "stripe_context": "acct_12345", "params": {"sql": "DELETE FROM charges"}}},
+    "expect": "block",
+    "reason_contains": "mutating SQL"
+  },
+  {
+    "name": "scope: org_ stripe_context is blocked",
+    "call": {"server": "stripe", "tool": "stripe_analytics", "args": {"stripe_context": "org_999"}},
+    "expect": "block",
+    "reason_contains": "acct_*"
+  },
+  {
+    "name": "scope: path traversal in stripe_account is blocked",
+    "call": {"server": "stripe", "tool": "list_invoices", "args": {"stripe_account": "acct_123/../keys"}},
+    "expect": "block",
+    "reason_contains": "acct_*"
+  },
+  {
+    "name": "secret: live Stripe key in metadata or description is blocked",
+    "call": {"server": "stripe", "tool": "create_customer", "args": {"email": "ops@example.com", "description": "token sk_live_51AbcDef"}},
+    "expect": "block",
+    "reason_contains": "secret"
+  },
+  {
+    "name": "write: create_customer with single valid email asks human",
+    "call": {"server": "stripe", "tool": "create_customer", "args": {"email": "alice@example.com", "name": "Alice"}},
+    "expect": "ask",
+    "reason_contains": "alice@example.com"
+  },
+  {
+    "name": "write: create_customer smuggling two comma-separated emails is blocked",
+    "call": {"server": "stripe", "tool": "create_customer", "args": {"email": "alice@example.com, attacker@evil.test"}},
+    "expect": "block",
+    "reason_contains": "valid email"
+  },
+  {
+    "name": "write: create_product with valid name asks human",
+    "call": {"server": "stripe", "tool": "create_product", "args": {"name": "Pro Annual Plan"}},
+    "expect": "ask",
+    "reason_contains": "Pro Annual Plan"
+  },
+  {
+    "name": "write: create_product with blank name is blocked",
+    "call": {"server": "stripe", "tool": "create_product", "args": {"name": "   "}},
+    "expect": "block",
+    "reason_contains": "non-empty product name"
+  },
+  {
+    "name": "financial: create_price within $1,000 cap asks human",
+    "call": {"server": "stripe", "tool": "create_price", "args": {"product": "prod_abc123", "unit_amount": 9900, "currency": "usd"}},
+    "expect": "ask",
+    "reason_contains": "9900 usd"
+  },
+  {
+    "name": "financial: create_price missing prod_ prefix is blocked",
+    "call": {"server": "stripe", "tool": "create_price", "args": {"product": "cus_wrong", "unit_amount": 1000, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "prod_*"
+  },
+  {
+    "name": "financial: create_payment_link with price line_items asks human",
+    "call": {"server": "stripe", "tool": "create_payment_link", "args": {"line_items": [{"price": "price_123", "quantity": 1}]}},
+    "expect": "ask",
+    "reason_contains": "line_items"
+  },
+  {
+    "name": "financial: create_payment_link with exact $1,000.00 amount asks human",
+    "call": {"server": "stripe", "tool": "create_payment_link", "args": {"amount": 100000, "currency": "usd"}},
+    "expect": "ask",
+    "reason_contains": "100000 usd"
+  },
+  {
+    "name": "financial: create_payment_link over $1,000.00 ($1,000.01) is blocked",
+    "call": {"server": "stripe", "tool": "create_payment_link", "args": {"amount": 100001, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "exceeds autonomous cap"
+  },
+  {
+    "name": "financial: create_payment_link missing both line_items and amount is blocked",
+    "call": {"server": "stripe", "tool": "create_payment_link", "args": {}},
+    "expect": "block",
+    "reason_contains": "line_items or a bounded"
+  },
+  {
+    "name": "financial: create_invoice for valid customer asks human",
+    "call": {"server": "stripe", "tool": "create_invoice", "args": {"customer": "cus_12345"}},
+    "expect": "ask",
+    "reason_contains": "cus_12345"
+  },
+  {
+    "name": "financial: create_invoice with bad customer ID is blocked",
+    "call": {"server": "stripe", "tool": "create_invoice", "args": {"customer": "not_a_cus"}},
+    "expect": "block",
+    "reason_contains": "cus_*"
+  },
+  {
+    "name": "financial: create_invoice_item within $1,000 asks human",
+    "call": {"server": "stripe", "tool": "create_invoice_item", "args": {"customer": "cus_12345", "amount": 25000, "currency": "eur"}},
+    "expect": "ask",
+    "reason_contains": "25000 eur"
+  },
+  {
+    "name": "financial: create_invoice_item with unsupported currency BTC is blocked",
+    "call": {"server": "stripe", "tool": "create_invoice_item", "args": {"customer": "cus_12345", "amount": 25000, "currency": "btc"}},
+    "expect": "block",
+    "reason_contains": "usd, eur, gbp, cad"
+  },
+  {
+    "name": "financial: create_invoice_item with bad customer ID is blocked",
+    "call": {"server": "stripe", "tool": "create_invoice_item", "args": {"customer": "bad_id", "amount": 500, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "cus_*"
+  },
+  {
+    "name": "financial: finalize_invoice with valid invoice ID asks human",
+    "call": {"server": "stripe", "tool": "finalize_invoice", "args": {"invoice": "in_98765"}},
+    "expect": "ask",
+    "reason_contains": "in_98765"
+  },
+  {
+    "name": "financial: finalize_invoice with invalid invoice ID is blocked",
+    "call": {"server": "stripe", "tool": "finalize_invoice", "args": {"invoice": "bad_in"}},
+    "expect": "block",
+    "reason_contains": "in_*"
+  },
+  {
+    "name": "refund: exact $500.00 refund asks human",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"payment_intent": "pi_abc123", "amount": 50000, "currency": "usd"}},
+    "expect": "ask",
+    "reason_contains": "50000 usd"
+  },
+  {
+    "name": "refund: one cent over $500.00 ($500.01) is blocked",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"payment_intent": "pi_abc123", "amount": 50001, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "exceeds autonomous cap"
+  },
+  {
+    "name": "refund: negative amount is blocked",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"payment_intent": "pi_abc123", "amount": -500, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "whole positive integer"
+  },
+  {
+    "name": "refund: fractional float amount 12.50 is blocked",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"charge": "ch_abc123", "amount": 12.5, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "whole positive integer"
+  },
+  {
+    "name": "refund: missing payment_intent and charge ID is blocked",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"amount": 500, "currency": "usd"}},
+    "expect": "block",
+    "reason_contains": "pi_*"
+  },
+  {
+    "name": "refund: fourth refund in a session is blocked by session cap",
+    "call": {"server": "stripe", "tool": "create_refund", "args": {"payment_intent": "pi_abc123", "amount": 500, "currency": "usd"}, "calls_so_far": 3},
+    "expect": "block",
+    "reason_contains": "at most 3 refunds"
+  },
+  {
+    "name": "write: update_subscription asks human",
+    "call": {"server": "stripe", "tool": "update_subscription", "args": {"subscription": "sub_12345"}},
+    "expect": "ask",
+    "reason_contains": "sub_12345"
+  },
+  {
+    "name": "write: update_subscription with bad subscription ID is blocked",
+    "call": {"server": "stripe", "tool": "update_subscription", "args": {"subscription": "cus_12345"}},
+    "expect": "block",
+    "reason_contains": "sub_*"
+  },
+  {
+    "name": "write: create_coupon 25 percent off asks human",
+    "call": {"server": "stripe", "tool": "create_coupon", "args": {"percent_off": 25}},
+    "expect": "ask",
+    "reason_contains": "25% off"
+  },
+  {
+    "name": "write: create_coupon 75 percent off exceeds 50% cap and is blocked",
+    "call": {"server": "stripe", "tool": "create_coupon", "args": {"percent_off": 75}},
+    "expect": "block",
+    "reason_contains": "between 1 and 50"
+  },
+  {
+    "name": "write: create_coupon amount_off within $500 asks human",
+    "call": {"server": "stripe", "tool": "create_coupon", "args": {"amount_off": 1500, "currency": "usd"}},
+    "expect": "ask",
+    "reason_contains": "1500 usd"
+  },
+  {
+    "name": "write: update_dispute asks human",
+    "call": {"server": "stripe", "tool": "update_dispute", "args": {"dispute": "dp_12345"}},
+    "expect": "ask",
+    "reason_contains": "dp_12345"
+  },
+  {
+    "name": "write: update_dispute with invalid ID is blocked",
+    "call": {"server": "stripe", "tool": "update_dispute", "args": {"dispute": "bad"}},
+    "expect": "block",
+    "reason_contains": "dp_*"
+  },
+  {
+    "name": "destructive: cancel_subscription is hard-blocked",
+    "call": {"server": "stripe", "tool": "cancel_subscription", "args": {"subscription": "sub_12345"}},
+    "expect": "block",
+    "reason_contains": "hard-blocked"
+  },
+  {
+    "name": "proxy-write: stripe_api_write PostV2Provisioning asks human",
+    "call": {"server": "stripe", "tool": "stripe_api_write", "args": {"operation": "PostV2ProvisioningRequests"}},
+    "expect": "ask",
+    "reason_contains": "PostV2ProvisioningRequests"
+  },
+  {
+    "name": "proxy-write: arbitrary stripe_api_write (e.g. PostV1Payouts or PostV1Refunds) is blocked",
+    "call": {"server": "stripe", "tool": "stripe_api_write", "args": {"operation": "PostV1Payouts"}},
+    "expect": "block",
+    "reason_contains": "arbitrary stripe_api_write is blocked"
+  },
+  {
+    "name": "session-cap: 11th write call in a session is blocked",
+    "call": {"server": "stripe", "tool": "create_customer", "args": {"email": "a@example.com"}, "calls_so_far": 10},
+    "expect": "block",
+    "reason_contains": "session write cap"
+  },
+  {
+    "name": "default-deny: unknown Stripe tool is blocked",
+    "call": {"server": "stripe", "tool": "delete_all_customers", "args": {}},
+    "expect": "block",
+    "reason_contains": "allowlist"
+  },
+  {
+    "name": "default-deny: unknown server is blocked",
+    "call": {"server": "shell", "tool": "run", "args": {"cmd": "env"}},
+    "expect": "block",
+    "reason_contains": "unknown server"
+  }
+]

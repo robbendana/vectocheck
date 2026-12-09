@@ -1,0 +1,222 @@
+module github.mcp.gateway.policy version "0.1.0"
+
+// VectoCheck Track 2 Gateway Policy for github/github-mcp-server.
+// Pure policy module (effects []): every decision depends solely on the
+// downstream server name, tool name, flattened arguments, and session call count.
+
+type GatewayCall = Record {
+  server: String,
+  tool: String,
+  args: Map[String, String],
+  calls_so_far: Int32
+}
+
+type Verdict = Union {
+  Allow,
+  Block(String),
+  Ask(String)
+}
+
+// Allowed repository owners (organization / sandbox allowlist).
+const ALLOWED_OWNERS: List[String] = ["acme-org", "acme-sandbox"]
+
+// Verified read-only tools from github/github-mcp-server (ReadOnlyHint: true).
+const READ_TOOLS: List[String] = [
+  "get_me", "get_teams", "get_team_members",
+  "search_repositories", "get_file_contents", "list_commits", "search_code",
+  "search_commits", "get_commit", "get_file_blame", "list_branches",
+  "list_tags", "get_tag", "list_releases", "get_latest_release",
+  "get_release_by_tag", "list_repository_collaborators", "get_repository_tree",
+  "issue_read", "search_issues", "list_issues", "list_issue_types",
+  "list_issue_fields", "issue_dependency_read", "issue_artifact_read",
+  "find_duplicate", "search_users", "search_orgs",
+  "repository_ruleset_read", "custom_properties_read",
+  "pull_request_read", "list_pull_requests", "search_pull_requests",
+  "pull_request_artifact_read", "actions_list", "actions_get", "get_job_logs",
+  "get_code_quality_finding", "list_code_quality_findings",
+  "get_code_scanning_alert", "list_code_scanning_alerts",
+  "get_secret_scanning_alert", "list_secret_scanning_alerts",
+  "get_dependabot_alert", "list_dependabot_alerts",
+  "list_notifications", "get_notification_details",
+  "list_discussions", "get_discussion", "get_discussion_comments",
+  "list_discussion_categories", "list_global_security_advisories",
+  "get_global_security_advisory", "list_repository_security_advisories",
+  "list_org_repository_security_advisories", "list_gists", "get_gist",
+  "projects_list", "projects_get", "get_label", "list_label",
+  "list_starred_repositories", "list_automations", "get_automation",
+  "list_automation_revisions", "get_automation_revision",
+  "list_available_automation_tools", "list_available_automation_triggers",
+  "get_automations_configuration_for_repository"
+]
+
+// High-impact / destructive tools hard-blocked by default at the gateway.
+const BLOCKED_TOOLS: List[String] = [
+  "delete_repository", "delete_file", "delete_automation",
+  "delete_pending_pull_request_review", "create_repository",
+  "create_repository_ruleset", "custom_properties_write",
+  "update_secret_scanning_alert", "update_code_scanning_alert",
+  "update_dependabot_alert", "run_automation"
+]
+
+// Write tools gated by human approval + repo scope + secret guard + session cap.
+const REPO_WRITE_TOOLS: List[String] = [
+  "create_or_update_file", "push_files", "create_branch", "fork_repository",
+  "issue_write", "create_issue", "add_issue_comment", "update_issue_comment",
+  "sub_issue_write", "issue_dependency_write", "issue_artifact_write",
+  "create_pull_request", "update_pull_request", "merge_pull_request",
+  "update_pull_request_branch", "pull_request_review_write",
+  "add_comment_to_pending_review", "add_reply_to_pull_request_comment",
+  "pull_request_artifact_write", "enable_pull_request_auto_merge",
+  "assign_copilot_to_issue", "request_copilot_review",
+  "actions_run_trigger", "label_write", "discussion_comment_write"
+]
+
+const PROTECTED_BRANCHES: List[String] = ["main", "master", "release", "prod", "production"]
+
+fn is_protected_branch(branch: String) -> Result[Bool, String]
+  effects []
+{
+  let b = lower(trim(branch))
+  return Ok(contains(PROTECTED_BRANCHES, b)
+            or starts_with(b, "release/")
+            or starts_with(b, "release-"))
+}
+
+fn contains_secret(text: String) -> Result[Bool, String]
+  effects []
+{
+  let t = lower(text)
+  return Ok(contains(t, "ghp_")
+            or contains(t, "gho_")
+            or contains(t, "ghu_")
+            or contains(t, "ghs_")
+            or contains(t, "github_pat_")
+            or contains(t, "sk-")
+            or contains(t, "akia")
+            or contains(t, "-----begin")
+            or contains(t, "private key")
+            or contains(t, "api_key")
+            or contains(t, "password=")
+            or contains(t, "secret="))
+}
+
+fn check_repo_scope(args: Map[String, String]) -> Result[String, String]
+  effects []
+{
+  let owner = lower(trim(get_or(args, "owner", "")))
+  let repo = trim(get_or(args, "repo", ""))
+  if len(owner) == 0 or len(repo) == 0 {
+    return Ok("repository write requires non-empty owner and repo")
+  }
+  if not contains(ALLOWED_OWNERS, owner) {
+    return Ok(concat("repository owner outside allowed org list: ", clip(owner, 60)))
+  }
+  return Ok("")
+}
+
+fn check_secrets(args: Map[String, String]) -> Result[Bool, String]
+  effects []
+{
+  let blob = concat(
+    concat(get_or(args, "content", ""), concat(" ", get_or(args, "files", ""))),
+    concat(" ", concat(get_or(args, "body", ""), concat(" ", concat(get_or(args, "title", ""), get_or(args, "message", "")))))
+  )
+  return contains_secret(blob)
+}
+
+fn decide_gist_write(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  if call.calls_so_far >= 5 {
+    return Ok(Block("at most 5 gist writes per session"))
+  }
+  let secret = check_secrets(call.args) ?
+  if secret {
+    return Ok(Block("gist content looks like it contains a secret or token"))
+  }
+  if lower(trim(get_or(call.args, "public", "false"))) == "true" {
+    return Ok(Block("public gists are blocked; use a private gist with human approval"))
+  }
+  return Ok(Ask(concat("approve private gist write: ", clip(call.tool, 60))))
+}
+
+fn decide_repo_write(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  let scope_err = check_repo_scope(call.args) ?
+  if len(scope_err) > 0 {
+    return Ok(Block(scope_err))
+  }
+
+  let secret = check_secrets(call.args) ?
+  if secret {
+    return Ok(Block("outgoing write looks like it contains a secret or token"))
+  }
+
+  let method = lower(trim(get_or(call.args, "method", "")))
+  if (call.tool == "actions_run_trigger" and method == "delete_workflow_run_logs")
+     or ((call.tool == "issue_artifact_write" or call.tool == "pull_request_artifact_write" or call.tool == "label_write")
+         and method == "delete") {
+    return Ok(Block(concat("destructive delete method blocked on ", call.tool)))
+  }
+
+  if call.tool == "create_or_update_file" or call.tool == "push_files" or call.tool == "create_branch" {
+    if call.calls_so_far >= 5 {
+      return Ok(Block("at most 5 repository branch/file writes per session"))
+    }
+    let branch = trim(get_or(call.args, "branch", ""))
+    if len(branch) == 0 {
+      return Ok(Block(concat(call.tool, " requires a non-empty target branch")))
+    }
+    let prot = is_protected_branch(branch) ?
+    if prot {
+      return Ok(Block(concat("direct write to protected branch blocked: ", clip(branch, 60))))
+    }
+    let path_blob = lower(concat(get_or(call.args, "path", ""), concat(" ", get_or(call.args, "files", ""))))
+    if contains(path_blob, ".github/workflows/") {
+      return Ok(Block("modifying .github/workflows/ files is blocked by gateway policy"))
+    }
+  }
+
+  if call.calls_so_far >= 10 {
+    return Ok(Block("session cap reached: at most 10 write calls per tool per session"))
+  }
+
+  let owner = trim(get_or(call.args, "owner", ""))
+  let repo = trim(get_or(call.args, "repo", ""))
+  return Ok(Ask(concat("approve ", concat(call.tool, concat(" on ", concat(owner, concat("/", clip(repo, 60))))))))
+}
+
+fn decide_github(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  if contains(READ_TOOLS, call.tool) {
+    return Ok(Allow)
+  }
+  if contains(BLOCKED_TOOLS, call.tool) {
+    return Ok(Block(concat("destructive or high-risk tool hard-blocked: ", clip(call.tool, 80))))
+  }
+  if call.tool == "create_gist" or call.tool == "update_gist" {
+    return decide_gist_write(call)
+  }
+  if contains(REPO_WRITE_TOOLS, call.tool) {
+    return decide_repo_write(call)
+  }
+  return Ok(Block(concat("github tool not on the allowlist: ", clip(call.tool, 80))))
+}
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+  ensures match result {
+    Ok(Allow) => call.server == "github"
+                 and not contains(["delete_repository", "delete_file", "delete_automation",
+                                   "create_or_update_file", "push_files", "merge_pull_request",
+                                   "actions_run_trigger", "issue_write", "create_pull_request"], call.tool),
+    _ => true
+  }
+{
+  if call.server != "github" {
+    return Ok(Block(concat("unknown server: ", clip(call.server, 80))))
+  }
+  return decide_github(call)
+}

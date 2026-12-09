@@ -1,0 +1,17 @@
+{
+  "$comment": "VectoCheck Track 2 Gateway configuration for github/github-mcp-server (offline teardown pack).",
+  "name": "github-mcp-gateway",
+  "policy": "policy.air",
+  "examples": "policy_examples.json",
+  "approval": "auto",
+  "approval_ttl_seconds": 900,
+  "state_dir": ".vectocheck-gateway",
+  "servers": {
+    "github": {
+      "command": ["github-mcp-server", "stdio"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_PERSONAL_ACCESS_TOKEN}"
+      }
+    }
+  }
+}

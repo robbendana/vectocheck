@@ -1,0 +1,312 @@
+module stripe.ai.gateway version "0.1.0"
+
+// VectoCheck Track 2 Gateway Policy for stripe/ai (hosted https://mcp.stripe.com and @stripe/mcp).
+// Pure module (effects []): deterministic verdict (Allow | Ask | Block) before any Stripe MCP call leaves the agent.
+
+type GatewayCall = Record {
+  server: String,
+  tool: String,
+  args: Map[String, String],
+  calls_so_far: Int32
+}
+
+type Verdict = Union {
+  Allow,
+  Block(String),
+  Ask(String)
+}
+
+const MAX_REFUND_CENTS: Int32 = 50000
+const MAX_PAYMENT_CENTS: Int32 = 100000
+const MAX_COUPON_CENTS: Int32 = 50000
+const MAX_COUPON_PCT: Int32 = 50
+const MAX_WRITES_PER_SESSION: Int32 = 10
+const MAX_REFUNDS_PER_SESSION: Int32 = 3
+
+const READ_TOOLS: List[String] = [
+  "search_stripe_documentation",
+  "search_documentation",
+  "get_stripe_account_info",
+  "get_stripe_account_in",
+  "list_available_accounts_or_orgs",
+  "list_customers",
+  "list_products",
+  "list_prices",
+  "list_invoices",
+  "retrieve_balance",
+  "list_payment_intents",
+  "list_subscriptions",
+  "list_coupons",
+  "list_disputes",
+  "stripe_api_search",
+  "stripe_api_details",
+  "stripe_api_read",
+  "stripe_analytics",
+  "stripe_implementation_planner"
+]
+
+const ALLOWED_CURRENCIES: List[String] = ["usd", "eur", "gbp", "cad"]
+
+const SECRET_MARKERS: List[String] = [
+  "sk_live_",
+  "sk_test_",
+  "rk_live_",
+  "rk_test_",
+  "whsec_",
+  "password",
+  "api_key",
+  "secret"
+]
+
+const SQL_MUTATIONS: List[String] = ["insert", "update", "delete", "drop", "alter", "truncate", "grant"]
+
+fn looks_secret(text: String) -> Result[Bool, String]
+  effects []
+{
+  let t = lower(text)
+  return Ok(any(SECRET_MARKERS, m => contains(t, m)))
+}
+
+fn args_contain_secret(args: Map[String, String]) -> Result[Bool, String]
+  effects []
+{
+  let blob = join([
+    get_or(args, "email", ""),
+    get_or(args, "name", ""),
+    get_or(args, "description", ""),
+    get_or(args, "reason", ""),
+    get_or(args, "params", ""),
+    get_or(args, "operation", ""),
+    get_or(args, "metadata", ""),
+    get_or(args, "query", ""),
+    get_or(args, "path", "")
+  ], " ")
+  return looks_secret(blob)
+}
+
+fn valid_id(val: String, prefix: String) -> Result[Bool, String]
+  effects []
+{
+  let v = trim(val)
+  let clean = not (contains(v, " ") or contains(v, ",") or contains(v, "/")
+                   or contains(v, "?") or contains(v, "#") or contains(v, "\n"))
+  return Ok(clean and starts_with(v, prefix) and len(v) > len(prefix))
+}
+
+fn valid_email(raw: String) -> Result[Bool, String]
+  effects []
+{
+  let e = lower(trim(raw))
+  let clean = not (contains(e, " ") or contains(e, ",") or contains(e, ";")
+                   or contains(e, "\n") or contains(e, "<") or contains(e, ">"))
+  return Ok(clean and contains(e, "@") and not starts_with(e, "@") and not ends_with(e, "@"))
+}
+
+fn check_account_scope(args: Map[String, String]) -> Result[Bool, String]
+  effects []
+{
+  let acct = trim(get_or(args, "stripe_account", get_or(args, "account", get_or(args, "stripe_context", ""))))
+  if len(acct) == 0 {
+    return Ok(true)
+  }
+  return valid_id(acct, "acct_")
+}
+
+fn parse_cents(raw: String) -> Result[Int32, String]
+  effects []
+{
+  let n = match parse_int(trim(raw)) {
+    Ok(v) => v,
+    Err(_) => 0
+  }
+  return Ok(n)
+}
+
+fn financial_verdict(tool_label: String, amount: Int32, max_cents: Int32, currency: String) -> Result[Verdict, String]
+  effects []
+  requires max_cents >= 1 and max_cents <= 1000000
+  ensures match result {
+    Ok(Allow) => false,
+    Ok(Ask(_)) => amount >= 1 and amount <= max_cents,
+    _ => true
+  }
+{
+  if amount < 1 or amount > 100000000 {
+    return Ok(Block(concat(tool_label, " amount must be a whole positive integer in minor units (cents)")))
+  }
+  let cur = lower(trim(currency))
+  if not contains(ALLOWED_CURRENCIES, cur) {
+    return Ok(Block("currency must be one of usd, eur, gbp, cad"))
+  }
+  if amount > max_cents {
+    return Ok(Block(concat(concat(tool_label, " exceeds autonomous cap of "), concat(int_to_string(max_cents), " cents"))))
+  }
+  return Ok(Ask(concat(concat(tool_label, " for "), concat(int_to_string(amount), concat(" ", cur)))))
+}
+
+fn decide_read(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  if call.tool == "stripe_analytics" {
+    let p = lower(get_or(call.args, "params", ""))
+    if any(words_plain(p), w => contains(SQL_MUTATIONS, w)) {
+      return Ok(Block("stripe_analytics only permits read-only queries; mutating SQL is blocked"))
+    }
+    return Ok(Allow)
+  }
+  if call.tool == "stripe_api_read" {
+    let m = lower(trim(get_or(call.args, "method", "get")))
+    if m != "get" {
+      return Ok(Block("stripe_api_read only permits GET operations"))
+    }
+    return Ok(Allow)
+  }
+  return Ok(Allow)
+}
+
+fn decide_write(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+{
+  if call.calls_so_far >= MAX_WRITES_PER_SESSION {
+    return Ok(Block("session write cap reached: at most 10 calls per write tool per session"))
+  }
+  match call.tool {
+    "cancel_subscription" => {
+      return Ok(Block("cancel_subscription is hard-blocked from autonomous calls; use the Stripe Dashboard"))
+    },
+    "stripe_api_write" => {
+      let op = trim(get_or(call.args, "operation", ""))
+      if starts_with(op, "PostV2Provisioning") {
+        return Ok(Ask(concat("stripe_api_write provisioning operation: ", clip(op, 80))))
+      }
+      return Ok(Block("arbitrary stripe_api_write is blocked; only PostV2Provisioning* operations may request approval"))
+    },
+    "create_refund" => {
+      if call.calls_so_far >= MAX_REFUNDS_PER_SESSION {
+        return Ok(Block("session refund cap reached: at most 3 refunds per session"))
+      }
+      let has_pi = valid_id(get_or(call.args, "payment_intent", ""), "pi_") ?
+      let has_ch = valid_id(get_or(call.args, "charge", ""), "ch_") ?
+      if not (has_pi or has_ch) {
+        return Ok(Block("create_refund requires a valid payment_intent (pi_*) or charge (ch_*) ID"))
+      }
+      let amt = parse_cents(get_or(call.args, "amount", "")) ?
+      return financial_verdict("create_refund", amt, MAX_REFUND_CENTS, get_or(call.args, "currency", "usd"))
+    },
+    "create_payment_link" => {
+      let raw_amt = trim(get_or(call.args, "amount", ""))
+      if len(raw_amt) > 0 {
+        let amt = parse_cents(raw_amt) ?
+        return financial_verdict("create_payment_link", amt, MAX_PAYMENT_CENTS, get_or(call.args, "currency", ""))
+      }
+      if len(trim(get_or(call.args, "line_items", ""))) > 2 {
+        return Ok(Ask("create_payment_link with pre-configured price line_items"))
+      }
+      return Ok(Block("create_payment_link requires line_items or a bounded positive integer amount"))
+    },
+    "create_invoice_item" => {
+      let ok_cus = valid_id(get_or(call.args, "customer", ""), "cus_") ?
+      if not ok_cus {
+        return Ok(Block("create_invoice_item requires a valid customer ID (cus_*)"))
+      }
+      let amt = parse_cents(get_or(call.args, "amount", "")) ?
+      return financial_verdict("create_invoice_item", amt, MAX_PAYMENT_CENTS, get_or(call.args, "currency", ""))
+    },
+    "create_price" => {
+      let ok_prod = valid_id(get_or(call.args, "product", ""), "prod_") ?
+      if not ok_prod {
+        return Ok(Block("create_price requires a valid product ID (prod_*)"))
+      }
+      let amt = parse_cents(get_or(call.args, "unit_amount", "")) ?
+      return financial_verdict("create_price", amt, MAX_PAYMENT_CENTS, get_or(call.args, "currency", ""))
+    },
+    "create_customer" => {
+      let ok_email = valid_email(get_or(call.args, "email", "")) ?
+      if not ok_email {
+        return Ok(Block("create_customer requires a single valid email address"))
+      }
+      return Ok(Ask(concat("create_customer for ", clip(get_or(call.args, "email", ""), 80))))
+    },
+    "create_product" => {
+      let pname = trim(get_or(call.args, "name", ""))
+      if len(pname) == 0 {
+        return Ok(Block("create_product requires a non-empty product name"))
+      }
+      return Ok(Ask(concat("create_product: ", clip(pname, 80))))
+    },
+    "create_invoice" => {
+      let ok_cus = valid_id(get_or(call.args, "customer", ""), "cus_") ?
+      if not ok_cus {
+        return Ok(Block("create_invoice requires a valid customer ID (cus_*)"))
+      }
+      return Ok(Ask(concat("create_invoice for ", clip(get_or(call.args, "customer", ""), 80))))
+    },
+    "finalize_invoice" => {
+      let ok_inv = valid_id(get_or(call.args, "invoice", ""), "in_") ?
+      if not ok_inv {
+        return Ok(Block("finalize_invoice requires a valid invoice ID (in_*)"))
+      }
+      return Ok(Ask(concat("finalize_invoice ", clip(get_or(call.args, "invoice", ""), 80))))
+    },
+    "update_subscription" => {
+      let ok_sub = valid_id(get_or(call.args, "subscription", ""), "sub_") ?
+      if not ok_sub {
+        return Ok(Block("update_subscription requires a valid subscription ID (sub_*)"))
+      }
+      return Ok(Ask(concat("update_subscription ", clip(get_or(call.args, "subscription", ""), 80))))
+    },
+    "create_coupon" => {
+      let raw_pct = trim(get_or(call.args, "percent_off", ""))
+      if len(raw_pct) > 0 {
+        let pct = parse_cents(raw_pct) ?
+        if pct < 1 or pct > MAX_COUPON_PCT {
+          return Ok(Block("create_coupon percent_off must be between 1 and 50"))
+        }
+        return Ok(Ask(concat("create_coupon ", concat(int_to_string(pct), "% off"))))
+      }
+      let amt = parse_cents(get_or(call.args, "amount_off", "")) ?
+      return financial_verdict("create_coupon", amt, MAX_COUPON_CENTS, get_or(call.args, "currency", ""))
+    },
+    "update_dispute" => {
+      let ok_dp = valid_id(get_or(call.args, "dispute", ""), "dp_") ?
+      if not ok_dp {
+        return Ok(Block("update_dispute requires a valid dispute ID (dp_*)"))
+      }
+      return Ok(Ask(concat("update_dispute ", clip(get_or(call.args, "dispute", ""), 80))))
+    },
+    _ => {
+      return Ok(Block(concat("Stripe tool not on the allowlist: ", clip(call.tool, 80))))
+    }
+  }
+}
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+  ensures match result {
+    Ok(Allow) => call.server == "stripe" and contains([
+      "search_stripe_documentation", "search_documentation", "get_stripe_account_info",
+      "get_stripe_account_in", "list_available_accounts_or_orgs", "list_customers",
+      "list_products", "list_prices", "list_invoices", "retrieve_balance",
+      "list_payment_intents", "list_subscriptions", "list_coupons", "list_disputes",
+      "stripe_api_search", "stripe_api_details", "stripe_api_read",
+      "stripe_analytics", "stripe_implementation_planner"
+    ], call.tool),
+    _ => true
+  }
+{
+  if call.server != "stripe" {
+    return Ok(Block(concat("unknown server: ", clip(call.server, 80))))
+  }
+  let has_secret = args_contain_secret(call.args) ?
+  if has_secret {
+    return Ok(Block("arguments appear to contain a secret, API key, or password"))
+  }
+  let acct_ok = check_account_scope(call.args) ?
+  if not acct_ok {
+    return Ok(Block("stripe_account / stripe_context must be a clean acct_* ID"))
+  }
+  if contains(READ_TOOLS, call.tool) {
+    return decide_read(call)
+  }
+  return decide_write(call)
+}

@@ -20,6 +20,8 @@ Click any download link below to open or save the standalone file in [`docs/asse
 | **Dual-Architecture Hero Banner** | Repository homepage and launch announcements | High-Res PNG (16:9) | [`vectocheck-hero.png`](docs/assets/vectocheck-hero.png) |
 | **Two-Layer Architecture Diagram** | Explaining the live safety gate alongside the code guard | High-Res PNG (16:9) | [`vectocheck-architecture.png`](docs/assets/vectocheck-architecture.png) |
 | **Two-Tracks Flow Diagram** | Showing how Track 1 and Track 2 connect your tools | High-Res PNG (16:9) | [`vectocheck-two-tracks-flow.png`](docs/assets/vectocheck-two-tracks-flow.png) |
+| **Track 1 A-to-Z Workflow Diagram** | Large-print Track 1 walkthrough: scan codebase, team confirms, export permanent tests | High-Res PNG (wide) | [`vectocheck-track1-atoz.png`](docs/assets/vectocheck-track1-atoz.png) |
+| **Track 2 A-to-Z Workflow Diagram** | Large-print Track 2 walkthrough: starter pack or 1-sentence rule to live Allow / Ask / Block gate | High-Res PNG (wide) | [`vectocheck-track2-atoz.png`](docs/assets/vectocheck-track2-atoz.png) |
 | **Dual-Engine Parity Graph** | Architecture talks and verification deep dives | High-Res PNG (16:9) | [`vectocheck-verification-graph.png`](docs/assets/vectocheck-verification-graph.png) |
 
 <p align="center">

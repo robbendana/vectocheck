@@ -1,0 +1,17 @@
+{
+  "$comment": "VectoCheck Track 2 Gateway config guarding Stripe's hosted MCP server (https://mcp.stripe.com) and classic @stripe/mcp tools.",
+  "name": "stripe-ai-gateway",
+  "policy": "policy.air",
+  "examples": "policy_examples.json",
+  "approval": "auto",
+  "approval_ttl_seconds": 900,
+  "state_dir": ".vectocheck-gateway",
+  "servers": {
+    "stripe": {
+      "url": "https://mcp.stripe.com",
+      "headers": {
+        "Authorization": "Bearer ${STRIPE_API_KEY}"
+      }
+    }
+  }
+}
