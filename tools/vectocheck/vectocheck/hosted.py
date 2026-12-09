@@ -714,23 +714,32 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display
 <header class="nav"><div class="wrap">
 <a class="brand" href="#top">
 <svg viewBox="0 0 512 512" width="42" height="42" aria-label="VectoCheck logo">
-<rect width="512" height="512" rx="104" fill="#18181B" stroke="#52525B" stroke-width="18"/>
-<g transform="translate(8,8) scale(0.97)">
-<polygon points="256,40 443,148 356,288 256,144" fill="#E2E8F0"/>
-<polygon points="256,40 256,144 156,288 69,148" fill="#94A3B8"/>
-<polygon points="69,148 156,288 156,314 69,364" fill="#475569"/>
-<polygon points="443,148 443,364 356,314 356,288" fill="#334155"/>
-<polygon points="69,364 156,314 256,314 256,472" fill="#334155"/>
-<polygon points="443,364 256,472 256,314 356,314" fill="#475569"/>
-<polyline points="69,148 256,40 443,148" fill="none" stroke="#F59E0B" stroke-width="14" stroke-linejoin="round"/>
-<polygon points="256,144 356,314 156,314" fill="#0B0F17" stroke="#64748B" stroke-width="5"/>
-<circle cx="256" cy="256" r="24" fill="#161E2E" stroke="#64748B" stroke-width="5"/>
-<line x1="256" y1="234" x2="256" y2="176" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
-<circle cx="256" cy="170" r="9" fill="#0B0F17" stroke="#10B981" stroke-width="6"/>
-<line x1="237" y1="267" x2="188" y2="296" stroke="#F59E0B" stroke-width="10" stroke-linecap="round"/>
-<circle cx="182" cy="300" r="9" fill="#0B0F17" stroke="#F59E0B" stroke-width="6"/>
-<line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
-<circle cx="330" cy="300" r="9" fill="#0B0F17" stroke="#EF4444" stroke-width="6"/>
+<defs>
+<linearGradient id="hcRim" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F59E0B"/><stop offset="50%" stop-color="#FCD34D"/><stop offset="100%" stop-color="#F59E0B"/></linearGradient>
+<linearGradient id="hcTL" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#94A3B8"/></linearGradient>
+<linearGradient id="hcTR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#64748B"/></linearGradient>
+<linearGradient id="hcSL" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+<linearGradient id="hcSR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#64748B"/><stop offset="100%" stop-color="#1E293B"/></linearGradient>
+<linearGradient id="hcBL" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#94A3B8"/><stop offset="100%" stop-color="#334155"/></linearGradient>
+<linearGradient id="hcBR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+</defs>
+<rect width="512" height="512" rx="104" fill="#0B0F17" stroke="#334155" stroke-width="14"/>
+<g transform="translate(30,30) scale(0.88)">
+<polygon points="256,40 443,148 356,288 256,144" fill="url(#hcTR)"/>
+<polygon points="256,40 256,144 156,288 69,148" fill="url(#hcTL)"/>
+<polygon points="69,148 156,288 156,314 69,364" fill="url(#hcSL)"/>
+<polygon points="443,148 443,364 356,314 356,288" fill="url(#hcSR)"/>
+<polygon points="69,364 156,314 256,314 256,472" fill="url(#hcBL)"/>
+<polygon points="443,364 256,472 256,314 356,314" fill="url(#hcBR)"/>
+<polygon points="256,40 443,148 443,364 256,472 69,364 69,148" fill="none" stroke="#94A3B8" stroke-width="4" stroke-linejoin="round"/>
+<polyline points="69,148 256,40 443,148" fill="none" stroke="url(#hcRim)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="256,140 362,318 150,318" fill="#0B0F17" stroke="#94A3B8" stroke-width="4" stroke-linejoin="round"/>
+<line x1="256" y1="256" x2="256" y2="188" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
+<circle cx="256" cy="176" r="13" fill="#0B0F17" stroke="#10B981" stroke-width="7"/>
+<line x1="256" y1="256" x2="198" y2="290" stroke="#F59E0B" stroke-width="10" stroke-linecap="round"/>
+<circle cx="187" cy="296" r="13" fill="#0B0F17" stroke="#F59E0B" stroke-width="7"/>
+<line x1="256" y1="256" x2="314" y2="290" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
+<circle cx="325" cy="296" r="13" fill="#0B0F17" stroke="#EF4444" stroke-width="7"/>
 </g></svg>
 <div class="brand-t"><strong>VectoCheck</strong><span>Rule Checker · MCP Gateway</span></div>
 </a>

@@ -310,13 +310,33 @@ INDEX_HTML_TEMPLATE = """<!DOCTYPE html>
     <header class="topbar">
       <div class="brand">
         <svg viewBox="0 0 512 512" width="36" height="36" aria-hidden="true">
-          <rect width="512" height="512" rx="104" fill="#18181B" stroke="#52525B" stroke-width="18"/>
-          <polygon points="256,48 438,152 354,288 256,148" fill="#E2E8F0"/>
-          <polygon points="256,48 256,148 158,288 74,152" fill="#94A3B8"/>
-          <polygon points="256,148 354,312 158,312" fill="#0B0F17" stroke="#64748B" stroke-width="6"/>
-          <line x1="256" y1="234" x2="256" y2="176" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
-          <line x1="237" y1="267" x2="188" y2="296" stroke="#F59E0B" stroke-width="10" stroke-linecap="round"/>
-          <line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
+          <defs>
+            <linearGradient id="dbRim" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#F59E0B"/><stop offset="50%" stop-color="#FCD34D"/><stop offset="100%" stop-color="#F59E0B"/></linearGradient>
+            <linearGradient id="dbTL" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#F8FAFC"/><stop offset="100%" stop-color="#94A3B8"/></linearGradient>
+            <linearGradient id="dbTR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#E2E8F0"/><stop offset="100%" stop-color="#64748B"/></linearGradient>
+            <linearGradient id="dbSL" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+            <linearGradient id="dbSR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#64748B"/><stop offset="100%" stop-color="#1E293B"/></linearGradient>
+            <linearGradient id="dbBL" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#94A3B8"/><stop offset="100%" stop-color="#334155"/></linearGradient>
+            <linearGradient id="dbBR" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#475569"/></linearGradient>
+          </defs>
+          <rect width="512" height="512" rx="104" fill="#0B0F17" stroke="#334155" stroke-width="14"/>
+          <g transform="translate(30,30) scale(0.88)">
+            <polygon points="256,40 443,148 356,288 256,144" fill="url(#dbTR)"/>
+            <polygon points="256,40 256,144 156,288 69,148" fill="url(#dbTL)"/>
+            <polygon points="69,148 156,288 156,314 69,364" fill="url(#dbSL)"/>
+            <polygon points="443,148 443,364 356,314 356,288" fill="url(#dbSR)"/>
+            <polygon points="69,364 156,314 256,314 256,472" fill="url(#dbBL)"/>
+            <polygon points="443,364 256,472 256,314 356,314" fill="url(#dbBR)"/>
+            <polygon points="256,40 443,148 443,364 256,472 69,364 69,148" fill="none" stroke="#94A3B8" stroke-width="4" stroke-linejoin="round"/>
+            <polyline points="69,148 256,40 443,148" fill="none" stroke="url(#dbRim)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+            <polygon points="256,140 362,318 150,318" fill="#0B0F17" stroke="#94A3B8" stroke-width="4" stroke-linejoin="round"/>
+            <line x1="256" y1="256" x2="256" y2="188" stroke="#10B981" stroke-width="10" stroke-linecap="round"/>
+            <circle cx="256" cy="176" r="13" fill="#0B0F17" stroke="#10B981" stroke-width="7"/>
+            <line x1="256" y1="256" x2="198" y2="290" stroke="#F59E0B" stroke-width="10" stroke-linecap="round"/>
+            <circle cx="187" cy="296" r="13" fill="#0B0F17" stroke="#F59E0B" stroke-width="7"/>
+            <line x1="256" y1="256" x2="314" y2="290" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
+            <circle cx="325" cy="296" r="13" fill="#0B0F17" stroke="#EF4444" stroke-width="7"/>
+          </g>
         </svg>
         <div>
           <h1>VectoCheck Local Harness &amp; Trace Inspector</h1>
