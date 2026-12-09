@@ -18,7 +18,7 @@
 [![Hosted MCP: Live](https://img.shields.io/badge/Hosted%20MCP-Live-0f766e.svg)](https://vectocheck.vercel.app)
 [![Benchmark: 546/547](https://img.shields.io/badge/Benchmark-546%2F547-10B981.svg)](benchmark/README.md)
 
-[In Plain English](#in-plain-english) · [Two Modes](#two-ways-to-use-vectocheck) · [Point MCP at Your Code](#how-to-point-the-mcp-at-your-code-and-what-you-get) · [When to Use It](#when-to-use-it-vs-when-to-skip-it) · [Live Gateway Demo](#track-2-guard-live-agent-calls-with-the-mcp-gateway) · [Architecture](#under-the-hood)
+[In Plain English](#in-plain-english) · [Two Modes](#two-ways-to-use-vectocheck) · [10 Real-World Use Cases](#who-can-use-vectocheck-10-real-world-sectors-and-use-cases) · [Point MCP at Your Code](#how-to-point-the-mcp-at-your-code-and-what-you-get) · [When to Use It](#when-to-use-it-vs-when-to-skip-it) · [Live Gateway Demo](#track-2-guard-live-agent-calls-with-the-mcp-gateway) · [Architecture](#under-the-hood)
 
 </div>
 
@@ -53,6 +53,25 @@ flowchart LR
     C["Runtime (Track 2)<br/>AI Agent Calling Live Tools"] -->|"vectocheck gateway run (local proxy)"| G["Verified .air Policy + Audit Log<br/>Allow · Ask Human · Block"]
     G -->|"Allowed or approved"| D["Downstream MCP Servers<br/>Mail · Payments · DB · GitHub"]
 ```
+
+---
+
+## Who Can Use VectoCheck: 10 Real-World Sectors and Use Cases
+
+Teams shipping AI agents or high-stakes business rules run into the same failure mode: a prompt looks fine in testing, then slips on an edge case or an untrusted input in production. The outline below maps 10 sectors and illustrative companies whose teams face these exact risks (listed as examples of fit, not current VectoCheck customers or endorsements).
+
+| # | Sector | Example Companies (Illustrative Fit) | Concrete Use Case | VectoCheck Track |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | **Payments & Corporate Spend** | Stripe, Ramp, Brex | Keep routine charges automatic, hold refunds or payouts over a dollar cap for manager sign-off, and block disallowed account changes before the payment API runs. | Track 1 (verify fee/refund math) + Track 2 (live Allow / Ask / Block gateway) |
+| 2 | **E-Commerce & Marketplaces** | Shopify, DoorDash, Airbnb | Pin down refund windows, promo caps, and order-state transitions in unit tests before shipping, and stop support bots from issuing credits above policy limits. | Track 1 + Track 2 |
+| 3 | **Customer Support Automation** | Zendesk, Intercom, Klarna | Catch compound tool names (like `get_delete` or `search_and_forward`) that hide destructive calls behind read verbs, and require human sign-off on external emails or refunds. | Track 1 + Track 2 |
+| 4 | **Enterprise CRM & Sales Ops** | Salesforce, HubSpot | Let AI sales agents draft outreach internally, pause bulk external sends for rep approval, and hard-block mass contact deletion or data exports across MCP connectors. | Track 2 (live gateway) + Track 1 (connector rules) |
+| 5 | **Healthcare Operations & Digital Health** | Epic Systems, Teladoc Health, Oscar Health | Allow clinical or intake assistants to read local records, hold any outbound patient message for staff sign-off, block sensitive fields from external endpoints, and log every decision to a tamper-evident audit chain. | Track 2 + Track 1 |
+| 6 | **Banking, Wealth & Insurance** | JPMorgan Chase, Robinhood, Lemonade | Verify eligibility rules, claim caps, and trade or transfer thresholds in loop-free contracts before deployment, and keep a hash-chained audit record for compliance review. | Track 1 + Track 2 |
+| 7 | **Developer Platforms & Cloud Ops** | GitHub, Datadog, Cloudflare | Let AI ops agents run read-only diagnostics (`list_logs`, `get_status`) automatically, pause production deploys or config edits for an engineer, and block destructive commands (`drop`, `delete`, `rotate_key`). | Track 2 + Track 1 |
+| 8 | **HR, Payroll & Recruiting** | Rippling, Gusto, Workday | Lock payroll math and role-permission rules with mutation-tested unit tests at build time, and gate AI HR bots before they edit compensation, send offer letters, or change access roles. | Track 1 + Track 2 |
+| 9 | **Logistics, Procurement & Supply Chain** | Flexport, Coupa, Instacart | Cap automated restocking and dispatch agents with per-session call budgets and spend limits so routine reorders run while large vendor orders or route cancellations wait for buyer approval. | Track 2 + Track 1 |
+| 10 | **Legal Tech, Accounting & Audit** | Harvey, Intuit, Clio | Enforce client-matter permissions, billing math, and filing gates so AI assistants draft internally, ask a partner before filing or sending anything outside, and preserve a verifiable audit log of every tool decision. | Track 1 + Track 2 |
 
 ---
 
