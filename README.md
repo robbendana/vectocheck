@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/vectocheck-hero.png" alt="VectoCheck Dual-Layer AI Safety Architecture: Contract-First Code Guard before you ship and Self-Hosted Runtime Allow / Ask Human / Block Safety Gate while agents run" width="100%" />
+<img src="docs/assets/vectocheck-hero.png" alt="VectoCheck: Two Layers of Protection for Your AI: Check Your Code Before You Launch, and Guard Live Actions While AI Runs (Allow, Ask Human, Block)" width="100%" />
 
 <br />
 
