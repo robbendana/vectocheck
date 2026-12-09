@@ -4,8 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vectocheck-dashboard"
-version = "0.3.0"
+version = "0.6.0"
 description = "DNS-rebinding & CSRF-hardened local trace inspector for VectoCheck"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.scripts]
+vectocheck-dashboard = "vectocheck_dashboard.dashboard_server:main"
