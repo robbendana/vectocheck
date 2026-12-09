@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { VectoCheckEngine, ContractError, v } from "../js/vectocheck-engine.mjs";
 
 const wasm = readFileSync(new URL("../dist/vectocheck_engine.wasm", import.meta.url));
@@ -67,4 +68,45 @@ test("bad arguments are Err values, malformed requests throw", () => {
   const { c } = review();
   assert.deepEqual(c.call("classify", ""), v.err("RuntimeFault: argument 'tool' of 'classify' does not conform to ToolName"));
   assert.throws(() => c.call("classify", 1.5), TypeError); // floats are not Int32 or anything else
+  assert.throws(() => c.call("classify", NaN), TypeError);
+  assert.throws(() => c.call("classify", Infinity), TypeError);
+  assert.throws(() => c.call("classify", undefined), TypeError);
+});
+
+test("loads via filesystem path, enforces fuel=0, rejects non-JSON host returns, and defers re-entrant close", async () => {
+  const wasmPath = fileURLToPath(new URL("../dist/vectocheck_engine.wasm", import.meta.url));
+  const pathEngine = await VectoCheckEngine.load(wasmPath);
+
+  // Explicit fuel: 0 exhausts immediately
+  const zero = pathEngine.contract(source, { "user.confirm": () => v.ok(true), "connector.run": () => v.ok("") }, { fuel: 0 });
+  assert.deepEqual(zero.call("classify", "list_labels"), v.err("RuntimeFault: evaluation fuel exhausted"));
+  zero.close();
+
+  // Negative, non-int, and sentinel-overflow fuel values throw RangeError
+  for (const badFuel of [-1, 1.5, NaN, Infinity, 0xFFFF_FFFF, "10"]) {
+    assert.throws(
+      () => pathEngine.contract(source, { "user.confirm": () => v.ok(true), "connector.run": () => v.ok("") }, { fuel: badFuel }),
+      RangeError,
+    );
+  }
+
+  // Host returning NaN / Infinity / undefined faults cleanly instead of encoding "undefined" or null
+  for (const badRet of [() => NaN, () => Infinity, () => undefined, () => v.ok(undefined)]) {
+    const c = pathEngine.contract(source, { "user.confirm": badRet, "connector.run": () => v.ok("x") });
+    const res = c.call("review_and_run", "send");
+    assert.match(res.args[0], /^HostCapabilityFault\(user\.confirm\): TypeError:/);
+    c.close();
+  }
+
+  // Re-entrant close() inside a host callback lets the active call finish, then drops the handle
+  let handle;
+  handle = pathEngine.contract(source, {
+    "user.confirm": () => {
+      handle.close();
+      return v.ok(true);
+    },
+    "connector.run": (name) => v.ok(`ran ${name}`),
+  });
+  assert.deepEqual(handle.call("review_and_run", "send"), v.ok("ran send"));
+  assert.throws(() => handle.call("classify", "list_labels"), TypeError);
 });

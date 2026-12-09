@@ -15,12 +15,39 @@ from typing import Any, Callable, Mapping, Union
 
 from vectocheck_py.checker import CheckedModule, load_air
 from vectocheck_py.errors import AirError
+from vectocheck_py.parser import RecordDef, RefinementDef, TypeRef
 
 from .. import agent_harness as rt
 from .interpreter import DEFAULT_FUEL, UNIT, Err, FrozenMap, Interpreter, Ok, Record, Variant
 
 HARD_MAX_TRANSITIONS = rt.HARD_MAX_STEPS
 STATE_TYPE = "HarnessState"
+_EXPECTED_STATE_FIELD_TYPES = {
+    "goal": "String",
+    "step": "Int32",
+    "max_steps": "Int32",
+    "context_chunks": "List[String]",
+    "allowed_tools": "List[String]",
+    "done": "Bool",
+}
+
+
+def _unwrap_refinement(types: Mapping[str, Any], t: TypeRef) -> TypeRef:
+    seen: set[str] = set()
+    cur = t
+    while cur.name in types and cur.name not in seen:
+        seen.add(cur.name)
+        td = types[cur.name].definition
+        if isinstance(td, RefinementDef):
+            cur = td.base
+        else:
+            break
+    return cur
+
+
+def _to_air_list(v: Any) -> Any:
+    """Convert Python lists/tuples to AIR list tuples without coercing strings/dicts."""
+    return tuple(v) if isinstance(v, (list, tuple)) else v
 
 
 def _from_runtime(res: Any, convert: Callable[[Any], Any] = lambda v: v) -> Variant:
@@ -33,13 +60,23 @@ def _from_runtime(res: Any, convert: Callable[[Any], Any] = lambda v: v) -> Vari
 
 def action_to_air(action: Any) -> Variant:
     if isinstance(action, rt.FinalAnswer):
+        if type(action.answer) is not str:
+            raise TypeError("FinalAnswer.answer must be str")
         return Variant("FinalAnswer", (action.answer,))
     if isinstance(action, rt.InvokeTool):
         call = action.call
-        args = call.arguments if isinstance(call.arguments, dict) else {}
+        if not isinstance(call, rt.ToolCall):
+            raise TypeError("InvokeTool.call must be ToolCall")
+        if type(call.tool_name) is not str:
+            raise TypeError("ToolCall.tool_name must be str")
+        if not isinstance(call.arguments, dict):
+            raise TypeError("ToolCall.arguments must be dict")
+        for k, v in call.arguments.items():
+            if type(k) is not str or type(v) is not str:
+                raise TypeError("ToolCall.arguments keys and values must be str")
         return Variant("InvokeTool", (Record.make("ToolCall", {
             "tool_name": call.tool_name,
-            "arguments": FrozenMap.make({str(k): str(v) for k, v in args.items()}),
+            "arguments": FrozenMap.make(call.arguments),
         }),))
     raise TypeError("reasoner returned an unknown action")
 
@@ -85,8 +122,8 @@ def bindings_from_capabilities(caps: rt.Capabilities) -> dict[str, Callable[...,
 
     return {
         "llm.reason": llm_reason,
-        "kb.list": lambda: _from_runtime(caps.kb_list(), tuple),
-        "kb.search": lambda q, limit: _from_runtime(caps.kb_search(q, limit), tuple),
+        "kb.list": lambda: _from_runtime(caps.kb_list(), _to_air_list),
+        "kb.search": lambda q, limit: _from_runtime(caps.kb_search(q, limit), _to_air_list),
         "kb.write": lambda title, body: _from_runtime(caps.kb_write(title, body), lambda _v: UNIT),
         "approve.mutation": approve,
         "audit.log": audit_log,
@@ -140,8 +177,36 @@ class ContractHarness:
         if fn is None or len(fn.params) != 1 or fn.params[0].type.name != STATE_TYPE or fn.params[0].type.args:
             raise ValueError(f"Contract must define `fn {entry}(state: {STATE_TYPE}) -> Result[{STATE_TYPE}, String]`")
         ret = fn.ret
-        if [a.name for a in ret.args] != [STATE_TYPE, "String"]:
+        if (
+            ret.name != "Result"
+            or len(ret.args) != 2
+            or ret.args[0].name != STATE_TYPE
+            or ret.args[0].args
+            or ret.args[1].name != "String"
+            or ret.args[1].args
+        ):
             raise ValueError(f"`{entry}` must return Result[{STATE_TYPE}, String]")
+        state_td = self.checked.module.types.get(STATE_TYPE)
+        if state_td is None or not isinstance(state_td.definition, RecordDef):
+            raise ValueError(f"Contract must define `type {STATE_TYPE} = Record {{ ... }}`")
+        state_fields = {f: t for f, t in state_td.definition.fields}
+        if set(state_fields) != set(_EXPECTED_STATE_FIELD_TYPES):
+            raise ValueError(
+                f"`{STATE_TYPE}` must have exact fields {sorted(_EXPECTED_STATE_FIELD_TYPES)}, "
+                f"got {sorted(state_fields)}"
+            )
+        for fname, expected_kind in _EXPECTED_STATE_FIELD_TYPES.items():
+            base = _unwrap_refinement(self.checked.module.types, state_fields[fname])
+            if expected_kind == "List[String]":
+                elem_ok = (
+                    base.name == "List"
+                    and len(base.args) == 1
+                    and _unwrap_refinement(self.checked.module.types, base.args[0]).name == "String"
+                )
+                if not elem_ok:
+                    raise ValueError(f"`{STATE_TYPE}.{fname}` must have base type List[String]")
+            elif base.name != expected_kind or base.args:
+                raise ValueError(f"`{STATE_TYPE}.{fname}` must have base type {expected_kind}")
         self.interp = Interpreter(self.checked, {name: available[name] for name in declared}, fuel=fuel)
 
     def _audit_host_event(self, event: dict[str, Any]) -> rt.Result[None, str]:
@@ -178,11 +243,28 @@ class ContractHarness:
         except Exception as exc:
             return self._fail(state, f"InvalidHarnessState: {type(exc).__name__}")
 
+    def _validate_initial_state(self, state: Any) -> str | None:
+        if not isinstance(state, rt.HarnessState):
+            return "InvalidHarnessState: expected HarnessState"
+        try:
+            record = state_to_air(state)
+            self.interp.fuel = self.interp.max_fuel
+            self.interp.depth = 0
+            self.interp.check_type(record, TypeRef(STATE_TYPE), "initial state")
+        except Exception as exc:
+            return f"InvalidHarnessState: {exc}"
+        if state.done is not False:
+            return "EpisodeCannotStartDone"
+        if not (rt._is_strict_int(state.step) and state.step == 0):
+            return "EpisodeMustStartAtStepZero"
+        return None
+
     def run(self, initial_state: rt.HarnessState) -> rt.Result[rt.HarnessState, str]:
         """Bounded episode: at most HARD_MAX_TRANSITIONS steps. Never raises."""
         state = initial_state
-        if not (rt._is_strict_int(getattr(state, "step", None)) and state.step == 0):
-            return self._fail(state, "EpisodeMustStartAtStepZero")
+        bad = self._validate_initial_state(state)
+        if bad is not None:
+            return self._fail(state, bad)
         for _ in range(HARD_MAX_TRANSITIONS):
             if state.done is True:
                 return rt.Ok(state)

@@ -15,12 +15,15 @@ logic (what happens in a step) is not here. It lives in the `.air` contract and 
 """
 from __future__ import annotations
 from contextlib import contextmanager
+import copy
 from dataclasses import dataclass
+import errno
 import hashlib
 import hmac
 import http.client
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -29,17 +32,102 @@ import socket
 import sqlite3
 import ssl
 import stat
+import threading
+import time
 from typing import Any, Callable, Generic, Iterator, TypeVar, Union
+import unicodedata
 import urllib.parse
 
 T = TypeVar("T")
 E = TypeVar("E")
 
 HARD_MAX_STEPS = 20
+MAX_LIST_LEN = 1_024              # matches interpreter/checker List cap
 MAX_NOTE_BYTES = 131_072          # 128 KiB max per Markdown note
+MAX_ANCHOR_BYTES = 4_096          # 4 KiB max for .head anchor JSON
+MAX_AUDIT_BYTES = 16_777_216      # 16 MiB max per JSONL audit log
 MAX_LLM_RESPONSE_BYTES = 262_144  # 256 KiB max HTTP payload from LLM endpoint
 MIN_AUDIT_KEY_BYTES = 16
 SAFE_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
+_WINDOWS_RESERVED_SLUGS = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+})
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    """Write every byte in `data` to `fd`, retrying partial writes."""
+    view = memoryview(data)
+    written = 0
+    while written < len(view):
+        n = os.write(fd, view[written:])
+        if n <= 0:
+            raise OSError("short write: os.write returned 0 bytes")
+        written += n
+
+
+def _read_fd_bounded(
+    fd: int,
+    max_bytes: int,
+    too_large_err: str,
+    not_reg_err: str,
+    reject_hardlinks: bool = False,
+) -> Result[bytes, str]:
+    """Read an already-opened regular file descriptor to EOF within `max_bytes`."""
+    try:
+        st = os.fstat(fd)
+    except OSError as exc:
+        return Err(f"SafeStatError: {exc}")
+    if not stat.S_ISREG(st.st_mode):
+        return Err(not_reg_err)
+    if reject_hardlinks and st.st_nlink > 1:
+        return Err("HardlinkBlocked")
+    if st.st_size > max_bytes:
+        return Err(too_large_err)
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        try:
+            chunk = os.read(fd, min(65_536, max_bytes + 1 - total))
+        except OSError as exc:
+            return Err(f"SafeReadError: {exc}")
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > max_bytes:
+            return Err(too_large_err)
+    return Ok(b"".join(chunks))
+
+
+def _open_regular_ro(
+    path: Path,
+    symlink_err: str,
+    not_found_err: str | None,
+    not_reg_err: str,
+    io_err_prefix: str,
+) -> Result[int | None, str]:
+    """Open `path` read-only after verifying lstat shows a regular non-symlink file."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return Ok(None) if not_found_err is None else Err(not_found_err)
+    except OSError as exc:
+        return Err(f"{io_err_prefix}: {type(exc).__name__}")
+    if stat.S_ISLNK(st.st_mode):
+        return Err(symlink_err)
+    if not stat.S_ISREG(st.st_mode):
+        return Err(not_reg_err)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        return Ok(os.open(path, flags))
+    except OSError as exc:
+        if exc.errno == getattr(errno, "ELOOP", -1):
+            return Err(symlink_err)
+        if exc.errno == errno.ENOENT:
+            return Ok(None) if not_found_err is None else Err(not_found_err)
+        return Err(f"{io_err_prefix}: {type(exc).__name__}")
 
 @dataclass(frozen=True)
 class Ok(Generic[T]):
@@ -115,6 +203,8 @@ class HashChainedAuditLog:
             hmac_key = bytes(hmac_key)
         self._key: bytes | None = hmac_key
         self._on_head = on_head
+        self._lock = threading.Lock()
+        self._unanchored_tail = False
         self._events: list[dict[str, Any]] = []
         self._prev_hash: str = "0" * 64
         # Resolve the directory but NOT the final component: a symlinked log must be seen as one.
@@ -125,6 +215,7 @@ class HashChainedAuditLog:
         if self._jsonl_path is not None:
             if self._jsonl_path.is_symlink():
                 raise RuntimeError(f"Audit log '{self._jsonl_path}' is a symlink")
+            anchor_path = self._anchor_path(self._jsonl_path)
             if self._jsonl_path.exists():
                 loaded = self.verify_and_load_jsonl(self._jsonl_path, hmac_key=self._key)
                 if isinstance(loaded, Err):
@@ -132,14 +223,26 @@ class HashChainedAuditLog:
                 self._events = loaded.value
                 if self._events:
                     self._prev_hash = self._events[-1]["hash"]
+                anchor = self._read_anchor(anchor_path, self._key)
+                if isinstance(anchor, Err):
+                    raise RuntimeError(f"Audit anchor for '{self._jsonl_path}' is unreadable: {anchor.error}")
+                # If we recovered a 1-event-ahead tail (or an empty log with no anchor yet), sync the anchor.
+                if anchor.value is None or anchor.value[0] < len(self._events):
+                    synced = self._write_anchor(len(self._events), self._prev_hash)
+                    if isinstance(synced, Err):
+                        raise RuntimeError(f"Could not sync audit anchor for '{self._jsonl_path}': {synced.error}")
             else:
-                anchor = self._read_anchor(self._anchor_path(self._jsonl_path), self._key)
+                anchor = self._read_anchor(anchor_path, self._key)
                 if isinstance(anchor, Err):
                     raise RuntimeError(f"Audit anchor for '{self._jsonl_path}' is unreadable: {anchor.error}")
                 if anchor.value is not None and anchor.value[0] > 0:
                     raise RuntimeError(
                         f"Audit log '{self._jsonl_path}' is missing but its anchor records {anchor.value[0]} events"
                     )
+                if anchor.value is None and self._jsonl_path.parent.is_dir():
+                    init_anchor = self._write_anchor(0, self._prev_hash)
+                    if isinstance(init_anchor, Err):
+                        raise RuntimeError(f"Could not initialize audit anchor for '{self._jsonl_path}': {init_anchor.error}")
 
     # -- hashing
     @staticmethod
@@ -159,25 +262,45 @@ class HashChainedAuditLog:
     @classmethod
     def _read_anchor(cls, anchor_path: Path, key: bytes | None) -> Result[tuple[int, str] | None, str]:
         """Ok(None) if there is no anchor, Ok((count, head)) if it is valid, Err otherwise."""
-        if anchor_path.is_symlink():
-            return Err("AuditAnchorSymlinkBlocked")
-        if not anchor_path.exists():
+        opened = _open_regular_ro(
+            anchor_path,
+            "AuditAnchorSymlinkBlocked",
+            None,
+            "AuditAnchorNotRegularFile",
+            "AuditAnchorParseError",
+        )
+        if isinstance(opened, Err):
+            return opened
+        if opened.value is None:
             return Ok(None)
+        fd = opened.value
         try:
-            obj = json.loads(anchor_path.read_text(encoding="utf-8"))
+            raw_res = _read_fd_bounded(fd, MAX_ANCHOR_BYTES, "AuditAnchorTooLarge", "AuditAnchorNotRegularFile")
+        finally:
+            os.close(fd)
+        if isinstance(raw_res, Err):
+            return raw_res
+        try:
+            obj = json.loads(raw_res.value.decode("utf-8"))
             count, head, mac = obj["count"], obj["head"], obj["mac"]
         except Exception as exc:
             return Err(f"AuditAnchorParseError: {type(exc).__name__}")
-        if not _is_strict_int(count) or count < 0 or not isinstance(head, str) or not isinstance(mac, str):
+        if (
+            not _is_strict_int(count)
+            or count < 0
+            or not isinstance(head, str)
+            or len(head) != 64
+            or not isinstance(mac, str)
+            or (count == 0 and head != "0" * 64)
+        ):
             return Err("AuditAnchorMalformed")
         if not hmac.compare_digest(mac.encode("utf-8"), cls._anchor_mac(key, count, head).encode("utf-8")):
             return Err("AuditAnchorTampered")
         return Ok((count, head))
 
-    def _write_anchor(self) -> Result[None, str]:
+    def _write_anchor(self, count: int, head: str) -> Result[None, str]:
         assert self._jsonl_path is not None
         anchor_path = self._anchor_path(self._jsonl_path)
-        count, head = len(self._events), self._prev_hash
         payload = json.dumps({"count": count, "head": head, "mac": self._anchor_mac(self._key, count, head)}, sort_keys=True)
         tmp = anchor_path.with_name(f".{anchor_path.name}.{secrets.token_hex(8)}.tmp")
         try:
@@ -185,7 +308,7 @@ class HashChainedAuditLog:
                 return Err("AuditAnchorSymlinkBlocked")
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
-                os.write(fd, payload.encode("utf-8"))
+                _write_all(fd, payload.encode("utf-8"))
                 os.fsync(fd)
             finally:
                 os.close(fd)
@@ -201,7 +324,8 @@ class HashChainedAuditLog:
     # -- append
     def head(self) -> tuple[int, str]:
         """(number of events, hash of the last one). Export this to anchor the log externally."""
-        return len(self._events), self._prev_hash
+        with self._lock:
+            return len(self._events), self._prev_hash
 
     def append(self, event: dict[str, Any]) -> Result[None, str]:
         if not isinstance(event, dict):
@@ -209,51 +333,63 @@ class HashChainedAuditLog:
         for reserved in ("seq", "prev_hash", "hash"):
             if reserved in event:
                 return Err(f"ReservedAuditFieldForbidden: '{reserved}'")
-
-        payload = dict(event)
-        payload["seq"] = len(self._events)
-        payload["prev_hash"] = self._prev_hash
         try:
-            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-        except (TypeError, ValueError, RecursionError) as exc:
+            payload = copy.deepcopy(event)
+        except Exception as exc:
             return Err(f"AuditSerializationError: {exc}")
 
-        digest = self._digest(self._key, canonical)
-        payload["hash"] = digest
-
-        if self._jsonl_path is not None:
+        with self._lock:
+            if self._unanchored_tail:
+                return Err("AuditLogAnchorOutOfSync")
+            next_seq = len(self._events)
+            payload["seq"] = next_seq
+            payload["prev_hash"] = self._prev_hash
             try:
-                if self._jsonl_path.is_symlink():
-                    return Err("AuditLogSymlinkBlocked")
-                line_bytes = (json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
-                fd = os.open(self._jsonl_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            except (TypeError, ValueError, RecursionError) as exc:
+                return Err(f"AuditSerializationError: {exc}")
+
+            digest = self._digest(self._key, canonical)
+            payload["hash"] = digest
+            next_count = next_seq + 1
+
+            if self._jsonl_path is not None:
                 try:
-                    os.write(fd, line_bytes)
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-            except OSError as exc:
-                return Err(f"AuditPersistenceIOError: {exc}")
+                    if self._jsonl_path.is_symlink():
+                        return Err("AuditLogSymlinkBlocked")
+                    line_bytes = (json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+                    fd = os.open(self._jsonl_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                    try:
+                        _write_all(fd, line_bytes)
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                except OSError as exc:
+                    return Err(f"AuditPersistenceIOError: {exc}")
 
-        self._prev_hash = digest
-        self._events.append(payload)
+                # Record is durable on disk. Update the local anchor before committing in-memory
+                # state; if anchor persistence fails, the instance locks out further appends so
+                # disk cannot drift more than one event ahead of the anchor.
+                anchored = self._write_anchor(next_count, digest)
+                if isinstance(anchored, Err):
+                    self._unanchored_tail = True
+                    return anchored
 
-        # The record is durable. A failure to move the anchor is still reported as a failed
-        # audit, so the episode stops; on restart the log is one event ahead of its anchor,
-        # which verification accepts (the chain vouches for the extra record).
-        if self._jsonl_path is not None:
-            anchored = self._write_anchor()
-            if isinstance(anchored, Err):
-                return anchored
-        if self._on_head is not None:
-            try:
-                self._on_head(len(self._events), digest)
-            except Exception as exc:
-                return Err(f"AuditAnchorCallbackError: {type(exc).__name__}")
-        return Ok(None)
+            if self._on_head is not None:
+                try:
+                    self._on_head(next_count, digest)
+                except Exception as exc:
+                    if self._jsonl_path is not None:
+                        self._unanchored_tail = True
+                    return Err(f"AuditAnchorCallbackError: {type(exc).__name__}")
+
+            self._prev_hash = digest
+            self._events.append(payload)
+            return Ok(None)
 
     def events(self) -> list[dict[str, Any]]:
-        return [dict(e) for e in self._events]
+        with self._lock:
+            return [copy.deepcopy(e) for e in self._events]
 
     # -- verification
     @classmethod
@@ -278,7 +414,8 @@ class HashChainedAuditLog:
         return True
 
     def verify_integrity(self) -> bool:
-        return self._verify_chain(self._events, self._key)
+        with self._lock:
+            return self._verify_chain(self._events, self._key)
 
     @classmethod
     def verify_and_load_jsonl(
@@ -289,17 +426,41 @@ class HashChainedAuditLog:
         expected_head: str | None = None,
     ) -> Result[list[dict[str, Any]], str]:
         """Verifies the chain, the head anchor and (if given) an externally stored head."""
+        if hmac_key is not None:
+            if not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < MIN_AUDIT_KEY_BYTES:
+                return Err(f"InvalidHmacKey: must be at least {MIN_AUDIT_KEY_BYTES} bytes")
+            hmac_key = bytes(hmac_key)
         p = Path(path)
-        if p.is_symlink():
-            return Err("AuditLogSymlinkBlocked")
-        if not p.exists():
-            return Err("AuditLogNotFound")
+        opened = _open_regular_ro(
+            p,
+            "AuditLogSymlinkBlocked",
+            "AuditLogNotFound",
+            "AuditLogNotRegularFile",
+            "AuditParseError",
+        )
+        if isinstance(opened, Err):
+            return opened
+        assert opened.value is not None
+        fd = opened.value
+        try:
+            raw_res = _read_fd_bounded(fd, MAX_AUDIT_BYTES, "AuditLogTooLarge", "AuditLogNotRegularFile")
+        finally:
+            os.close(fd)
+        if isinstance(raw_res, Err):
+            return raw_res
+
         records: list[dict[str, Any]] = []
         try:
-            raw_lines = p.read_text(encoding="utf-8").splitlines()
+            raw_text = raw_res.value.decode("utf-8")
+            if raw_text == "":
+                raw_lines: list[str] = []
+            elif raw_text.endswith("\n"):
+                raw_lines = raw_text[:-1].split("\n")
+            else:
+                raw_lines = raw_text.split("\n")
             for line in raw_lines:
                 if not line.strip():
-                    continue
+                    return Err("AuditParseError: blank line")
                 records.append(json.loads(line))
         except Exception as exc:
             return Err(f"AuditParseError: {exc}")
@@ -314,15 +475,22 @@ class HashChainedAuditLog:
                 return Err("AuditAnchorMissing")
         else:
             count, head = anchor.value
-            if count > len(records) or (count > 0 and records[count - 1]["hash"] != head):
+            if count > len(records) or len(records) - count > 1:
+                return Err("AuditLogTruncatedOrRolledBack")
+            if count == 0:
+                if head != "0" * 64:
+                    return Err("AuditLogTruncatedOrRolledBack")
+            elif records[count - 1]["hash"] != head:
                 return Err("AuditLogTruncatedOrRolledBack")
 
         if expected_count is not None or expected_head is not None:
             n = len(records) if expected_count is None else expected_count
             if not _is_strict_int(n) or n < 0 or n > len(records):
                 return Err("AuditExternalAnchorMismatch")
-            if expected_head is not None and (n == 0 or records[n - 1]["hash"] != expected_head):
-                return Err("AuditExternalAnchorMismatch")
+            if expected_head is not None:
+                actual_head = "0" * 64 if n == 0 else records[n - 1]["hash"]
+                if actual_head != expected_head:
+                    return Err("AuditExternalAnchorMismatch")
         return Ok(records)
 
 class LocalKnowledgeBase:
@@ -334,15 +502,35 @@ class LocalKnowledgeBase:
         self.vault_dir = raw_vault.resolve()
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = self.vault_dir / ".vectocheck_index.sqlite"
-        if self.db_path.is_symlink():
-            raise ValueError("SQLite index cannot be a symlink")
+        self._check_sqlite_files()
         self._init_db()
+        self._case_insensitive = self._detect_case_insensitive()
         self.reindex()
+
+    def _check_sqlite_files(self) -> None:
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            p = Path(f"{self.db_path}{suffix}")
+            if p.is_symlink():
+                raise ValueError(f"SQLite index file cannot be a symlink: {p.name}")
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                raise ValueError(f"SQLite index file must be a single regular file: {p.name}")
+
+    def _detect_case_insensitive(self) -> bool:
+        alt = self.vault_dir / self.db_path.name.upper()
+        try:
+            return alt.exists() and os.path.samefile(self.db_path, alt)
+        except OSError:
+            return False
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         """One transaction on a connection that is always closed (sqlite3's own context manager
         commits but never closes, which leaks a file handle per call)."""
+        self._check_sqlite_files()
         conn = sqlite3.connect(self.db_path, timeout=5.0)
         try:
             conn.execute("PRAGMA journal_mode=WAL")
@@ -366,6 +554,8 @@ class LocalKnowledgeBase:
             return Err(f"PathTraversalBlocked: '{raw_title}'")
         if not SAFE_SLUG_RE.match(cleaned):
             return Err(f"InvalidSlugFormat: '{raw_title}'")
+        if cleaned.upper() in _WINDOWS_RESERVED_SLUGS:
+            return Err(f"ReservedDeviceSlugForbidden: '{raw_title}'")
         return Ok(cleaned)
 
     def _safe_note_path(self, slug: str) -> Result[Path, str]:
@@ -381,12 +571,22 @@ class LocalKnowledgeBase:
             return Err(f"PathEscapeBlocked: '{slug}'")
         return Ok(raw_candidate)
 
+    def _iter_safe_notes(self) -> Iterator[Path]:
+        for p in sorted(self.vault_dir.glob("*.md")):
+            if p.is_symlink() or not p.is_file() or p.resolve().parent != self.vault_dir:
+                continue
+            try:
+                st = os.lstat(p)
+            except OSError:
+                continue
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                continue
+            yield p
+
     def reindex(self) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM notes_fts")
-            for p in sorted(self.vault_dir.glob("*.md")):
-                if p.is_symlink() or p.resolve().parent != self.vault_dir:
-                    continue
+            for p in self._iter_safe_notes():
                 body = self._read_no_follow(p)
                 if isinstance(body, Ok):
                     conn.execute("INSERT INTO notes_fts(slug, body) VALUES (?, ?)", (p.stem, body.value))
@@ -400,23 +600,26 @@ class LocalKnowledgeBase:
         except OSError as exc:
             return Err(f"SafeOpenError: {exc}")
         try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return Err("NotARegularFile")
-            raw = os.read(fd, MAX_NOTE_BYTES + 1)
-            if len(raw) > MAX_NOTE_BYTES:
-                return Err("NoteExceedsMaxBytes")
-            return Ok(raw.decode("utf-8", errors="replace"))
-        except OSError as exc:
-            return Err(f"SafeReadError: {exc}")
+            raw_res = _read_fd_bounded(
+                fd,
+                MAX_NOTE_BYTES,
+                "NoteExceedsMaxBytes",
+                "NotARegularFile",
+                reject_hardlinks=True,
+            )
+            if isinstance(raw_res, Err):
+                return raw_res
+            return Ok(raw_res.value.decode("utf-8", errors="replace"))
         finally:
             os.close(fd)
 
     def list_notes(self) -> Result[list[str], str]:
         notes: list[str] = []
         try:
-            for p in sorted(self.vault_dir.glob("*.md")):
-                if not p.is_symlink() and p.resolve().parent == self.vault_dir:
-                    notes.append(p.stem)
+            for p in self._iter_safe_notes():
+                notes.append(p.stem)
+                if len(notes) >= MAX_LIST_LEN:
+                    break
         except OSError as exc:
             return Err(f"VaultListIOError: {exc}")
         return Ok(notes)
@@ -441,13 +644,27 @@ class LocalKnowledgeBase:
             return path_res
         target = path_res.value
 
-        # Atomic temp-file write + symlink re-check before os.replace (closes TOCTOU)
+        try:
+            st_target = os.lstat(target)
+        except FileNotFoundError:
+            st_target = None
+        except OSError as exc:
+            return Err(f"VaultWriteIOError: {exc}")
+        if st_target is not None:
+            if stat.S_ISLNK(st_target.st_mode):
+                return Err(f"SymlinkBlocked: '{title}'")
+            if not stat.S_ISREG(st_target.st_mode):
+                return Err(f"NotARegularFile: '{title}'")
+            if st_target.st_nlink > 1:
+                return Err(f"HardlinkBlocked: '{title}'")
+
+        # Atomic temp-file write + symlink/hardlink re-check before os.replace (closes TOCTOU)
         tmp_name = f".tmp_{target.stem}_{secrets.token_hex(8)}"
         tmp_path = self.vault_dir / tmp_name
         try:
             fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
-                os.write(fd, encoded)
+                _write_all(fd, encoded)
                 os.fsync(fd)
             finally:
                 os.close(fd)
@@ -455,6 +672,13 @@ class LocalKnowledgeBase:
             if target.is_symlink():
                 tmp_path.unlink(missing_ok=True)
                 return Err(f"SymlinkBlocked: '{title}'")
+            try:
+                st_now = os.lstat(target)
+            except FileNotFoundError:
+                st_now = None
+            if st_now is not None and (not stat.S_ISREG(st_now.st_mode) or st_now.st_nlink > 1):
+                tmp_path.unlink(missing_ok=True)
+                return Err(f"HardlinkBlocked: '{title}'" if st_now.st_nlink > 1 else f"NotARegularFile: '{title}'")
             os.replace(tmp_path, target)
         except OSError as exc:
             tmp_path.unlink(missing_ok=True)
@@ -462,9 +686,21 @@ class LocalKnowledgeBase:
 
         try:
             with self._connect() as conn:
-                conn.execute("DELETE FROM notes_fts WHERE slug = ?", (target.stem,))
-                conn.execute("INSERT INTO notes_fts(slug, body) VALUES (?, ?)", (target.stem, body))
-        except sqlite3.Error as exc:
+                if self._case_insensitive:
+                    canonical_slug = target.stem
+                    try:
+                        for p in self._iter_safe_notes():
+                            if p.stem.lower() == target.stem.lower():
+                                canonical_slug = p.stem
+                                break
+                    except OSError:
+                        pass
+                    conn.execute("DELETE FROM notes_fts WHERE slug = ? COLLATE NOCASE", (canonical_slug,))
+                    conn.execute("INSERT INTO notes_fts(slug, body) VALUES (?, ?)", (canonical_slug, body))
+                else:
+                    conn.execute("DELETE FROM notes_fts WHERE slug = ?", (target.stem,))
+                    conn.execute("INSERT INTO notes_fts(slug, body) VALUES (?, ?)", (target.stem, body))
+        except (sqlite3.Error, ValueError) as exc:
             # The note is on disk; only the search index is stale (rebuilt by reindex()).
             return Err(f"NoteSavedButIndexFailed: {exc}")
         return Ok(None)
@@ -474,7 +710,7 @@ class LocalKnowledgeBase:
             return Err("InvalidSearchLimit")
         if not isinstance(query, str) or "\x00" in query:
             return Err("InvalidSearchQuery")
-        tokens = re.findall(r"[a-zA-Z0-9_]+", query)
+        tokens = re.findall(r"\w+", unicodedata.normalize("NFC", query))
         if not tokens:
             return Ok([])
         tokens = [t[:64] for t in tokens[:12]]
@@ -482,10 +718,10 @@ class LocalKnowledgeBase:
         try:
             with self._connect() as conn:
                 rows = conn.execute(
-                    "SELECT slug, body FROM notes_fts WHERE notes_fts MATCH ? LIMIT ?",
+                    "SELECT slug, body FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts), slug LIMIT ?",
                     (safe_fts_query, limit),
                 ).fetchall()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, ValueError) as exc:
             return Err(f"VaultIndexError: {exc}")
         return Ok([f"{slug}: {self._snippet(body, tokens)}" for slug, body in rows])
 
@@ -493,9 +729,14 @@ class LocalKnowledgeBase:
     def _snippet(body: str, tokens: list[str], width: int = 160) -> str:
         """A bounded excerpt around the first hit. (FTS5's own snippet() takes seconds on a
         note that repeats the search term thousands of times, which a note author controls.)"""
-        lowered = body.lower()
-        hits = [i for i in (lowered.find(t.lower()) for t in tokens) if i >= 0]
-        start = max(0, (min(hits) if hits else 0) - width // 4)
+        nonempty = [t for t in tokens if t]
+        hit = 0
+        if nonempty:
+            pat = re.compile("|".join(re.escape(t) for t in nonempty), re.IGNORECASE)
+            match = pat.search(body)
+            if match is not None:
+                hit = match.start()
+        start = max(0, hit - width // 4)
         excerpt = " ".join(body[start:start + width].split())
         return ("..." if start > 0 else "") + excerpt + ("..." if start + width < len(body) else "")
 
@@ -508,8 +749,12 @@ _METADATA_ADDRESSES = frozenset(ipaddress.ip_address(a) for a in (
     "fd00:ec2::254",     # AWS IMDS over IPv6
     "fd20:ce::254",      # GCP metadata over IPv6
 ))
+_THIS_NETWORK = ipaddress.ip_network("0.0.0.0/8")
+_LIMITED_BROADCAST = ipaddress.ip_address("255.255.255.255")
 _NAT64_PREFIX = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_PREFIX = ipaddress.ip_network("64:ff9b:1::/48")
 _V4_COMPAT_PREFIX = ipaddress.ip_network("::/96")
+_V4_TRANSLATED_PREFIX = ipaddress.ip_network("::ffff:0:0:0/96")
 
 def _embedded_addresses(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> list[Any]:
     """The address itself plus every IPv4 address an IPv6 transition format smuggles inside it."""
@@ -522,18 +767,32 @@ def _embedded_addresses(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -
         if ip_obj.teredo is not None:
             out.extend(ip_obj.teredo)
         as_int = int(ip_obj)
-        if ip_obj in _NAT64_PREFIX or (ip_obj in _V4_COMPAT_PREFIX and as_int > 1):
+        if (
+            ip_obj in _NAT64_PREFIX
+            or ip_obj in _V4_TRANSLATED_PREFIX
+            or (ip_obj in _V4_COMPAT_PREFIX and as_int > 1)
+        ):
             out.append(ipaddress.IPv4Address(as_int & 0xFFFFFFFF))
     return out
 
 def check_ip_allowed(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address, allow_private_localhost: bool) -> Result[None, str]:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj in _NAT64_LOCAL_PREFIX:
+        return Err(f"BlockedIpv6TransitionAddress: {ip_obj}")
     for cand in _embedded_addresses(ip_obj):
         # ALWAYS blocked: link-local (169.254.0.0/16, fe80::/10, where instance metadata lives),
-        # unspecified, multicast, and the named metadata endpoints above.
-        if cand.is_link_local or cand.is_unspecified or cand.is_multicast or cand in _METADATA_ADDRESSES:
+        # unspecified, multicast, "this network" (0.0.0.0/8), limited broadcast (255.255.255.255),
+        # and the named metadata endpoints above.
+        if (
+            cand.is_link_local
+            or cand.is_unspecified
+            or cand.is_multicast
+            or cand in _THIS_NETWORK
+            or cand == _LIMITED_BROADCAST
+            or cand in _METADATA_ADDRESSES
+        ):
             return Err(f"BlockedDangerousIpRange: {cand}")
         if cand is not ip_obj and isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is None:
-            # NAT64 / 6to4 / Teredo / IPv4-compatible wrappers have no place in an LLM endpoint.
+            # NAT64 / 6to4 / Teredo / IPv4-compatible / IPv4-translated wrappers have no place in an LLM endpoint.
             return Err(f"BlockedIpv6TransitionAddress: {ip_obj}")
         if not allow_private_localhost and not cand.is_global:
             return Err(f"BlockedPrivateOrLoopbackIp: {cand}")
@@ -588,16 +847,23 @@ def _vet_llm_endpoint(base_url: str, allow_private_localhost: bool, resolve_dns:
         except (OSError, UnicodeError):
             pass
     if literal is not None:
+        if getattr(literal, "scope_id", None):
+            return Err("Ipv6ZoneIdForbidden")
         chk = check_ip_allowed(literal, allow_private_localhost)
         if isinstance(chk, Err):
             return chk
-        if getattr(literal, "scope_id", None):
-            return Err("Ipv6ZoneIdForbidden")
         addresses.append(str(literal))
     else:
         if not host.isascii() or not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\.?", host) or ".." in host:
             return Err(f"InvalidHostName: '{host}'")
-        if not allow_private_localhost and host.lower().rstrip(".") in ("localhost", "localhost.localdomain"):
+        host_norm = host.lower().rstrip(".")
+        if host_norm == "metadata.google.internal" or host_norm.endswith(".metadata.google.internal"):
+            return Err("BlockedMetadataDomain")
+        if not allow_private_localhost and (
+            host_norm in ("localhost", "localhost.localdomain")
+            or host_norm.endswith(".localhost")
+            or host_norm.endswith(".localhost.localdomain")
+        ):
             return Err("BlockedLocalhostDomain")
         if resolve_dns:
             try:
@@ -609,6 +875,8 @@ def _vet_llm_endpoint(base_url: str, allow_private_localhost: bool, resolve_dns:
                     resolved_ip = ipaddress.ip_address(info[4][0])
                 except ValueError:
                     return Err("DnsReturnedUnparseableAddress")
+                if getattr(resolved_ip, "scope_id", None) or (len(info[4]) >= 4 and bool(info[4][3])):
+                    return Err("Ipv6ZoneIdForbidden")
                 chk = check_ip_allowed(resolved_ip, allow_private_localhost)
                 if isinstance(chk, Err):
                     return chk          # one bad record poisons the whole name
@@ -653,12 +921,18 @@ def make_openai_compatible_reasoner(
     base_url: str,
     api_key: str,
     model: str,
-    timeout_sec: int = 30,
+    timeout_sec: float = 30,
     allow_private_localhost: bool = True,
 ) -> Callable[[str, list[str]], Result[AgentAction, str]]:
+    if not isinstance(timeout_sec, (int, float)) or isinstance(timeout_sec, bool) or not math.isfinite(timeout_sec) or timeout_sec <= 0:
+        raise ValueError("timeout_sec must be a positive finite number")
+    if not isinstance(api_key, str) or "\x00" in api_key or "\r" in api_key or "\n" in api_key:
+        raise ValueError("InvalidApiKey")
     url_check = _vet_llm_endpoint(base_url, allow_private_localhost, resolve_dns=False)
     if isinstance(url_check, Err):
         raise ValueError(url_check.error)
+    if not allow_private_localhost and api_key and url_check.value.scheme != "https":
+        raise ValueError("PlaintextHttpWithApiKeyForbidden")
 
     def _reason(prompt: str, allowed_tools: list[str]) -> Result[AgentAction, str]:
         # Resolve once per call, vet every address, then connect to a vetted address directly.
@@ -668,6 +942,8 @@ def make_openai_compatible_reasoner(
         if isinstance(vetted, Err):
             return vetted
         ep = vetted.value
+        if not allow_private_localhost and api_key and ep.scheme != "https":
+            return Err("PlaintextHttpWithApiKeyForbidden")
 
         sys_msg = (
             "Respond ONLY with strict JSON matching either "
@@ -683,32 +959,81 @@ def make_openai_compatible_reasoner(
             ],
         }).encode("utf-8")
         conn_cls = _PinnedHTTPSConnection if ep.scheme == "https" else _PinnedHTTPConnection
-        conn = conn_cls(ep.host, ep.port, ep.addresses[0], timeout_sec)
+        conn: http.client.HTTPConnection | None = None
         try:
-            conn.request("POST", ep.path, body=body, headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-            })
+            last_exc: OSError | None = None
+            for addr in ep.addresses:
+                candidate = conn_cls(ep.host, ep.port, addr, timeout_sec)
+                try:
+                    candidate.connect()
+                    conn = candidate
+                    break
+                except ssl.SSLError:
+                    candidate.close()
+                    raise
+                except OSError as exc:
+                    candidate.close()
+                    last_exc = exc
+            if conn is None:
+                assert last_exc is not None
+                raise last_exc
+
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
+            deadline = time.monotonic() + timeout_sec
+            if getattr(conn, "sock", None) is not None:
+                conn.sock.settimeout(timeout_sec)
+            conn.request("POST", ep.path, body=body, headers=headers)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return Err("ModelResponseTimeout")
+            if getattr(conn, "sock", None) is not None:
+                conn.sock.settimeout(remaining)
             resp = conn.getresponse()
             if 300 <= resp.status < 400:
                 return Err(f"SsrfProtectionRedirectBlocked: HTTP {resp.status}")
             if resp.status != 200:
                 return Err(f"ModelHttpError: HTTP {resp.status}")
-            raw_bytes = resp.read(MAX_LLM_RESPONSE_BYTES + 1)
-            if len(raw_bytes) > MAX_LLM_RESPONSE_BYTES:
-                return Err("ModelResponseTooLarge")
+
+            chunks: list[bytes] = []
+            total = 0
+            read_chunk = getattr(resp, "read1", resp.read)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return Err("ModelResponseTimeout")
+                if getattr(conn, "sock", None) is not None:
+                    conn.sock.settimeout(remaining)
+                to_read = min(16_384, MAX_LLM_RESPONSE_BYTES + 1 - total)
+                chunk = read_chunk(to_read)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > MAX_LLM_RESPONSE_BYTES:
+                    return Err("ModelResponseTooLarge")
+            raw_bytes = b"".join(chunks)
+
             raw = json.loads(raw_bytes.decode("utf-8"))
             content = raw["choices"][0]["message"]["content"].strip()
             obj = json.loads(content)
-            if obj.get("type") == "final" and isinstance(obj.get("answer"), str):
+            if not isinstance(obj, dict):
+                return Err("MalformedModelActionSchema")
+            if obj.get("type") == "final" and type(obj.get("answer")) is str:
                 return Ok(FinalAnswer(obj["answer"]))
-            if obj.get("type") == "tool" and isinstance(obj.get("tool_name"), str):
-                args = obj.get("arguments") if isinstance(obj.get("arguments"), dict) else {}
-                return Ok(InvokeTool(ToolCall(obj["tool_name"], {str(k): str(v) for k, v in args.items()})))
+            if obj.get("type") == "tool" and type(obj.get("tool_name")) is str:
+                args = obj.get("arguments")
+                if not isinstance(args, dict) or not all(type(k) is str and type(v) is str for k, v in args.items()):
+                    return Err("MalformedModelActionSchema")
+                return Ok(InvokeTool(ToolCall(obj["tool_name"], dict(args))))
             return Err("MalformedModelActionSchema")
+        except TimeoutError:
+            return Err("ModelResponseTimeout")
         except Exception as exc:
             return Err(f"ModelTransportOrParseError: {type(exc).__name__}: {str(exc)[:256]}")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     return _reason

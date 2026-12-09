@@ -17,8 +17,8 @@
 //! Limits: 32 MiB of text, nesting depth 512 (a value level is up to two JSON levels), integers within i64, no floats, no lone
 //! surrogates. Anything else is an error, never a guess.
 
-use crate::runtime::Value;
-use std::fmt::Write as _;
+use crate::runtime::{Value, MAX_MAP_LEN};
+use std::collections::BTreeSet;
 
 pub const MAX_JSON_BYTES: usize = 32 * 1024 * 1024;
 pub const MAX_JSON_DEPTH: usize = 512;
@@ -253,58 +253,92 @@ impl<'a> Reader<'a> {
 // ---------------------------------------------------------------- writer
 
 pub fn write(v: &Json) -> String {
-    let mut out = String::new();
-    write_into(v, &mut out);
-    out
-}
-
-fn write_str(s: &str, out: &mut String) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
+    match try_write(v) {
+        Ok(s) => s,
+        Err(e) => {
+            let mut out = String::from("{\"$variant\":\"Err\",\"args\":[");
+            let _ = write_str(&format!("RuntimeFault: {}", e), &mut out, MAX_JSON_BYTES);
+            out.push_str("]}");
+            out
         }
     }
-    out.push('"');
 }
 
-fn write_into(v: &Json, out: &mut String) {
-    match v {
-        Json::Null => out.push_str("null"),
-        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Json::Int(i) => {
-            let _ = write!(out, "{}", i);
+pub fn try_write(v: &Json) -> Result<String, String> {
+    let mut out = String::new();
+    write_into(v, &mut out, 0)?;
+    Ok(out)
+}
+
+fn push_checked(out: &mut String, s: &str, limit: usize) -> Result<(), String> {
+    if out.len().saturating_add(s.len()) > limit {
+        return Err("JSON output too large".into());
+    }
+    out.push_str(s);
+    Ok(())
+}
+
+fn push_char_checked(out: &mut String, c: char, limit: usize) -> Result<(), String> {
+    if out.len().saturating_add(c.len_utf8()) > limit {
+        return Err("JSON output too large".into());
+    }
+    out.push(c);
+    Ok(())
+}
+
+fn write_str(s: &str, out: &mut String, limit: usize) -> Result<(), String> {
+    push_char_checked(out, '"', limit)?;
+    for c in s.chars() {
+        match c {
+            '"' => push_checked(out, "\\\"", limit)?,
+            '\\' => push_checked(out, "\\\\", limit)?,
+            '\n' => push_checked(out, "\\n", limit)?,
+            '\r' => push_checked(out, "\\r", limit)?,
+            '\t' => push_checked(out, "\\t", limit)?,
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
+                let esc = format!("\\u{:04x}", c as u32);
+                push_checked(out, &esc, limit)?;
+            }
+            c => push_char_checked(out, c, limit)?,
         }
-        Json::Str(s) => write_str(s, out),
+    }
+    push_char_checked(out, '"', limit)?;
+    Ok(())
+}
+
+fn write_into(v: &Json, out: &mut String, depth: usize) -> Result<(), String> {
+    if depth > MAX_JSON_DEPTH {
+        return Err("JSON nested too deeply".into());
+    }
+    match v {
+        Json::Null => push_checked(out, "null", MAX_JSON_BYTES),
+        Json::Bool(b) => push_checked(out, if *b { "true" } else { "false" }, MAX_JSON_BYTES),
+        Json::Int(i) => {
+            let s = i.to_string();
+            push_checked(out, &s, MAX_JSON_BYTES)
+        }
+        Json::Str(s) => write_str(s, out, MAX_JSON_BYTES),
         Json::Arr(items) => {
-            out.push('[');
+            push_char_checked(out, '[', MAX_JSON_BYTES)?;
             for (i, x) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    push_char_checked(out, ',', MAX_JSON_BYTES)?;
                 }
-                write_into(x, out);
+                write_into(x, out, depth + 1)?;
             }
-            out.push(']');
+            push_char_checked(out, ']', MAX_JSON_BYTES)
         }
         Json::Obj(kv) => {
-            out.push('{');
+            push_char_checked(out, '{', MAX_JSON_BYTES)?;
             for (i, (k, x)) in kv.iter().enumerate() {
                 if i > 0 {
-                    out.push(',');
+                    push_char_checked(out, ',', MAX_JSON_BYTES)?;
                 }
-                write_str(k, out);
-                out.push(':');
-                write_into(x, out);
+                write_str(k, out, MAX_JSON_BYTES)?;
+                push_char_checked(out, ':', MAX_JSON_BYTES)?;
+                write_into(x, out, depth + 1)?;
             }
-            out.push('}');
+            push_char_checked(out, '}', MAX_JSON_BYTES)
         }
     }
 }
@@ -312,71 +346,185 @@ fn write_into(v: &Json, out: &mut String) {
 // ---------------------------------------------------------------- values
 
 pub fn value_to_json(v: &Value) -> Json {
+    match try_value_to_json(v) {
+        Ok(j) => j,
+        Err(e) => Json::obj(vec![
+            ("$variant", Json::str("Err")),
+            ("args", Json::Arr(vec![Json::Str(format!("RuntimeFault: {}", e))])),
+        ]),
+    }
+}
+
+pub fn try_value_to_json(v: &Value) -> Result<Json, String> {
+    let mut budget = MAX_JSON_BYTES;
+    value_to_json_inner(v, 0, &mut budget)
+}
+
+fn spend_budget(budget: &mut usize, cost: usize) -> Result<(), String> {
+    if cost > *budget {
+        return Err("JSON output too large".into());
+    }
+    *budget -= cost;
+    Ok(())
+}
+
+fn value_to_json_inner(v: &Value, depth: usize, budget: &mut usize) -> Result<Json, String> {
+    if depth > MAX_JSON_DEPTH {
+        return Err("JSON nested too deeply".into());
+    }
     match v {
-        Value::Int(i) => Json::Int(*i),
-        Value::Bool(b) => Json::Bool(*b),
-        Value::Str(s) => Json::Str(s.to_string()),
-        Value::Unit => Json::Null,
-        Value::List(items) => Json::Arr(items.iter().map(value_to_json).collect()),
-        Value::Variant(n, args) => Json::obj(vec![
-            ("$variant", Json::str(n)),
-            ("args", Json::Arr(args.iter().map(value_to_json).collect())),
-        ]),
-        Value::Record(t, fields) => Json::obj(vec![
-            ("$record", Json::str(t)),
-            ("fields", Json::Obj(fields.iter().map(|(k, x)| (k.to_string(), value_to_json(x))).collect())),
-        ]),
-        Value::Map(entries) => Json::obj(vec![(
-            "$map",
-            Json::Arr(entries.iter().map(|(k, x)| Json::Arr(vec![value_to_json(k), value_to_json(x)])).collect()),
-        )]),
+        Value::Int(i) => {
+            spend_budget(budget, 1)?;
+            Ok(Json::Int(*i))
+        }
+        Value::Bool(b) => {
+            spend_budget(budget, if *b { 4 } else { 5 })?;
+            Ok(Json::Bool(*b))
+        }
+        Value::Str(s) => {
+            spend_budget(budget, s.len().saturating_add(2))?;
+            Ok(Json::Str(s.to_string()))
+        }
+        Value::Unit => {
+            spend_budget(budget, 4)?;
+            Ok(Json::Null)
+        }
+        Value::List(items) => {
+            spend_budget(budget, items.len().saturating_add(2))?;
+            let mut out = Vec::with_capacity(items.len());
+            for x in items.iter() {
+                out.push(value_to_json_inner(x, depth + 1, budget)?);
+            }
+            Ok(Json::Arr(out))
+        }
+        Value::Variant(n, args) => {
+            // `{"$variant":"...","args":[...]}` adds 2 JSON nesting levels
+            if depth + 2 > MAX_JSON_DEPTH {
+                return Err("JSON nested too deeply".into());
+            }
+            spend_budget(budget, n.len().saturating_add(24))?;
+            let mut jargs = Vec::with_capacity(args.len());
+            for a in args.iter() {
+                jargs.push(value_to_json_inner(a, depth + 2, budget)?);
+            }
+            Ok(Json::obj(vec![
+                ("$variant", Json::str(n)),
+                ("args", Json::Arr(jargs)),
+            ]))
+        }
+        Value::Record(t, fields) => {
+            if depth + 2 > MAX_JSON_DEPTH {
+                return Err("JSON nested too deeply".into());
+            }
+            spend_budget(budget, t.len().saturating_add(25))?;
+            let mut jfields = Vec::with_capacity(fields.len());
+            for (k, x) in fields.iter() {
+                spend_budget(budget, k.len().saturating_add(4))?;
+                jfields.push((k.to_string(), value_to_json_inner(x, depth + 2, budget)?));
+            }
+            Ok(Json::obj(vec![
+                ("$record", Json::str(t)),
+                ("fields", Json::Obj(jfields)),
+            ]))
+        }
+        Value::Map(entries) => {
+            if depth + 3 > MAX_JSON_DEPTH {
+                return Err("JSON nested too deeply".into());
+            }
+            spend_budget(budget, entries.len().saturating_mul(4).saturating_add(12))?;
+            let mut jentries = Vec::with_capacity(entries.len());
+            for (k, x) in entries.iter() {
+                jentries.push(Json::Arr(vec![
+                    value_to_json_inner(k, depth + 3, budget)?,
+                    value_to_json_inner(x, depth + 3, budget)?,
+                ]));
+            }
+            Ok(Json::obj(vec![("$map", Json::Arr(jentries))]))
+        }
     }
 }
 
 pub fn value_from_json(j: &Json) -> Result<Value, String> {
+    value_from_json_inner(j, 0)
+}
+
+fn value_from_json_inner(j: &Json, depth: usize) -> Result<Value, String> {
+    if depth > MAX_JSON_DEPTH {
+        return Err("JSON nested too deeply".into());
+    }
     Ok(match j {
         Json::Null => Value::Unit,
         Json::Bool(b) => Value::Bool(*b),
         Json::Int(i) => Value::Int(*i),
         Json::Str(s) => Value::str(s),
-        Json::Arr(items) => Value::list(items.iter().map(value_from_json).collect::<Result<Vec<_>, _>>()?),
+        Json::Arr(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for x in items {
+                out.push(value_from_json_inner(x, depth + 1)?);
+            }
+            Value::list(out)
+        }
         Json::Obj(kv) => {
-            let keys: Vec<&str> = kv.iter().map(|(k, _)| k.as_str()).collect();
+            let mut seen = BTreeSet::new();
+            for (k, _) in kv {
+                if !seen.insert(k.as_str()) {
+                    return Err(format!("duplicate key '{}'", k));
+                }
+            }
             if let Some(name) = j.get("$variant") {
-                if keys.iter().any(|k| *k != "$variant" && *k != "args") {
+                if seen.iter().any(|k| *k != "$variant" && *k != "args") {
                     return Err("a $variant object takes only \"$variant\" and \"args\"".into());
                 }
                 let name = name.as_str().ok_or("\"$variant\" must be a string")?;
                 let args = match j.get("args") {
                     None => vec![],
-                    Some(Json::Arr(a)) => a.iter().map(value_from_json).collect::<Result<Vec<_>, _>>()?,
+                    Some(Json::Arr(a)) => {
+                        let mut out = Vec::with_capacity(a.len());
+                        for x in a {
+                            out.push(value_from_json_inner(x, depth + 2)?);
+                        }
+                        out
+                    }
                     Some(_) => return Err("\"args\" must be an array".into()),
                 };
                 Value::variant(name, args)
             } else if let Some(name) = j.get("$record") {
-                if keys.iter().any(|k| *k != "$record" && *k != "fields") {
+                if seen.iter().any(|k| *k != "$record" && *k != "fields") {
                     return Err("a $record object takes only \"$record\" and \"fields\"".into());
                 }
                 let name = name.as_str().ok_or("\"$record\" must be a string")?;
                 let fields = match j.get("fields") {
                     Some(Json::Obj(f)) => {
-                        f.iter().map(|(k, x)| Ok((k.clone(), value_from_json(x)?))).collect::<Result<Vec<_>, String>>()?
+                        let mut fseen = BTreeSet::new();
+                        let mut out = Vec::with_capacity(f.len());
+                        for (k, x) in f {
+                            if !fseen.insert(k.as_str()) {
+                                return Err(format!("duplicate field '{}'", k));
+                            }
+                            out.push((k.clone(), value_from_json_inner(x, depth + 2)?));
+                        }
+                        out
                     }
                     _ => return Err("\"fields\" must be an object".into()),
                 };
                 Value::record(name, fields)
             } else if let Some(entries) = j.get("$map") {
-                if keys.len() != 1 {
+                if seen.len() != 1 {
                     return Err("a $map object takes only \"$map\"".into());
                 }
                 let entries = match entries {
                     Json::Arr(e) => e,
                     _ => return Err("\"$map\" must be an array of [key, value] pairs".into()),
                 };
+                if entries.len() > MAX_MAP_LEN {
+                    return Err(format!("map exceeds {} entries", MAX_MAP_LEN));
+                }
                 let mut out = Vec::with_capacity(entries.len());
                 for e in entries {
                     match e {
-                        Json::Arr(p) if p.len() == 2 => out.push((value_from_json(&p[0])?, value_from_json(&p[1])?)),
+                        Json::Arr(p) if p.len() == 2 => {
+                            out.push((value_from_json_inner(&p[0], depth + 3)?, value_from_json_inner(&p[1], depth + 3)?));
+                        }
                         _ => return Err("\"$map\" must be an array of [key, value] pairs".into()),
                     }
                 }
@@ -404,11 +552,32 @@ mod tests {
 
     #[test]
     fn rejects_bad_input() {
-        for bad in ["1.5", "01", "[1,]", "\"\\ud800\"", "{\"x\":1}", "nul", "[", "9223372036854775808"] {
+        for bad in [
+            "1.5",
+            "01",
+            "[1,]",
+            "\"\\ud800\"",
+            "{\"x\":1}",
+            "nul",
+            "[",
+            "9223372036854775808",
+            r#"{"$variant":"Ok","$variant":"Err","args":[1]}"#,
+            r#"{"$record":"T","fields":{"a":1,"a":2}}"#,
+            r#"{"$map":[],"$map":[["k",1]]}"#,
+        ] {
             let r = parse(bad).and_then(|j| value_from_json(&j).map(|_| ()));
             assert!(r.is_err(), "{} should be rejected", bad);
         }
         let deep = "[".repeat(600) + &"]".repeat(600);
         assert!(parse(&deep).is_err());
+
+        // Exponential DAG-to-JSON expansion is capped before OOM.
+        let mut dag = Value::variant("Leaf", vec![Value::Int(1)]);
+        for _ in 0..25 {
+            dag = Value::variant("Node", vec![dag.clone(), dag]);
+        }
+        assert!(try_value_to_json(&dag).is_err());
+        let fallback = write(&value_to_json(&dag));
+        assert!(fallback.len() < 1024 && fallback.contains("RuntimeFault"));
     }
 }

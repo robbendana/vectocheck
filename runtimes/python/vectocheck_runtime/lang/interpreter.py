@@ -32,6 +32,7 @@ DEFAULT_FUEL = 100_000
 # unit, so the bound is reached well before Python's default recursion limit of 1,000.
 MAX_EVAL_DEPTH = 256
 MAX_LIST_LEN = 1_024
+MAX_MAP_LEN = 1_024
 MAX_STRING_CHARS = 262_144
 MAX_JSON_DEPTH = 16          # nested arrays/objects in one Json value
 MAX_JSON_ITEMS = 1_024       # items in one array or members in one object
@@ -80,13 +81,43 @@ class Record:
         return dict(self.fields)
 
 
+def _value_key(v: Any, depth: int = 0) -> tuple:
+    """Total deterministic sort/dedup key matching Rust's `cmp_value` (Bool never equals Int)."""
+    if depth > MAX_EVAL_DEPTH:
+        raise ValueError("value nested too deeply")
+    if v is UNIT:
+        return (0,)
+    if type(v) is bool:
+        return (1, v)
+    if type(v) is int:
+        return (2, v)
+    if type(v) is str:
+        return (3, v)
+    if isinstance(v, tuple):
+        return (4, tuple(_value_key(x, depth + 1) for x in v))
+    if isinstance(v, FrozenMap):
+        return (5, tuple((_value_key(k, depth + 1), _value_key(val, depth + 1)) for k, val in v.items))
+    if isinstance(v, Variant):
+        return (6, v.name, tuple(_value_key(a, depth + 1) for a in v.args))
+    if isinstance(v, Record):
+        return (7, v.type_name, tuple((fn, _value_key(fv, depth + 1)) for fn, fv in v.fields))
+    raise TypeError(f"unsupported map key type {type(v).__name__}")
+
+
 @dataclass(frozen=True)
 class FrozenMap:
     items: tuple[tuple[Any, Any], ...]
 
     @staticmethod
-    def make(d: Mapping[Any, Any]) -> "FrozenMap":
-        return FrozenMap(tuple(sorted(d.items())))
+    def make(d: Any) -> "FrozenMap":
+        raw = d.items() if isinstance(d, Mapping) else d
+        dedup: dict[tuple, tuple[Any, Any]] = {}
+        for k, v in raw:
+            dedup[_value_key(k)] = (k, v)
+            if len(dedup) > MAX_MAP_LEN:
+                raise ValueError(f"map exceeds {MAX_MAP_LEN} entries")
+        ordered = tuple(kv for _, kv in sorted(dedup.items(), key=lambda item: item[0]))
+        return FrozenMap(ordered)
 
 
 def Ok(v: Any) -> Variant:
@@ -103,6 +134,10 @@ class Fault(Exception):
 
 class _TooDeep(Exception):
     """Internal: MAX_EVAL_DEPTH exceeded. Not a Fault, so nothing on the way can absorb it."""
+
+
+class _FuelExhausted(Exception):
+    """Internal: fuel exhausted. Not a Fault, so nothing on the way can absorb it."""
 
 
 class _ReturnSignal(Exception):
@@ -136,6 +171,8 @@ class Interpreter:
             return self._call_fn(self.m.functions[fn_name], list(args))
         except Fault as f:
             return Err(f"RuntimeFault: {f}")
+        except _FuelExhausted:
+            return Err("RuntimeFault: evaluation fuel exhausted")
         except (_TooDeep, RecursionError):
             return Err("RuntimeFault: evaluation too deep")
         except Exception as exc:  # fail closed: nothing may escape the harness boundary
@@ -159,7 +196,10 @@ class Interpreter:
             env[p.name] = a
         for idx, r in enumerate(fn.requires):
             if self._bool(self._eval(r, env, None), "requires") is not True:
-                return Err(f"RequiresViolated: {fn.name} clause {idx + 1}")
+                err_val = Err(f"RequiresViolated: {fn.name} clause {idx + 1}")
+                if self._conforms(err_val, fn.ret, 0):
+                    return err_val
+                raise Fault(err_val.args[0])
         try:
             self._block(fn.body, env, fn)
             raise Fault(f"'{fn.name}' finished without return")  # unreachable after checking
@@ -170,7 +210,10 @@ class Interpreter:
         post_env["result"] = result
         for idx, e in enumerate(fn.ensures):
             if self._bool(self._eval(e, post_env, None), "ensures") is not True:
-                return Err(f"EnsuresViolated: {fn.name} clause {idx + 1}")
+                err_val = Err(f"EnsuresViolated: {fn.name} clause {idx + 1}")
+                if self._conforms(err_val, fn.ret, 0):
+                    return err_val
+                raise Fault(err_val.args[0])
         return result
 
     def _block(self, b: Block, env: dict[str, Any], fn: FnDecl) -> None:
@@ -359,11 +402,17 @@ class Interpreter:
         try:
             res = self.bindings[path](*args)
         except Exception as exc:  # host faults never escape the harness boundary
-            return Err(f"HostCapabilityFault({path}): {type(exc).__name__}: {str(exc)[:256]}")
+            err_val = Err(f"HostCapabilityFault({path}): {type(exc).__name__}: {str(exc)[:256]}")
+            if self._conforms(err_val, decl.ret, 0):
+                return err_val
+            raise Fault(err_val.args[0]) from None
         try:
             self.check_type(res, decl.ret, f"result of capability '{path}'")
         except Fault as f:
-            return Err(f"HostContractViolation({path}): {f}")
+            err_val = Err(f"HostContractViolation({path}): {f}")
+            if self._conforms(err_val, decl.ret, 0):
+                return err_val
+            raise Fault(err_val.args[0]) from None
         return res
 
     def _builtin(self, n: str, args: list[Any]) -> Any:
@@ -407,10 +456,11 @@ class Interpreter:
             seq, sep = args
             if not isinstance(seq, tuple) or not all(type(x) is str for x in seq) or type(sep) is not str:
                 raise Fault("join() needs a List[String] and a String")
-            out = sep.join(seq)
-            if len(out) > MAX_STRING_CHARS:
-                raise Fault("string too long")
-            return out
+            if seq:
+                total = sum(len(x) for x in seq) + (len(seq) - 1) * len(sep)
+                if total > MAX_STRING_CHARS:
+                    raise Fault("string too long")
+            return sep.join(seq)
         if n == "get_or":
             mp, key, default = args
             if not isinstance(mp, FrozenMap):
@@ -469,7 +519,7 @@ class Interpreter:
             text, sep = args
             if type(text) is not str or type(sep) is not str:
                 raise Fault("split() needs two Strings")
-            parts = tuple(text.split(sep)) if sep else (text,)
+            parts = tuple(text.split(sep, MAX_LIST_LEN)) if sep else (text,)
             self._list(parts)
             self._burn(len(parts))
             return parts
@@ -477,7 +527,7 @@ class Interpreter:
             (text,) = args
             if type(text) is not str:
                 raise Fault("words() needs a String")
-            ws = tuple(_words(text))
+            ws = tuple(_words(text, MAX_LIST_LEN + 1))
             self._list(ws)
             self._burn(len(ws))
             return ws
@@ -485,7 +535,7 @@ class Interpreter:
             (text,) = args
             if type(text) is not str:
                 raise Fault("words_plain() needs a String")
-            ws = tuple(_words_plain(text))
+            ws = tuple(_words_plain(text, MAX_LIST_LEN + 1))
             self._list(ws)
             self._burn(len(ws))
             return ws
@@ -508,10 +558,11 @@ class Interpreter:
             (text,) = args
             if type(text) is not str:
                 raise Fault("json_parse() needs a String")
+            parser = _JsonParser(text)
             try:
-                parser = _JsonParser(text)
                 value = parser.parse()
             except _JsonError as je:
+                self._burn(parser.nodes)
                 return Err(str(je))
             self._burn(parser.nodes)
             return Ok(value)
@@ -543,7 +594,7 @@ class Interpreter:
             if n == "json_list":
                 return j.args[0] if j.name == "JList" else ()
             if n == "json_keys":
-                return tuple(k for k, _ in j.args[0].items) if j.name == "JObj" else ()
+                return self._list(tuple(k for k, _ in j.args[0].items)) if j.name == "JObj" else ()
             want = {"json_str": "JStr", "json_int": "JInt", "json_bool": "JBool"}[n]
             return Variant("Some", (j.args[0],)) if j.name == want else Variant("None")
         raise Fault(f"unknown builtin '{n}'")
@@ -603,7 +654,7 @@ class Interpreter:
         if n == "List":
             return isinstance(v, tuple) and len(v) <= MAX_LIST_LEN and all(self._conforms(x, t.args[0], depth + 1) for x in v)
         if n == "Map":
-            return isinstance(v, FrozenMap) and all(
+            return isinstance(v, FrozenMap) and len(v.items) <= MAX_MAP_LEN and all(
                 self._conforms(k, t.args[0], depth + 1) and self._conforms(x, t.args[1], depth + 1) for k, x in v.items
             )
         if n == "Option":
@@ -662,7 +713,8 @@ class Interpreter:
         if v.name == "JList":
             return isinstance(a, tuple) and len(a) <= MAX_JSON_ITEMS and all(self._json_ok(x, containers + 1) for x in a)
         return (isinstance(a, FrozenMap) and len(a.items) <= MAX_JSON_ITEMS
-                and all(type(k) is str and self._json_ok(x, containers + 1) for k, x in a.items))
+                and all(type(k) is str and len(k) <= MAX_STRING_CHARS and self._json_ok(x, containers + 1)
+                        for k, x in a.items))
 
     # ------------------------------------------------------------ helpers
     def _equal(self, a: Any, b: Any) -> bool:
@@ -695,7 +747,7 @@ class Interpreter:
     def _burn(self, k: int = 1) -> None:
         self.fuel -= k
         if self.fuel < 0:
-            raise Fault("evaluation fuel exhausted")
+            raise _FuelExhausted()
 
     @staticmethod
     def _bool(v: Any, ctx: str) -> bool:
@@ -738,7 +790,7 @@ def _ascii_alnum(c: str) -> bool:
     return ("a" <= c <= "z") or ("A" <= c <= "Z") or ("0" <= c <= "9")
 
 
-def _words(text: str) -> list[str]:
+def _words(text: str, limit: int = MAX_LIST_LEN + 1) -> list[str]:
     """Split a name into lowercase ASCII words: `get_and_send_all`, `getAndSendAll`, `HTTPServer2`.
 
     Any character that is not an ASCII letter or digit separates words. Inside a run, a new word
@@ -752,6 +804,8 @@ def _words(text: str) -> list[str]:
             if cur:
                 out.append("".join(cur).translate(_ASCII_LOWER))
                 cur = []
+                if len(out) >= limit:
+                    return out
             continue
         if cur and "A" <= c <= "Z":
             prev = text[i - 1]
@@ -759,13 +813,15 @@ def _words(text: str) -> list[str]:
             if ("a" <= prev <= "z") or ("0" <= prev <= "9") or ("A" <= prev <= "Z" and "a" <= nxt <= "z"):
                 out.append("".join(cur).translate(_ASCII_LOWER))
                 cur = []
+                if len(out) >= limit:
+                    return out
         cur.append(c)
     if cur:
         out.append("".join(cur).translate(_ASCII_LOWER))
     return out
 
 
-def _words_plain(text: str) -> list[str]:
+def _words_plain(text: str, limit: int = MAX_LIST_LEN + 1) -> list[str]:
     """Split only at characters that are not ASCII letters or digits, then lowercase:
     `get_and_send` -> get, and, send; `getAndSend` -> getandsend (no camelCase split)."""
     out: list[str] = []
@@ -776,6 +832,8 @@ def _words_plain(text: str) -> list[str]:
         elif cur:
             out.append("".join(cur).translate(_ASCII_LOWER))
             cur = []
+            if len(out) >= limit:
+                return out
     if cur:
         out.append("".join(cur).translate(_ASCII_LOWER))
     return out
@@ -788,9 +846,18 @@ JNULL = Variant("JNull")
 def _json_shaped(v: Any) -> bool:
     if not isinstance(v, Variant) or JSON_CTORS.get(v.name) != len(v.args):
         return False
+    if v.name == "JNull":
+        return True
+    a = v.args[0]
+    if v.name == "JBool":
+        return type(a) is bool
+    if v.name == "JInt":
+        return type(a) is int and INT32_MIN <= a <= INT32_MAX
+    if v.name in ("JNum", "JStr"):
+        return type(a) is str and len(a) <= MAX_STRING_CHARS
     if v.name == "JObj":
-        return isinstance(v.args[0], FrozenMap)
-    return v.name != "JList" or isinstance(v.args[0], tuple)
+        return isinstance(a, FrozenMap)
+    return isinstance(a, tuple)
 
 
 def _json_field(j: Variant, key: str) -> Variant:

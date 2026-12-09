@@ -24,10 +24,13 @@ import ctypes
 import json
 import os
 import sys
+import weakref
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
 __all__ = ["Engine", "Contract", "ContractError", "v", "find_library"]
+
+_MAX_FUEL = 0xFFFF_FFFE
 
 _HOST_CB = ctypes.CFUNCTYPE(
     ctypes.c_int32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint8), ctypes.c_size_t,
@@ -124,6 +127,8 @@ class Engine:
         return json.loads(raw.decode("utf-8"))
 
     def verify(self, source: str) -> dict:
+        if not isinstance(source, str):
+            raise TypeError("source must be a str")
         b = source.encode("utf-8")
         ok = self._lib.vectocheck_check(b, len(b))
         out = self._output()
@@ -133,9 +138,15 @@ class Engine:
         return out["ok"]
 
     def contract(self, source: str, capabilities: Mapping[str, Callable[..., Any]] | None = None, fuel: int = 100_000) -> "Contract":
+        if not isinstance(source, str):
+            raise TypeError("source must be a str")
+        if type(fuel) is not int:
+            raise TypeError("fuel must be an int")
+        if fuel < 0 or fuel > _MAX_FUEL:
+            raise ValueError(f"fuel must be between 0 and {_MAX_FUEL}")
         caps = dict(capabilities or {})
         b = source.encode("utf-8")
-        names = json.dumps(list(caps)).encode("utf-8")
+        names = json.dumps(list(caps), allow_nan=False).encode("utf-8")
         cid = self._lib.vectocheck_load(b, len(b), names, len(names), fuel)
         out = self._output()
         if not cid:
@@ -147,7 +158,10 @@ class Engine:
 class Contract:
     def __init__(self, engine: Engine, cid: int, info: dict, caps: dict):
         self._engine, self.id, self.info, self._caps = engine, cid, info, caps
+        self._call_depth = 0
+        self._pending_close = False
         lib = engine._lib
+        self_ref = weakref.ref(self)
 
         def answer(text: str, out_ptr, out_len) -> None:
             data = text.encode("utf-8")
@@ -159,12 +173,15 @@ class Contract:
 
         def host(_user, cap_p, cap_n, args_p, args_n, out_ptr, out_len) -> int:
             try:
+                inst = self_ref()
+                if inst is None:
+                    raise RuntimeError("contract closed")
                 cap = ctypes.string_at(cap_p, cap_n).decode("utf-8")
                 args = json.loads(ctypes.string_at(args_p, args_n).decode("utf-8"))
-                fn = self._caps.get(cap)
+                fn = inst._caps.get(cap)
                 if fn is None:
                     raise KeyError(cap)
-                answer(json.dumps(fn(*args), ensure_ascii=False), out_ptr, out_len)
+                answer(json.dumps(fn(*args), ensure_ascii=False, allow_nan=False), out_ptr, out_len)
                 return 0
             except Exception as exc:   # becomes Err("HostCapabilityFault(cap): ...") in the contract
                 try:
@@ -173,15 +190,28 @@ class Contract:
                     return 2
                 return 1
 
-        self._cb = _HOST_CB(host)   # keep a reference for as long as the contract lives
+        self._cb = _HOST_CB(host)   # keep a reference for as long as the contract lives; weakref breaks cycle
         if lib.vectocheck_set_host(cid, self._cb, None) != 0:
+            lib.vectocheck_drop(cid)
+            self.id = 0
             raise RuntimeError("could not register the host callback")
 
     def call(self, fn: str, *args: Any) -> Any:
         """Runs `fn(*args)`. Contract faults come back as Err values, never as exceptions."""
+        if not self.id or self._pending_close:
+            raise ValueError("contract is closed")
         n = fn.encode("utf-8")
-        a = json.dumps(list(args), ensure_ascii=False).encode("utf-8")
-        rc = self._engine._lib.vectocheck_call(self.id, n, len(n), a, len(a))
+        a = json.dumps(list(args), ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self._call_depth += 1
+        try:
+            rc = self._engine._lib.vectocheck_call(self.id, n, len(n), a, len(a))
+        finally:
+            self._call_depth -= 1
+            if self._call_depth == 0 and self._pending_close:
+                cid = self.id
+                self.id = 0
+                if cid:
+                    self._engine._lib.vectocheck_drop(cid)
         out = self._engine._output()
         if rc != 0:
             raise ValueError(out.get("error"))
@@ -189,8 +219,19 @@ class Contract:
 
     def close(self) -> None:
         if self.id:
-            self._engine._lib.vectocheck_drop(self.id)
+            if self._call_depth > 0:
+                self._pending_close = True
+                return
+            cid = self.id
             self.id = 0
+            self._engine._lib.vectocheck_drop(cid)
+
+    def __del__(self) -> None:
+        try:
+            if getattr(self, "id", 0) and getattr(self, "_engine", None) is not None:
+                self.close()
+        except Exception:
+            pass
 
     def __enter__(self) -> "Contract":
         return self

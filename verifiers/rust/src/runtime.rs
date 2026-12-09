@@ -27,6 +27,7 @@ pub const INT32_MIN: i64 = -2_147_483_648;
 pub const INT32_MAX: i64 = 2_147_483_647;
 pub const DEFAULT_FUEL: i64 = 100_000;
 pub const MAX_LIST_LEN: usize = 1_024;
+pub const MAX_MAP_LEN: usize = 1_024;
 pub const MAX_STRING_CHARS: usize = 262_144;
 /// Nested calls, blocks, statements, expressions, type checks and equality steps open at once;
 /// the same counter at the same points as Python's `MAX_EVAL_DEPTH`.
@@ -86,28 +87,27 @@ impl Value {
         }
         Value::Record(Rc::from(type_name), m.into_iter().map(|(k, v)| (Rc::from(k.as_str()), v)).collect())
     }
-    /// A map. As in Python's `FrozenMap.make`, entries are sorted by key when every key is a
-    /// String or every key is an Int (the last duplicate wins); other key mixes keep their order.
+    /// A map with total deterministic key ordering and deduplication (last duplicate wins)
+    /// across all key types, matching Python's `FrozenMap.make`.
     pub fn map(entries: Vec<(Value, Value)>) -> Value {
-        if entries.iter().all(|(k, _)| matches!(k, Value::Str(_))) {
-            let mut m: BTreeMap<String, Value> = BTreeMap::new();
-            for (k, v) in entries {
-                if let Value::Str(s) = k {
-                    m.insert(s.to_string(), v);
+        let mut indexed: Vec<(usize, Value, Value)> = entries
+            .into_iter()
+            .enumerate()
+            .map(|(i, (k, v))| (i, k, v))
+            .collect();
+        indexed.sort_by(|(i1, k1, _), (i2, k2, _)| cmp_value(k1, k2).then_with(|| i1.cmp(i2)));
+        let mut deduped: Vec<(Value, Value)> = Vec::with_capacity(indexed.len());
+        for (_, k, v) in indexed {
+            if let Some((last_k, last_v)) = deduped.last_mut() {
+                if cmp_value(last_k, &k) == std::cmp::Ordering::Equal {
+                    *last_k = k;
+                    *last_v = v;
+                    continue;
                 }
             }
-            return Value::Map(m.into_iter().map(|(k, v)| (Value::str(&k), v)).collect());
+            deduped.push((k, v));
         }
-        if entries.iter().all(|(k, _)| matches!(k, Value::Int(_))) {
-            let mut m: BTreeMap<i64, Value> = BTreeMap::new();
-            for (k, v) in entries {
-                if let Value::Int(i) = k {
-                    m.insert(i, v);
-                }
-            }
-            return Value::Map(m.into_iter().map(|(k, v)| (Value::Int(k), v)).collect());
-        }
-        Value::Map(Rc::from(entries))
+        Value::Map(Rc::from(deduped))
     }
 
     /// `Some((name, args))` for `Ok`/`Err`/`Some`/`None` and union variants.
@@ -250,6 +250,8 @@ enum Sig {
     Ret(Value),
     /// Interpreter recursion limit; like Python's RecursionError it is never caught on the way.
     TooDeep,
+    /// Fuel exhausted; never caught by refinements or host result checks.
+    OutOfFuel,
 }
 
 type R<T> = Result<T, Sig>;
@@ -285,6 +287,7 @@ impl<H: Host> Instance<H> {
         match self.call_fn(&engine, f, args) {
             Ok(v) => v,
             Err(Sig::Fault(m)) => Value::err_str(&format!("RuntimeFault: {}", m)),
+            Err(Sig::OutOfFuel) => Value::err_str("RuntimeFault: evaluation fuel exhausted"),
             Err(Sig::TooDeep) => Value::err_str("RuntimeFault: evaluation too deep"),
             Err(Sig::Ret(_)) => Value::err_str("RuntimeFault: internal error _ReturnSignal"),
         }
@@ -305,7 +308,7 @@ impl<H: Host> Instance<H> {
     fn burn_n(&mut self, k: i64) -> R<()> {
         self.fuel -= k;
         if self.fuel < 0 {
-            return fault("evaluation fuel exhausted");
+            return Err(Sig::OutOfFuel);
         }
         Ok(())
     }
@@ -331,7 +334,12 @@ impl<H: Host> Instance<H> {
         for (idx, r) in f.requires.iter().enumerate() {
             let v = self.eval(en, r, &env, None)?;
             if !as_bool(&v, "requires")? {
-                return Ok(Value::err_str(&format!("RequiresViolated: {} clause {}", f.name, idx + 1)));
+                let msg = format!("RequiresViolated: {} clause {}", f.name, idx + 1);
+                let err_val = Value::err_str(&msg);
+                if self.conforms(en, &err_val, &f.ret, 0)? {
+                    return Ok(err_val);
+                }
+                return fault(msg);
             }
         }
         let result = match self.block(en, &f.body, &env, f) {
@@ -345,7 +353,12 @@ impl<H: Host> Instance<H> {
         for (idx, e) in f.ensures.iter().enumerate() {
             let v = self.eval(en, e, &post, None)?;
             if !as_bool(&v, "ensures")? {
-                return Ok(Value::err_str(&format!("EnsuresViolated: {} clause {}", f.name, idx + 1)));
+                let msg = format!("EnsuresViolated: {} clause {}", f.name, idx + 1);
+                let err_val = Value::err_str(&msg);
+                if self.conforms(en, &err_val, &f.ret, 0)? {
+                    return Ok(err_val);
+                }
+                return fault(msg);
             }
         }
         Ok(result)
@@ -652,21 +665,36 @@ impl<H: Host> Instance<H> {
             Ok(v) => v,
             Err(msg) => {
                 let msg: String = msg.chars().take(1_024).collect();
-                return Ok(Value::err_str(&format!("HostCapabilityFault({}): {}", path, msg)));
+                let full = format!("HostCapabilityFault({}): {}", path, msg);
+                let err_val = Value::err_str(&full);
+                if self.conforms(en, &err_val, &decl.ret, 0)? {
+                    return Ok(err_val);
+                }
+                return fault(full);
             }
         };
         match self.check_type(en, &res, &decl.ret, &format!("result of capability '{}'", path)) {
             Ok(()) => Ok(res),
-            Err(Sig::Fault(m)) => Ok(Value::err_str(&format!("HostContractViolation({}): {}", path, m))),
+            Err(Sig::Fault(m)) => {
+                let full = format!("HostContractViolation({}): {}", path, m);
+                let err_val = Value::err_str(&full);
+                if self.conforms(en, &err_val, &decl.ret, 0)? {
+                    return Ok(err_val);
+                }
+                fault(full)
+            }
             Err(other) => Err(other),
         }
     }
 
     fn builtin(&mut self, n: &str, args: Vec<Value>) -> R<Value> {
-        let arg = |i: usize| -> &Value { &args[i] };
+        let arg = |i: usize| -> R<&Value> {
+            args.get(i)
+                .ok_or_else(|| Sig::Fault(format!("'{}' missing argument {}", n, i + 1)))
+        };
         match n {
             "contains" => {
-                let (seq, x) = (arg(0), arg(1));
+                let (seq, x) = (arg(0)?, arg(1)?);
                 if let Value::Str(s) = seq {
                     return match x {
                         Value::Str(p) => Ok(Value::Bool(s.contains(&**p))),
@@ -684,21 +712,21 @@ impl<H: Host> Instance<H> {
                 }
                 Ok(Value::Bool(false))
             }
-            "len" => match arg(0) {
+            "len" => match arg(0)? {
                 Value::Str(s) => Ok(Value::Int(int32(s.chars().count() as i64)?)),
                 Value::List(l) => Ok(Value::Int(int32(l.len() as i64)?)),
                 Value::Map(m) => Ok(Value::Int(int32(m.len() as i64)?)),
                 _ => fault("len() needs a String, List or Map"),
             },
-            "append" => match arg(0) {
+            "append" => match arg(0)? {
                 Value::List(l) => {
                     let mut v = l.to_vec();
-                    v.push(arg(1).clone());
+                    v.push(arg(1)?.clone());
                     mk_list(v)
                 }
                 _ => fault("append() needs a List"),
             },
-            "concat" => match (arg(0), arg(1)) {
+            "concat" => match (arg(0)?, arg(1)?) {
                 (Value::List(a), Value::List(b)) => {
                     let mut v = a.to_vec();
                     v.extend(b.iter().cloned());
@@ -713,11 +741,11 @@ impl<H: Host> Instance<H> {
                 _ => fault("concat() needs two Lists or two Strings"),
             },
             "take_last" => {
-                let l = match arg(0) {
+                let l = match arg(0)? {
                     Value::List(l) => l.clone(),
                     _ => return fault("take_last() needs a List"),
                 };
-                let k = int_arg(arg(1), "take_last")?;
+                let k = int_arg(arg(1)?, "take_last")?;
                 if k <= 0 {
                     return Ok(Value::list(vec![]));
                 }
@@ -725,52 +753,59 @@ impl<H: Host> Instance<H> {
                 Ok(Value::list(l[l.len() - k..].to_vec()))
             }
             "join" => {
-                let parts: Option<Vec<&str>> = match arg(0) {
+                let parts: Option<Vec<&str>> = match arg(0)? {
                     Value::List(l) => l.iter().map(|x| x.as_str()).collect(),
                     _ => None,
                 };
-                match (parts, arg(1)) {
+                match (parts, arg(1)?) {
                     (Some(p), Value::Str(sep)) => {
-                        let out = p.join(sep);
-                        if out.chars().count() > MAX_STRING_CHARS {
-                            return fault("string too long");
+                        if !p.is_empty() {
+                            let sep_chars = sep.chars().count();
+                            let mut total = (p.len() - 1).saturating_mul(sep_chars);
+                            for s in &p {
+                                total = total.saturating_add(s.chars().count());
+                                if total > MAX_STRING_CHARS {
+                                    return fault("string too long");
+                                }
+                            }
                         }
-                        Ok(Value::str(&out))
+                        Ok(Value::str(&p.join(sep)))
                     }
                     _ => fault("join() needs a List[String] and a String"),
                 }
             }
             "get_or" => {
-                let entries = match arg(0) {
+                let entries = match arg(0)? {
                     Value::Map(m) => m.clone(),
                     _ => return fault("get_or() needs a Map"),
                 };
+                let key = arg(1)?;
                 for (k, v) in entries.iter() {
-                    if self.equal(k, arg(1))? {
+                    if self.equal(k, key)? {
                         return Ok(v.clone());
                     }
                 }
-                Ok(arg(2).clone())
+                Ok(arg(2)?.clone())
             }
-            "int_to_string" => Ok(Value::str(&int_arg(arg(0), "int_to_string")?.to_string())),
+            "int_to_string" => Ok(Value::str(&int_arg(arg(0)?, "int_to_string")?.to_string())),
             "clip" => {
-                let s = match arg(0) {
+                let s = match arg(0)? {
                     Value::Str(s) => s.clone(),
                     _ => return fault("clip() needs a String"),
                 };
-                let k = int_arg(arg(1), "clip")?;
+                let k = int_arg(arg(1)?, "clip")?;
                 if k <= 0 {
                     return Ok(Value::str(""));
                 }
                 let out: String = s.chars().take(k as usize).collect();
                 Ok(Value::str(&out))
             }
-            "sha256" => match arg(0) {
+            "sha256" => match arg(0)? {
                 Value::Str(s) => Ok(Value::str(&crate::sha256::hex_digest(s.as_bytes()))),
                 _ => fault("sha256() needs a String"),
             },
             "lower" | "upper" | "trim" => {
-                let s = match arg(0) {
+                let s = match arg(0)? {
                     Value::Str(s) => s.clone(),
                     _ => return fault(format!("{}() needs a String", n)),
                 };
@@ -780,14 +815,14 @@ impl<H: Host> Instance<H> {
                     _ => s.to_ascii_uppercase(),
                 }))
             }
-            "starts_with" | "ends_with" => match (arg(0), arg(1)) {
+            "starts_with" | "ends_with" => match (arg(0)?, arg(1)?) {
                 (Value::Str(t), Value::Str(p)) => {
                     Ok(Value::Bool(if n == "starts_with" { t.starts_with(&**p) } else { t.ends_with(&**p) }))
                 }
                 _ => fault(format!("{}() needs two Strings", n)),
             },
             "parse_int" => {
-                let text = match arg(0) {
+                let text = match arg(0)? {
                     Value::Str(s) => s.clone(),
                     _ => return fault("parse_int() needs a String"),
                 };
@@ -806,8 +841,8 @@ impl<H: Host> Instance<H> {
                 Ok(Value::ok(Value::Int(v)))
             }
             "div" | "mod" => {
-                let a = int_arg(arg(0), n)?;
-                let b = int_arg(arg(1), n)?;
+                let a = int_arg(arg(0)?, n)?;
+                let b = int_arg(arg(1)?, n)?;
                 if b == 0 {
                     return Ok(Value::err_str("DivideByZero"));
                 }
@@ -821,47 +856,50 @@ impl<H: Host> Instance<H> {
                 Ok(Value::ok(Value::Int(a - q * b)))
             }
             "split" => {
-                let (t, sep) = match (arg(0), arg(1)) {
+                let (t, sep) = match (arg(0)?, arg(1)?) {
                     (Value::Str(t), Value::Str(sep)) => (t.clone(), sep.clone()),
                     _ => return fault("split() needs two Strings"),
                 };
-                let parts: Vec<Value> =
-                    if sep.is_empty() { vec![Value::Str(t)] } else { t.split(&*sep).map(Value::str).collect() };
+                let parts: Vec<Value> = if sep.is_empty() {
+                    vec![Value::Str(t)]
+                } else {
+                    t.splitn(MAX_LIST_LEN + 1, &*sep).map(Value::str).collect()
+                };
                 let k = parts.len() as i64;
                 let out = mk_list(parts)?;
                 self.burn_n(k)?;
                 Ok(out)
             }
             "words" => {
-                let t = match arg(0) {
+                let t = match arg(0)? {
                     Value::Str(t) => t.clone(),
                     _ => return fault("words() needs a String"),
                 };
-                let ws: Vec<Value> = words(&t).iter().map(|w| Value::str(w)).collect();
+                let ws: Vec<Value> = words(&t, MAX_LIST_LEN + 1).iter().map(|w| Value::str(w)).collect();
                 let k = ws.len() as i64;
                 let out = mk_list(ws)?;
                 self.burn_n(k)?;
                 Ok(out)
             }
             "words_plain" => {
-                let t = match arg(0) {
+                let t = match arg(0)? {
                     Value::Str(t) => t.clone(),
                     _ => return fault("words_plain() needs a String"),
                 };
-                let ws: Vec<Value> = words_plain(&t).iter().map(|w| Value::str(w)).collect();
+                let ws: Vec<Value> = words_plain(&t, MAX_LIST_LEN + 1).iter().map(|w| Value::str(w)).collect();
                 let k = ws.len() as i64;
                 let out = mk_list(ws)?;
                 self.burn_n(k)?;
                 Ok(out)
             }
-            "index_of" => match (arg(0), arg(1)) {
+            "index_of" => match (arg(0)?, arg(1)?) {
                 (Value::Str(t), Value::Str(p)) => Ok(Value::Int(match t.find(&**p) {
                     Some(b) => t[..b].chars().count() as i64,
                     None => -1,
                 })),
                 _ => fault("index_of() needs two Strings"),
             },
-            "replace" => match (arg(0), arg(1), arg(2)) {
+            "replace" => match (arg(0)?, arg(1)?, arg(2)?) {
                 (Value::Str(t), Value::Str(old), Value::Str(new)) => {
                     if old.is_empty() {
                         return Ok(Value::Str(t.clone()));
@@ -878,7 +916,7 @@ impl<H: Host> Instance<H> {
                 _ => fault("replace() needs three Strings"),
             },
             "json_parse" => {
-                let t = match arg(0) {
+                let t = match arg(0)? {
                     Value::Str(t) => t.clone(),
                     _ => return fault("json_parse() needs a String"),
                 };
@@ -888,20 +926,23 @@ impl<H: Host> Instance<H> {
                         self.burn_n(p.nodes)?;
                         Ok(Value::ok(v))
                     }
-                    Err(e) => Ok(Value::err_str(e)),
+                    Err(e) => {
+                        self.burn_n(p.nodes)?;
+                        Ok(Value::err_str(e))
+                    }
                 }
             }
             "json_get" | "json_at" | "json_path" => {
-                let j = arg(0);
+                let j = arg(0)?;
                 need_json(j, n)?;
                 match n {
-                    "json_get" => match arg(1) {
+                    "json_get" => match arg(1)? {
                         Value::Str(k) => Ok(json_field(j, k)),
                         _ => fault("json_get() needs a String key"),
                     },
-                    "json_at" => Ok(json_index(j, int_arg(arg(1), n)?)),
+                    "json_at" => Ok(json_index(j, int_arg(arg(1)?, n)?)),
                     _ => {
-                        let path = match arg(1) {
+                        let path = match arg(1)? {
                             Value::Str(k) => k.clone(),
                             _ => return fault("json_path() needs a String path"),
                         };
@@ -926,15 +967,15 @@ impl<H: Host> Instance<H> {
                 }
             }
             "json_str" | "json_int" | "json_bool" | "json_list" | "json_keys" => {
-                let j = arg(0);
+                let j = arg(0)?;
                 need_json(j, n)?;
                 let (name, a) = j.as_variant().unwrap_or(("", &[]));
                 match n {
                     "json_list" => Ok(if name == "JList" { a[0].clone() } else { Value::list(vec![]) }),
-                    "json_keys" => Ok(match (name, a.first()) {
-                        ("JObj", Some(Value::Map(m))) => Value::list(m.iter().map(|(k, _)| k.clone()).collect()),
-                        _ => Value::list(vec![]),
-                    }),
+                    "json_keys" => match (name, a.first()) {
+                        ("JObj", Some(Value::Map(m))) => mk_list(m.iter().map(|(k, _)| k.clone()).collect()),
+                        _ => Ok(Value::list(vec![])),
+                    },
                     _ => {
                         let want = match n {
                             "json_str" => "JStr",
@@ -988,7 +1029,7 @@ impl<H: Host> Instance<H> {
             }
             "Map" => {
                 let entries = match v {
-                    Value::Map(m) => m.clone(),
+                    Value::Map(m) if m.len() <= MAX_MAP_LEN => m.clone(),
                     _ => return Ok(false),
                 };
                 for (k, x) in entries.iter() {
@@ -1110,7 +1151,7 @@ impl<H: Host> Instance<H> {
                     return Ok(false);
                 }
                 for (k, x) in m.iter() {
-                    if !matches!(k, Value::Str(_)) || !self.json_ok(x, containers + 1)? {
+                    if !matches!(k, Value::Str(s) if s.chars().count() <= MAX_STRING_CHARS) || !self.json_ok(x, containers + 1)? {
                         return Ok(false);
                     }
                 }
@@ -1229,7 +1270,7 @@ fn match_pat(p: &Pattern, v: &Value, binds: &mut Vec<(Rc<str>, Value)>) -> bool 
             binds.push((Rc::from(name.as_str()), v.clone()));
             true
         }
-        Pattern::Lit(l) => match (l, v) {
+        Pattern::Lit { value: l, .. } => match (l, v) {
             (LitVal::Int(a), Value::Int(b)) => a == b,
             (LitVal::Str(a), Value::Str(b)) => a.as_str() == &**b,
             (LitVal::Bool(a), Value::Bool(b)) => a == b,
@@ -1273,10 +1314,69 @@ fn mk_list(items: Vec<Value>) -> R<Value> {
     Ok(Value::list(items))
 }
 
+fn value_rank(v: &Value) -> u8 {
+    match v {
+        Value::Unit => 0,
+        Value::Bool(_) => 1,
+        Value::Int(_) => 2,
+        Value::Str(_) => 3,
+        Value::List(_) => 4,
+        Value::Map(_) => 5,
+        Value::Variant(_, _) => 6,
+        Value::Record(_, _) => 7,
+    }
+}
+
+fn cmp_value_slice(xs: &[Value], ys: &[Value]) -> std::cmp::Ordering {
+    for (x, y) in xs.iter().zip(ys.iter()) {
+        let c = cmp_value(x, y);
+        if c != std::cmp::Ordering::Equal {
+            return c;
+        }
+    }
+    xs.len().cmp(&ys.len())
+}
+
+fn cmp_value(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let ra = value_rank(a);
+    let rb = value_rank(b);
+    if ra != rb {
+        return ra.cmp(&rb);
+    }
+    match (a, b) {
+        (Value::Unit, Value::Unit) => Ordering::Equal,
+        (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
+        (Value::Int(x), Value::Int(y)) => x.cmp(y),
+        (Value::Str(x), Value::Str(y)) => x.cmp(y),
+        (Value::List(xs), Value::List(ys)) => cmp_value_slice(xs, ys),
+        (Value::Map(xs), Value::Map(ys)) => {
+            for ((k1, v1), (k2, v2)) in xs.iter().zip(ys.iter()) {
+                let c = cmp_value(k1, k2).then_with(|| cmp_value(v1, v2));
+                if c != Ordering::Equal {
+                    return c;
+                }
+            }
+            xs.len().cmp(&ys.len())
+        }
+        (Value::Variant(n1, a1), Value::Variant(n2, a2)) => n1.cmp(n2).then_with(|| cmp_value_slice(a1, a2)),
+        (Value::Record(t1, f1), Value::Record(t2, f2)) => t1.cmp(t2).then_with(|| {
+            for ((k1, v1), (k2, v2)) in f1.iter().zip(f2.iter()) {
+                let c = k1.cmp(k2).then_with(|| cmp_value(v1, v2));
+                if c != Ordering::Equal {
+                    return c;
+                }
+            }
+            f1.len().cmp(&f2.len())
+        }),
+        _ => unreachable!(),
+    }
+}
+
 // ------------------------------------------------------------ v0.4 text helpers
 /// Split a name into lowercase ASCII words: `get_and_send_all`, `getAndSendAll`, `HTTPServer2`.
 /// Same rules as Python's `_words`.
-fn words(text: &str) -> Vec<String> {
+fn words(text: &str, limit: usize) -> Vec<String> {
     let cs: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -1285,6 +1385,9 @@ fn words(text: &str) -> Vec<String> {
             if !cur.is_empty() {
                 out.push(cur.to_ascii_lowercase());
                 cur.clear();
+                if out.len() >= limit {
+                    return out;
+                }
             }
             continue;
         }
@@ -1297,6 +1400,9 @@ fn words(text: &str) -> Vec<String> {
             {
                 out.push(cur.to_ascii_lowercase());
                 cur.clear();
+                if out.len() >= limit {
+                    return out;
+                }
             }
         }
         cur.push(c);
@@ -1309,7 +1415,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// Split only at characters that are not ASCII letters or digits, then lowercase. No camelCase
 /// split. Same rules as Python's `_words_plain`.
-fn words_plain(text: &str) -> Vec<String> {
+fn words_plain(text: &str, limit: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     for c in text.chars() {
@@ -1318,6 +1424,9 @@ fn words_plain(text: &str) -> Vec<String> {
         } else if !cur.is_empty() {
             out.push(cur.to_ascii_lowercase());
             cur.clear();
+            if out.len() >= limit {
+                return out;
+            }
         }
     }
     if !cur.is_empty() {
@@ -1335,9 +1444,13 @@ fn jnull() -> Value {
 fn need_json(v: &Value, ctx: &str) -> R<()> {
     let ok = match v.as_variant() {
         Some((n, a)) if crate::JSON_CTORS.iter().any(|(c, k)| *c == n && *k == a.len()) => match n {
+            "JNull" => true,
+            "JBool" => matches!(a[0], Value::Bool(_)),
+            "JInt" => matches!(a[0], Value::Int(i) if (INT32_MIN..=INT32_MAX).contains(&i)),
+            "JNum" | "JStr" => matches!(&a[0], Value::Str(s) if s.chars().count() <= MAX_STRING_CHARS),
             "JObj" => matches!(a[0], Value::Map(_)),
             "JList" => matches!(a[0], Value::List(_)),
-            _ => true,
+            _ => false,
         },
         _ => false,
     };

@@ -5,7 +5,9 @@ interpreter (runtimes/python) and must give the same answer.
 """
 from __future__ import annotations
 
+import gc
 import unittest
+import weakref
 from pathlib import Path
 
 from vectocheck_engine import ContractError, Engine, v
@@ -64,6 +66,42 @@ class EngineTest(unittest.TestCase):
         with self.assertRaises(ContractError) as cm:
             self.engine.verify(evil)
         self.assertEqual(cm.exception.code, "E_AMBIENT_AUTHORITY_VIOLATION")
+
+    def test_fuel_bounds_nan_rejection_gc_and_reentrant_close(self):
+        zero = self.engine.contract(SOURCE, {"user.confirm": lambda q: v.ok(True), "connector.run": lambda n: v.ok("")}, fuel=0)
+        self.assertEqual(zero.call("classify", "list_labels"), v.err("RuntimeFault: evaluation fuel exhausted"))
+        zero.close()
+
+        for bad_type in (True, 1.5, "10", None):
+            with self.assertRaises(TypeError):
+                self.engine.contract(SOURCE, {"user.confirm": lambda q: v.ok(True), "connector.run": lambda n: v.ok("")}, fuel=bad_type)
+        for bad_val in (-1, 0xFFFF_FFFF):
+            with self.assertRaises(ValueError):
+                self.engine.contract(SOURCE, {"user.confirm": lambda q: v.ok(True), "connector.run": lambda n: v.ok("")}, fuel=bad_val)
+
+        c_nan = self.engine.contract(SOURCE, {"user.confirm": lambda q: float("nan"), "connector.run": lambda n: v.ok("x")})
+        res = c_nan.call("review_and_run", "send")
+        self.assertIn("HostCapabilityFault(user.confirm): ValueError:", res["args"][0])
+        with self.assertRaises(ValueError):
+            c_nan.call("classify", float("nan"))
+        c_nan.close()
+
+        # No ref cycle: weakref clears after deletion + gc
+        c_gc = self.engine.contract(SOURCE, {"user.confirm": lambda q: v.ok(True), "connector.run": lambda n: v.ok("x")})
+        wr = weakref.ref(c_gc)
+        del c_gc
+        gc.collect()
+        self.assertIsNone(wr())
+
+        # Re-entrant close() during host callback finishes in-flight call cleanly
+        holder = {}
+        def close_in_host(_q):
+            holder["c"].close()
+            return v.ok(True)
+        holder["c"] = self.engine.contract(SOURCE, {"user.confirm": close_in_host, "connector.run": lambda n: v.ok(f"ran {n}")})
+        self.assertEqual(holder["c"].call("review_and_run", "send"), v.ok("ran send"))
+        with self.assertRaises(ValueError):
+            holder["c"].call("classify", "list_labels")
 
 
 if __name__ == "__main__":
