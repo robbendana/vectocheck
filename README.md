@@ -4,7 +4,7 @@
 
 <br />
 
-<img src="docs/assets/vectocheck-logo.svg" alt="VectoCheck Logo" width="60" height="60" />
+<img src="docs/assets/vectocheck-logo.png" alt="VectoCheck Logo" width="64" height="64" />
 
 # VectoCheck
 
@@ -51,13 +51,6 @@ People sometimes confuse the hosted URL (`https://vectocheck.vercel.app`) with t
 | **Tools / interface** | 12 stateless MCP tools hosted (17 locally) plus 4 built-in playbooks | MCP proxy over stdio or Streamable HTTP with `decide(GatewayCall) -> Result[Verdict, String]` |
 
 <img src="docs/assets/vectocheck-architecture.png" alt="VectoCheck Two-Layer Protection Architecture: Build-Time Contract Guard and Runtime MCP Safety Gateway" width="100%" />
-
-```mermaid
-flowchart LR
-    A["Build Time (Track 1)<br/>Claude · ChatGPT · Codex · Antigravity"] -->|"vectocheck.vercel.app (12 MCP tools)"| B["Scan Code · Verify .air Rules<br/>Ask Owner · Mutate · Export Tests"]
-    C["Runtime (Track 2)<br/>AI Agent Calling Live Tools"] -->|"vectocheck gateway run (local proxy)"| G["Verified .air Policy + Audit Log<br/>Allow · Ask Human · Block"]
-    G -->|"Allowed or approved"| D["Downstream MCP Servers<br/>Mail · Payments · DB · GitHub"]
-```
 
 ---
 
