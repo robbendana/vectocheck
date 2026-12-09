@@ -1,0 +1,10 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: return incompatible types across arms of a match expression.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let v = match x { 0 => 1, _ => "one" }
+  return Ok(0)
+}

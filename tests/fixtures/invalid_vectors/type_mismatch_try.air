@@ -1,0 +1,10 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: apply `?` to a non-Result value.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  let v = x ?
+  return Ok(v)
+}

@@ -213,9 +213,17 @@ class TestInterpreterSemantics(unittest.TestCase):
         self.assertEqual(self.run_fn(src, "f", [1]), Err("EnsuresViolated: f clause 1"))
 
     def test_wrong_return_type_is_err(self):
-        res = self.run_fn('fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok("text") }', "f", [1])
+        src = ("type Small = Int32 where self <= 3\n"
+               "fn f(x: Int32) -> Result[Small, String]\n effects []\n{ return Ok(x + 10) }")
+        res = self.run_fn(src, "f", [1])
         self.assertEqual(res.name, "Err")
         self.assertIn("does not conform", res.args[0])
+        cap = ("cap tool.get : () -> Result[Int32, String]\n"
+               "fn f() -> Result[Int32, String]\n effects [tool.get]\n{ return tool.get() }")
+        bad = Interpreter(load_air(HDR + cap), {"kb.write": lambda a, b: Ok(UNIT),
+                                                 "tool.get": lambda: Ok("text")}).call("f", [])
+        self.assertEqual(bad.name, "Err")
+        self.assertIn("HostContractViolation", bad.args[0])
 
     def test_try_propagates_err(self):
         src = ('fn g(x: Int32) -> Result[Int32, String]\n effects []\n{ return Err("boom") }\n'
@@ -234,8 +242,8 @@ class TestInterpreterSemantics(unittest.TestCase):
         self.assertEqual(self.run_fn(src, "f", ["aé"]), Ok("aé" + hashlib.sha256("aé".encode()).hexdigest()))
         neg = "fn f(s: String) -> Result[String, String]\n effects []\n{ return Ok(clip(s, 0 - 1)) }"
         self.assertEqual(self.run_fn(neg, "f", ["abc"]), Ok(""))
-        bad = "fn f(n: Int32) -> Result[String, String]\n effects []\n{ return Ok(sha256(n)) }"
-        self.assertEqual(self.run_fn(bad, "f", [1]).name, "Err")
+        good = "fn f(s: String) -> Result[String, String]\n effects []\n{ return Ok(sha256(s)) }"
+        self.assertEqual(self.run_fn(good, "f", [1]).name, "Err")
 
     def test_v031_text_builtins(self):
         f = lambda body: "fn f(s: String) -> Result[String, String]\n effects []\n{ return Ok(" + body + ") }"
@@ -247,7 +255,7 @@ class TestInterpreterSemantics(unittest.TestCase):
         self.assertEqual(self.run_fn(b('contains(s, "@")'), "f", ["ab"]), Ok(False))
         self.assertEqual(self.run_fn(b('starts_with(s, "ab")'), "f", ["abc"]), Ok(True))
         self.assertEqual(self.run_fn(b('ends_with(s, "ab")'), "f", ["abc"]), Ok(False))
-        self.assertEqual(self.run_fn(b("contains(s, 1)"), "f", ["abc"]).name, "Err")
+        self.assertEqual(self.run_fn(b('contains(s, "@")'), "f", [1]).name, "Err")
 
     def test_v031_parse_int(self):
         src = "fn f(s: String) -> Result[Int32, String]\n effects []\n{ return parse_int(s) }"
@@ -303,7 +311,7 @@ class TestInterpreterSemantics(unittest.TestCase):
         self.assertEqual(self.run_fn(b("any(xs, x => x > 0)"), "f", [(0, 5)]), Ok(True))
         # all/any stop at the first decisive item: the division by zero later is never evaluated
         self.assertEqual(self.run_fn(b("any(xs, x => 10 * x > 0 and div(10, x) == Ok(1))"), "f", [(10, 0)]), Ok(True))
-        self.assertEqual(self.run_fn(b("all(xs, x => x)"), "f", [(1,)]).name, "Err")          # body must be Bool
+        self.assertEqual(self.run_fn(b("all(xs, x => x > 0)"), "f", [(True,)]).name, "Err")
         self.assertIn("fuel", self.run_fn(b("all(xs, x => x >= 0)"), "f", [tuple(range(1000))], fuel=500).args[0])
 
     def test_v04_record_literals_and_nested_fields(self):
@@ -347,17 +355,18 @@ class TestInterpreterSemantics(unittest.TestCase):
         bad = Interpreter(load_air(HDR + cap), {"kb.write": lambda a, b: Ok(UNIT),
                                                  "tool.input": lambda: Ok(Variant("JInt", (True,)))}).call("f", [])
         self.assertIn("HostContractViolation", bad.args[0])
-        # a contract can wrap a non-Json payload (no static expression typing yet): readers fault cleanly
-        wrap = ("fn f(n: Int32, m: Map[String, Int32]) -> Result[Int32, String]\n effects []\n{\n"
-                " let a = len(json_keys(JObj(m)))\n let b = json_path(JObj(m), \"k.x\")\n return Ok(a)\n}")
-        m = FrozenMap.make({"k": 5})
-        self.assertEqual(self.run_fn(wrap, "f", [1, m]), Err("RuntimeFault: json_path() needs a Json value"))
-        self.assertEqual(self.run_fn(wrap.replace("JObj(m)", "JObj(n)", 1), "f", [1, m]),
-                         Err("RuntimeFault: json_keys() needs a Json value"))
+        # wrong-shape Json values passed at runtime fail boundary conformance cleanly
+        wrap = "fn f(j: Json) -> Result[Int32, String]\n effects []\n{ return Ok(len(json_keys(j))) }"
+        for bad_j in (Variant("JObj", (FrozenMap.make({"k": 5}),)), Variant("JObj", (1,))):
+            res = self.run_fn(wrap, "f", [bad_j])
+            self.assertEqual(res.name, "Err")
+            self.assertIn("does not conform to Json", res.args[0])
 
-    def test_unknown_field_is_err(self):
-        fld = ("type S = Record { n: Int32 }\nfn f(s: S) -> Result[Int32, String]\n effects []\n{ return Ok(s.missing) }")
-        self.assertEqual(self.run_fn(fld, "f", [Record.make("S", {"n": 1})]).name, "Err")
+    def test_bad_record_arg_is_err(self):
+        fld = ("type S = Record { n: Int32 }\nfn f(s: S) -> Result[Int32, String]\n effects []\n{ return Ok(s.n) }")
+        res = self.run_fn(fld, "f", [Record.make("S", {})])
+        self.assertEqual(res.name, "Err")
+        self.assertIn("does not conform to S", res.args[0])
 
     def test_fuel_bounds_equality_and_type_checks_on_shared_structures(self):
         """A value that is tiny in memory but exponential when walked cannot stall the harness."""
@@ -395,6 +404,95 @@ class TestInterpreterSemantics(unittest.TestCase):
     def test_language_tour_fixture_executes(self):
         checked = load_air(TOUR)
         self.assertGreaterEqual(len(checked.topological_order), 2)
+
+    def test_v06_map_ordering_and_dedup(self):
+        # Total deterministic ordering & dedup across mixed key types (Bool != Int32)
+        m1 = FrozenMap.make([
+            (Variant("B"), 2),
+            (True, "bool_old"),
+            (1, "int_val"),
+            (Variant("A"), 1),
+            (True, "bool_new"),
+            (Record.make("R", {"x": 1}), 9),
+        ])
+        m2 = FrozenMap.make([
+            (Record.make("R", {"x": 1}), 9),
+            (Variant("A"), 1),
+            (1, "int_val"),
+            (True, "bool_new"),
+            (Variant("B"), 2),
+        ])
+        self.assertEqual(m1, m2)
+        self.assertEqual(len(m1.items), 5)
+        mj1 = FrozenMap.make([
+            (Variant("JStr", ("z",)), "z"),
+            (Variant("JBool", (True,)), "old"),
+            (Variant("JInt", (1,)), "int"),
+            (Variant("JBool", (True,)), "new"),
+        ])
+        mj2 = FrozenMap.make([
+            (Variant("JInt", (1,)), "int"),
+            (Variant("JBool", (True,)), "new"),
+            (Variant("JStr", ("z",)), "z"),
+        ])
+        src_json = "fn f(a: Map[Json, String], b: Map[Json, String]) -> Result[Bool, String]\n effects []\n{ return Ok(a == b) }"
+        self.assertEqual(self.run_fn(src_json, "f", [mj1, mj2]), Ok(True))
+        src = "fn f(a: Map[Int32, Int32], b: Map[Int32, Int32]) -> Result[Bool, String]\n effects []\n{ return Ok(a == b) }"
+        mi1 = FrozenMap.make([(2, 20), (1, 10), (2, 200)])
+        mi2 = FrozenMap.make([(1, 10), (2, 200)])
+        self.assertEqual(self.run_fn(src, "f", [mi1, mi2]), Ok(True))
+        with self.assertRaises(ValueError):
+            FrozenMap.make([(i, i) for i in range(1025)])
+        over = FrozenMap(tuple((i, i) for i in range(1025)))
+        self.assertEqual(self.run_fn(src, "f", [over, over]).name, "Err")
+
+    def test_v06_uncatchable_fuel_exhaustion(self):
+        # Refinement predicate running out of fuel must report fuel exhausted, never "does not conform".
+        ref_src = (
+            "type Big = Int32 where self + 1 + 1 + 1 + 1 > 0\n"
+            "fn f(x: Big) -> Result[Int32, String]\n effects []\n{ return Ok(x) }"
+        )
+        res = self.run_fn(ref_src, "f", [1], fuel=4)
+        self.assertEqual(res, Err("RuntimeFault: evaluation fuel exhausted"))
+
+        # Capability return check running out of fuel must report fuel exhausted, never HostContractViolation.
+        cap_src = (
+            "cap tool.list : () -> Result[List[Int32], String]\n"
+            "fn f() -> Result[List[Int32], String]\n effects [tool.list]\n{ return tool.list() }"
+        )
+        interp = Interpreter(load_air(HDR + cap_src), {
+            "kb.write": lambda a, b: Ok(UNIT),
+            "tool.list": lambda: Ok(tuple(range(20))),
+        }, fuel=10)
+        res2 = interp.call("f", [])
+        self.assertEqual(res2, Err("RuntimeFault: evaluation fuel exhausted"))
+
+    def test_v06_dos_bounds_and_synthesized_err_validation(self):
+        # split / words / words_plain / join bounds
+        sp = 'fn f(s: String) -> Result[List[String], String]\n effects []\n{ return Ok(split(s, ",")) }'
+        self.assertIn("list exceeds", self.run_fn(sp, "f", ["," * 2000]).args[0])
+        wd = "fn f(s: String) -> Result[List[String], String]\n effects []\n{ return Ok(words(s)) }"
+        self.assertIn("list exceeds", self.run_fn(wd, "f", ["a " * 2000]).args[0])
+        wp = "fn f(s: String) -> Result[List[String], String]\n effects []\n{ return Ok(words_plain(s)) }"
+        self.assertIn("list exceeds", self.run_fn(wp, "f", ["a " * 2000]).args[0])
+        jn = 'fn f(xs: List[String], sep: String) -> Result[String, String]\n effects []\n{ return Ok(join(xs, sep)) }'
+        self.assertIn("string too long", self.run_fn(jn, "f", [("a" * 1000,) * 300, ""]).args[0])
+
+        # _need_json rejects malformed primitive Json payloads
+        js = "fn f(j: Json) -> Result[Option[Int32], String]\n effects []\n{ return Ok(json_int(j)) }"
+        for bad in (Variant("JInt", (2**31,)), Variant("JBool", (1,)), Variant("JStr", (1,))):
+            self.assertEqual(self.run_fn(js, "f", [bad]).name, "Err")
+
+        # Synthesized Err(String) is converted to RuntimeFault when declared error type is not String
+        non_str_err = (
+            "type MyErr = Union { BadInput }\n"
+            "fn helper(x: Int32) -> Result[Int32, MyErr]\n effects []\n requires x > 0\n{ return Ok(x) }\n"
+            "fn caller(x: Int32) -> Result[Int32, Int32]\n effects []\n"
+            "{ match helper(x) { Ok(v) => { return Ok(v) }, Err(_) => { return Err(1) } } }"
+        )
+        res = self.run_fn(non_str_err, "caller", [-1])
+        self.assertEqual(res.name, "Err")
+        self.assertIn("RuntimeFault: RequiresViolated", res.args[0])
 
 
 if __name__ == "__main__":

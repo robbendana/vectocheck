@@ -14,7 +14,7 @@ A module is valid only if the entire file parses under the grammar (lexer, then 
 Every valid module $M = (C, T, F)$ satisfies:
 1. **No iteration constructs.** The grammar has none, and the words `while`, `for`, `loop`, `goto`, `eval`, `exec` are rejected by the lexer (`E_TURING_LOOP_FORBIDDEN`).
 2. **Acyclic call graph.** $G = (F, E)$ with $(u, v) \in E$ iff a call to $v$ appears in the body of $u$. Because callees are syntactically restricted to module functions, declared capabilities, constructors and builtins (grammar rule 4), and functions and capabilities are never values (rule 5), $E$ is exactly the set of calls that can happen. $G$ must have no cycle (`E_DIRECT_RECURSION_FORBIDDEN`, `E_MUTUAL_RECURSION_FORBIDDEN`). Contracts and refinements cannot add edges (rule 8).
-3. **Bounded call tree.** Acyclic is not the same as small: 14 functions that each call the next twice make $2^{13}$ calls. Let $w(f) = \sum_{\text{call sites in } f} (1 + w(\text{callee}))$, with $w = 0$ for capabilities, counting every syntactic call site. The verifier requires $w(f) \le 4096$ for all $f$ (`E_CALL_TREE_TOO_LARGE`).
+3. **Bounded call tree.** Acyclic is not the same as small: 14 functions that each call the next twice make $2^{14} - 1$ calls. Let $w(f) = 1 + |\text{cap call sites in } f| + \sum_{\text{fn call sites } (g, k) \text{ in } f} 1024^k \cdot w(g)$ (so $w(\text{leaf}) = 1$, and equivalently $w(\text{cap}) = 1$ with $1024^k$ weight inside $k$ nested list ops), counting every syntactic call site. The verifier requires $w(f) \le 4096$ for all $f$ (`E_CALL_TREE_TOO_LARGE`).
 4. **Bounded iteration (v0.4).** `map`, `filter`, `all` and `any` iterate over a list value, and a list holds at most 1,024 items. They are special forms, not functions: the `x => body` part is grammar, never a value, so the language stays first-order. A body may not call a capability or an effectful function (`E_EFFECT_IN_LIST_OP`) or use `?` (`E_TRY_IN_LIST_OP`), so effects still happen only at syntactic call sites the effect analysis sees. A pure function called inside $k$ nested bodies counts $1024^k$ times in $w(f)$, so the call-tree bound of item 3 still holds for every possible input.
 5. **Bounded syntax.** Source is at most 262,144 bytes, at most 64 functions, nesting depth at most 64 (`E_NESTING_TOO_DEEP`), integer literals within Int32.
 
@@ -41,8 +41,8 @@ The host drives at most `StepBudget` ($\le 20$) transitions per episode.
 
 The canonical contract's postconditions on `Ok(next)` are: `next.step == state.step + 1`, `next.max_steps == state.max_steps`, `next.allowed_tools == state.allowed_tools`, `next.goal == state.goal`.
 
-## 6. Dynamic typing at the boundary
-v0.3 does not type-check expressions statically. Instead every value is checked against its declared type where it crosses a boundary: function arguments and results, capability arguments and results, record construction and `with` updates. `Bool` is never accepted as `Int32`. Arithmetic is checked Int32. Any mismatch, overflow, missing field or host exception becomes `Err("RuntimeFault: …")` or `Err("Host…(cap): …")`. Static expression typing is future work; its absence costs earlier error reporting, not safety.
+## 6. Static expression typing & runtime refinement/boundary enforcement
+Every expression, statement, pattern, refinement predicate, and `requires`/`ensures` clause is statically type-checked by the verifier (`E_TYPE_MISMATCH`, `E_NOT_A_RECORD`, `E_UNKNOWN_FIELD`, and `Ty` depth bound `E_NESTING_TOO_DEEP`). Refinement types erase to their underlying primitive (`Int32`, `Bool`, `String`, `Unit`) for static expression typing, while `Record` and `Union` types are checked nominally; polymorphic constructors/literals (`[]`, `None`, `Ok`, `Err`) propagate `Any` via symmetric type joining. At run time, values are additionally enforced against refinement predicates and declared types at every boundary: function entry arguments and return values, capability arguments and results, `RecordLit` construction, and `with` updates. `Bool` is never accepted as `Int32`. Arithmetic is checked Int32. Any runtime refinement/boundary mismatch, overflow, or host exception becomes `Err("RuntimeFault: …")` or `Err("Host…(cap): …")`.
 
 ## 7. Fail-closed auditing
 - **No dropped results** (`E_DISCARDED_RESULT`): a call whose result is not bound, returned or matched must be followed by `?`. In v0.2 `audit.log(event)` without `?` verified and silently ignored a failed audit write.
@@ -53,5 +53,5 @@ v0.3 does not type-check expressions statically. Instead every value is checked 
 ## 8. What v0.3 does not claim
 - It does not make the model's choices good. It bounds what any choice can do.
 - It does not sandbox the host. Capability implementations (vault, network client, approval prompt) are ordinary Python and are part of the trusted base.
-- The Rust crate verifies; it does not execute. Only the Python runtime interprets contracts.
+- Both the Python interpreter (`runtimes/python/vectocheck_runtime/lang/interpreter.py`) and the Rust interpreter (`verifiers/rust/src/runtime.rs`, also compiled to WebAssembly and `ctypes`) execute verified contracts with identical semantics and fuel metering.
 - Approval is whatever the host's `approve.mutation` implements. The bundled dashboard asks once per run, not once per write.

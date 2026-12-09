@@ -1,4 +1,4 @@
-//! Zero-dependency Rust static verifier for VectoCheck (`.air`) v0.4.
+//! Zero-dependency Rust static verifier for VectoCheck (`.air`) v0.6.
 //!
 //! This is a line-for-line port of the Python front end in `verifiers/python/vectocheck_py`
 //! (`lexer.py`, `parser.py`, `checker.py`). It parses the source with a real lexer and a
@@ -20,6 +20,7 @@ pub const MAX_AST_FUNCTIONS: usize = MAX_FUNCTIONS;
 pub const MAX_CALL_TREE: u64 = 4_096;
 /// Runtime list cap; a call inside a map/filter/all/any body counts this many times.
 pub const MAX_LIST_LEN: u64 = 1_024;
+pub const MAX_TY_DEPTH: usize = 64;
 const INT32_MAX: u64 = 2_147_483_647;
 
 const FORBIDDEN_KEYWORDS: [&str; 6] = ["while", "for", "loop", "goto", "eval", "exec"];
@@ -408,7 +409,7 @@ impl Expr {
 #[derive(Debug)]
 enum Pattern {
     Wild,
-    Lit(LitVal),
+    Lit { value: LitVal, line: usize },
     Bind { name: String, line: usize },
     Ctor { name: String, args: Vec<Pattern>, line: usize },
 }
@@ -867,11 +868,12 @@ impl Parser {
         let kind = self.tok().kind;
         if kind == Kind::Int || kind == Kind::Str {
             let t = self.next();
-            return Ok(Pattern::Lit(lit_of(&t)));
+            let line = t.line;
+            return Ok(Pattern::Lit { value: lit_of(&t), line });
         }
         if self.at("true") || self.at("false") {
             let t = self.next();
-            return Ok(Pattern::Lit(LitVal::Bool(t.text == "true")));
+            return Ok(Pattern::Lit { value: LitVal::Bool(t.text == "true"), line: t.line });
         }
         let name = self.ident()?;
         if name.text == "_" {
@@ -1176,8 +1178,22 @@ fn is_const_name(name: &str) -> bool {
     is_upper(name) && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
+fn is_const_type(t: &TypeRef) -> bool {
+    let name = t.name.as_str();
+    if matches!(name, "Int32" | "Bool" | "String") && t.args.is_empty() {
+        return true;
+    }
+    if name == "List" && t.args.len() == 1 {
+        return is_const_type(&t.args[0]);
+    }
+    false
+}
+
 /// True when `e` is a literal of type `t`. Recursion depth is bounded by the parser's nesting budget.
 fn const_fits(e: &Expr, t: &TypeRef) -> bool {
+    if !is_const_type(t) {
+        return false;
+    }
     let name = t.name.as_str();
     if name == "Int32" && t.args.is_empty() {
         let inner = match e {
@@ -1271,6 +1287,8 @@ impl<'a> Checker<'a> {
             || name == "self"
             || name == "result"
             || name == "_"
+            || name == "Record"
+            || name == "Union"
     }
 
     fn ctor_arity(&self, name: &str) -> Option<usize> {
@@ -1290,6 +1308,10 @@ impl<'a> Checker<'a> {
             if !cap.name.contains('.') {
                 return fail("E_INVALID_CAP_NAME", format!("Capability '{}' must be namespaced", cap.name), cap.line);
             }
+            let ns = root_of(&cap.name);
+            if Self::is_reserved(ns) {
+                return fail("E_NAME_SHADOWING", format!("Capability namespace '{}' shadows a reserved name", ns), cap.line);
+            }
             if cap.ret.name != "Result" {
                 return fail("E_UNSAFE_CAP_RETURN", format!("Capability '{}' must return Result[T, E]", cap.name), cap.line);
             }
@@ -1298,6 +1320,7 @@ impl<'a> Checker<'a> {
             }
             self.check_type_ref(&cap.ret)?;
         }
+        // Pass 1: validate type names, record/union definitions, and refinement bases before predicates.
         for td in &m.types {
             let tname = td.name.as_str();
             if !is_upper(tname) {
@@ -1318,6 +1341,13 @@ impl<'a> Checker<'a> {
                         if !is_upper(vname) {
                             return fail("E_MALFORMED_TYPE", format!("Constructor '{}' must start uppercase", vname), td.line);
                         }
+                        if Self::is_reserved(vname) || self.cap_ns.contains(vname.as_str()) {
+                            return fail(
+                                "E_NAME_SHADOWING",
+                                format!("Constructor '{}' shadows a reserved or capability name", vname),
+                                td.line,
+                            );
+                        }
                         for t in vargs {
                             self.check_type_ref(t)?;
                         }
@@ -1333,19 +1363,24 @@ impl<'a> Checker<'a> {
                         self.check_type_ref(ftype)?;
                     }
                 }
-                TypeDef::Refinement { base, predicate } => {
+                TypeDef::Refinement { base, .. } => {
                     if !PRIMS.contains(&base.name.as_str()) || !base.args.is_empty() {
                         return fail("E_MALFORMED_TYPE", format!("Refinement '{}' must refine a primitive", tname), td.line);
                     }
-                    let mut scope = Scope::new();
-                    scope.insert("self".to_string());
-                    let wher = format!("refinement '{}'", tname);
-                    self.expr(predicate, &scope, None, &wher)?;
                 }
             }
         }
         for k in &m.consts {
             self.check_const(k)?;
+        }
+        // Pass 2: validate refinement predicates after all constructors and constants are registered.
+        for td in &m.types {
+            if let TypeDef::Refinement { predicate, .. } = &td.definition {
+                let mut scope = Scope::new();
+                scope.insert("self".to_string());
+                let wher = format!("refinement '{}'", td.name);
+                self.expr(predicate, &scope, None, &wher)?;
+            }
         }
         for f in &m.functions {
             let fname = f.name.as_str();
@@ -1564,7 +1599,7 @@ impl<'a> Checker<'a> {
 
     fn pattern(&self, p: &Pattern, scope: &Scope) -> Res<Scope> {
         match p {
-            Pattern::Wild | Pattern::Lit(_) => Ok(Scope::new()),
+            Pattern::Wild | Pattern::Lit { .. } => Ok(Scope::new()),
             Pattern::Bind { name, line } => {
                 self.check_local_name(name, *line)?;
                 if scope.contains(name) {
@@ -1922,6 +1957,841 @@ impl<'a> Checker<'a> {
         order.push(u.to_string());
         Ok(())
     }
+
+    // ------------------------------------------------------------ static expression types
+    fn resolve(&self, t: &TypeRef) -> Res<Ty> {
+        match t.name.as_str() {
+            "Int32" => Ok(Ty::Int32),
+            "Bool" => Ok(Ty::Bool),
+            "String" => Ok(Ty::String),
+            "Unit" => Ok(Ty::Unit),
+            "Json" => Ok(Ty::Json),
+            "List" => check_ty_depth(Ty::List(Box::new(self.resolve(&t.args[0])?)), t.line),
+            "Option" => check_ty_depth(Ty::Option(Box::new(self.resolve(&t.args[0])?)), t.line),
+            "Map" => check_ty_depth(
+                Ty::Map(Box::new(self.resolve(&t.args[0])?), Box::new(self.resolve(&t.args[1])?)),
+                t.line,
+            ),
+            "Result" => check_ty_depth(
+                Ty::Result(Box::new(self.resolve(&t.args[0])?), Box::new(self.resolve(&t.args[1])?)),
+                t.line,
+            ),
+            other => {
+                let td = self.m.types.iter().find(|td| td.name == other).unwrap();
+                match &td.definition {
+                    TypeDef::Refinement { base, .. } => self.resolve(base),
+                    TypeDef::Record(_) | TypeDef::Union(_) => Ok(Ty::Named(other.to_string())),
+                }
+            }
+        }
+    }
+
+    fn check_types(&self) -> Res<()> {
+        for td in &self.m.types {
+            if let TypeDef::Refinement { base, predicate } = &td.definition {
+                let mut env = TypeEnv::new();
+                env.insert("self".to_string(), self.resolve(base)?);
+                let pt = self.ty_expr(predicate, &env, None)?;
+                if !fits(&pt, &Ty::Bool, predicate.line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("Refinement predicate for '{}' must be Bool, got {}", td.name, pt),
+                        predicate.line(),
+                    );
+                }
+            }
+        }
+        for f in &self.m.functions {
+            let ret_ty = self.resolve(&f.ret)?;
+            let fn_err = match &ret_ty {
+                Ty::Result(_, err) => err.as_ref().clone(),
+                _ => return fail("E_INTERNAL", "fn return type is not Result", f.line),
+            };
+            let mut params_env = TypeEnv::new();
+            for p in &f.params {
+                params_env.insert(p.name.clone(), self.resolve(&p.ty)?);
+            }
+            for r in &f.requires {
+                let rt = self.ty_expr(r, &params_env, None)?;
+                if !fits(&rt, &Ty::Bool, r.line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("requires of '{}' must be Bool, got {}", f.name, rt),
+                        r.line(),
+                    );
+                }
+            }
+            let mut post_env = params_env.clone();
+            post_env.insert("result".to_string(), ret_ty.clone());
+            for e in &f.ensures {
+                let et = self.ty_expr(e, &post_env, None)?;
+                if !fits(&et, &Ty::Bool, e.line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("ensures of '{}' must be Bool, got {}", f.name, et),
+                        e.line(),
+                    );
+                }
+            }
+            self.ty_block(&f.body, &params_env, &ret_ty, &fn_err)?;
+        }
+        Ok(())
+    }
+
+    fn ty_block(&self, b: &Block, env: &TypeEnv, ret_ty: &Ty, fn_err: &Ty) -> Res<()> {
+        let mut local = env.clone();
+        for s in &b.stmts {
+            self.ty_stmt(s, &mut local, ret_ty, fn_err)?;
+        }
+        Ok(())
+    }
+
+    fn ty_stmt(&self, s: &Stmt, env: &mut TypeEnv, ret_ty: &Ty, fn_err: &Ty) -> Res<()> {
+        match s {
+            Stmt::Let { name, value, .. } => {
+                let vt = self.ty_expr(value, env, Some(fn_err))?;
+                env.insert(name.clone(), vt);
+                Ok(())
+            }
+            Stmt::Return { value, line } => {
+                let vt = self.ty_expr(value, env, Some(fn_err))?;
+                if !fits(&vt, ret_ty, *line)? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("Return value has type {}, expected {}", vt, ret_ty),
+                        *line,
+                    );
+                }
+                Ok(())
+            }
+            Stmt::If { cond, then, orelse, .. } => {
+                let ct = self.ty_expr(cond, env, Some(fn_err))?;
+                if !fits(&ct, &Ty::Bool, cond.line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("`if` condition must be Bool, got {}", ct),
+                        cond.line(),
+                    );
+                }
+                self.ty_block(then, env, ret_ty, fn_err)?;
+                if let Some(b) = orelse {
+                    self.ty_block(b, env, ret_ty, fn_err)?;
+                }
+                Ok(())
+            }
+            Stmt::Match(m) => {
+                let scrut_t = self.ty_expr(&m.scrutinee, env, Some(fn_err))?;
+                for arm in &m.arms {
+                    let mut arm_env = env.clone();
+                    self.ty_pattern(&arm.pattern, &scrut_t, &mut arm_env)?;
+                    match &arm.body {
+                        ArmBody::Block(b) => self.ty_block(b, &arm_env, ret_ty, fn_err)?,
+                        ArmBody::Expr(e) => {
+                            self.ty_expr(e, &arm_env, Some(fn_err))?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Stmt::Expr { expr, .. } => {
+                self.ty_expr(expr, env, Some(fn_err))?;
+                Ok(())
+            }
+        }
+    }
+
+    fn ty_pattern(&self, p: &Pattern, expected: &Ty, bindings: &mut TypeEnv) -> Res<()> {
+        match p {
+            Pattern::Wild => Ok(()),
+            Pattern::Bind { name, .. } => {
+                bindings.insert(name.clone(), expected.clone());
+                Ok(())
+            }
+            Pattern::Lit { value, line } => {
+                let lit_t = match value {
+                    LitVal::Bool(_) => Ty::Bool,
+                    LitVal::Int(_) => Ty::Int32,
+                    LitVal::Str(_) => Ty::String,
+                    LitVal::Unit => Ty::Unit,
+                };
+                if !fits(&lit_t, expected, *line)? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("Literal pattern of type {} does not match {}", lit_t, expected),
+                        *line,
+                    );
+                }
+                Ok(())
+            }
+            Pattern::Ctor { name, args, line } => match name.as_str() {
+                "Ok" => {
+                    let ok_t = match expected {
+                        Ty::Result(ok, _) => ok.as_ref().clone(),
+                        Ty::Any => Ty::Any,
+                        _ => return fail("E_TYPE_MISMATCH", format!("Pattern 'Ok' does not match {}", expected), *line),
+                    };
+                    self.ty_pattern(&args[0], &ok_t, bindings)
+                }
+                "Err" => {
+                    let err_t = match expected {
+                        Ty::Result(_, err) => err.as_ref().clone(),
+                        Ty::Any => Ty::Any,
+                        _ => return fail("E_TYPE_MISMATCH", format!("Pattern 'Err' does not match {}", expected), *line),
+                    };
+                    self.ty_pattern(&args[0], &err_t, bindings)
+                }
+                "Some" => {
+                    let el_t = match expected {
+                        Ty::Option(el) => el.as_ref().clone(),
+                        Ty::Any => Ty::Any,
+                        _ => return fail("E_TYPE_MISMATCH", format!("Pattern 'Some' does not match {}", expected), *line),
+                    };
+                    self.ty_pattern(&args[0], &el_t, bindings)
+                }
+                "None" => {
+                    if !matches!(expected, Ty::Option(_) | Ty::Any) {
+                        return fail("E_TYPE_MISMATCH", format!("Pattern 'None' does not match {}", expected), *line);
+                    }
+                    Ok(())
+                }
+                "JNull" | "JBool" | "JInt" | "JNum" | "JStr" | "JList" | "JObj" => {
+                    if !matches!(expected, Ty::Json | Ty::Any) {
+                        return fail("E_TYPE_MISMATCH", format!("Pattern '{}' does not match {}", name, expected), *line);
+                    }
+                    let payload_t = match name.as_str() {
+                        "JNull" => return Ok(()),
+                        "JBool" => Ty::Bool,
+                        "JInt" => Ty::Int32,
+                        "JNum" | "JStr" => Ty::String,
+                        "JList" => Ty::List(Box::new(Ty::Json)),
+                        "JObj" => Ty::Map(Box::new(Ty::String), Box::new(Ty::Json)),
+                        _ => unreachable!(),
+                    };
+                    self.ty_pattern(&args[0], &payload_t, bindings)
+                }
+                other => {
+                    let (union_name, _) = &self.ctors[other];
+                    let union_ty = Ty::Named(union_name.clone());
+                    if !fits(&union_ty, expected, *line)? {
+                        return fail(
+                            "E_TYPE_MISMATCH",
+                            format!("Pattern '{}' of union '{}' does not match {}", other, union_name, expected),
+                            *line,
+                        );
+                    }
+                    let td = self.m.types.iter().find(|t| t.name == *union_name).unwrap();
+                    let variants = match &td.definition {
+                        TypeDef::Union(vs) => vs,
+                        _ => unreachable!(),
+                    };
+                    let vargs = &variants.iter().find(|(vn, _)| vn == other).unwrap().1;
+                    for (arg_pat, arg_tref) in args.iter().zip(vargs.iter()) {
+                        let resolved = self.resolve(arg_tref)?;
+                        self.ty_pattern(arg_pat, &resolved, bindings)?;
+                    }
+                    Ok(())
+                }
+            },
+        }
+    }
+
+    fn record_fields(&self, t: &Ty, ctx: &str, line: usize) -> Res<BTreeMap<String, Ty>> {
+        let name = match t {
+            Ty::Named(n) => n,
+            _ => return fail("E_NOT_A_RECORD", format!("{} requires a Record type, got {}", ctx, t), line),
+        };
+        let td = match self.m.types.iter().find(|td| td.name == *name) {
+            Some(td) => td,
+            None => return fail("E_NOT_A_RECORD", format!("'{}' is not a Record type", name), line),
+        };
+        let fields = match &td.definition {
+            TypeDef::Record(fs) => fs,
+            _ => return fail("E_NOT_A_RECORD", format!("'{}' is not a Record type", name), line),
+        };
+        let mut out = BTreeMap::new();
+        for (fname, ftype) in fields {
+            out.insert(fname.clone(), self.resolve(ftype)?);
+        }
+        Ok(out)
+    }
+
+    fn ty_expr(&self, e: &Expr, env: &TypeEnv, fn_err: Option<&Ty>) -> Res<Ty> {
+        match e {
+            Expr::Lit { value, .. } => Ok(match value {
+                LitVal::Bool(_) => Ty::Bool,
+                LitVal::Int(_) => Ty::Int32,
+                LitVal::Str(_) => Ty::String,
+                LitVal::Unit => Ty::Unit,
+            }),
+            Expr::Name { ident, .. } => {
+                if let Some(t) = env.get(ident.as_str()) {
+                    return Ok(t.clone());
+                }
+                if let Some(k) = self.m.consts.iter().find(|k| k.name == *ident) {
+                    return self.resolve(&k.ty);
+                }
+                if ident == "None" {
+                    return Ok(Ty::Option(Box::new(Ty::Any)));
+                }
+                if ident == "JNull" {
+                    return Ok(Ty::Json);
+                }
+                Ok(Ty::Named(self.ctors[ident.as_str()].0.clone()))
+            }
+            Expr::Field { obj, name, line } => {
+                if let Some(path) = dotted(e) {
+                    if self.cap_ns.contains(root_of(&path)) {
+                        return fail(
+                            "E_HIGHER_ORDER_ALIAS_FORBIDDEN",
+                            format!("Capability path '{}' used as a value", path),
+                            *line,
+                        );
+                    }
+                }
+                let obj_t = self.ty_expr(obj, env, fn_err)?;
+                let fields = self.record_fields(&obj_t, &format!("Field access '.{}'", name), *line)?;
+                match fields.get(name.as_str()) {
+                    Some(t) => Ok(t.clone()),
+                    None => fail("E_UNKNOWN_FIELD", format!("Record '{}' has no field '{}'", obj_t, name), *line),
+                }
+            }
+            Expr::With { obj, updates, line } => {
+                let obj_t = self.ty_expr(obj, env, fn_err)?;
+                let fields = self.record_fields(&obj_t, "`with`", *line)?;
+                let mut seen: BTreeSet<&str> = BTreeSet::new();
+                for (fname, v) in updates {
+                    if !seen.insert(fname.as_str()) {
+                        return fail("E_DUPLICATE_FIELD", format!("Field '{}' updated twice", fname), *line);
+                    }
+                    let fty = match fields.get(fname.as_str()) {
+                        Some(t) => t,
+                        None => return fail("E_UNKNOWN_FIELD", format!("Record '{}' has no field '{}'", obj_t, fname), *line),
+                    };
+                    let vt = self.ty_expr(v, env, fn_err)?;
+                    if !fits(&vt, fty, v.line())? {
+                        return fail(
+                            "E_TYPE_MISMATCH",
+                            format!("Field '{}' of '{}' expects {}, got {}", fname, obj_t, fty, vt),
+                            v.line(),
+                        );
+                    }
+                }
+                Ok(obj_t)
+            }
+            Expr::RecordLit { type_name, fields, .. } => {
+                let td = self.m.types.iter().find(|t| t.name == *type_name).unwrap();
+                let decl_fields = match &td.definition {
+                    TypeDef::Record(fs) => fs,
+                    _ => unreachable!(),
+                };
+                let mut field_map = BTreeMap::new();
+                for (fname, ftype) in decl_fields {
+                    field_map.insert(fname.as_str(), self.resolve(ftype)?);
+                }
+                for (fname, v) in fields {
+                    let vt = self.ty_expr(v, env, fn_err)?;
+                    let fty = &field_map[fname.as_str()];
+                    if !fits(&vt, fty, v.line())? {
+                        return fail(
+                            "E_TYPE_MISMATCH",
+                            format!("Field '{}' of '{}' expects {}, got {}", fname, type_name, fty, vt),
+                            v.line(),
+                        );
+                    }
+                }
+                Ok(Ty::Named(type_name.clone()))
+            }
+            Expr::Try { expr, line } => {
+                let inner_t = self.ty_expr(expr, env, fn_err)?;
+                match inner_t {
+                    Ty::Result(ok_t, err_t) => {
+                        if let Some(ferr) = fn_err {
+                            if !fits(&err_t, ferr, *line)? {
+                                return fail(
+                                    "E_TYPE_MISMATCH",
+                                    format!("`?` error type {} does not match enclosing error type {}", err_t, ferr),
+                                    *line,
+                                );
+                            }
+                        }
+                        Ok(*ok_t)
+                    }
+                    Ty::Any => Ok(Ty::Any),
+                    other => fail("E_TYPE_MISMATCH", format!("`?` requires Result[T, E], got {}", other), *line),
+                }
+            }
+            Expr::Unary { op, operand, line } => {
+                let ot = self.ty_expr(operand, env, fn_err)?;
+                if *op == "not" {
+                    if !fits(&ot, &Ty::Bool, *line)? {
+                        return fail("E_TYPE_MISMATCH", format!("`not` requires Bool, got {}", ot), *line);
+                    }
+                    Ok(Ty::Bool)
+                } else {
+                    if !fits(&ot, &Ty::Int32, *line)? {
+                        return fail("E_TYPE_MISMATCH", format!("Unary `-` requires Int32, got {}", ot), *line);
+                    }
+                    Ok(Ty::Int32)
+                }
+            }
+            Expr::Binary { op, left, right, line } => {
+                let lt = self.ty_expr(left, env, fn_err)?;
+                let rt = self.ty_expr(right, env, fn_err)?;
+                match *op {
+                    "and" | "or" => {
+                        if !fits(&lt, &Ty::Bool, *line)? || !fits(&rt, &Ty::Bool, *line)? {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("Operator '{}' requires Bool operands, got {} and {}", op, lt, rt),
+                                *line,
+                            );
+                        }
+                        Ok(Ty::Bool)
+                    }
+                    "+" | "-" | "*" => {
+                        if !fits(&lt, &Ty::Int32, *line)? || !fits(&rt, &Ty::Int32, *line)? {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("Operator '{}' requires Int32 operands, got {} and {}", op, lt, rt),
+                                *line,
+                            );
+                        }
+                        Ok(Ty::Int32)
+                    }
+                    "<" | "<=" | ">" | ">=" => {
+                        if !fits(&lt, &Ty::Int32, *line)? || !fits(&rt, &Ty::Int32, *line)? {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("Operator '{}' requires Int32 operands, got {} and {}", op, lt, rt),
+                                *line,
+                            );
+                        }
+                        Ok(Ty::Bool)
+                    }
+                    _ => {
+                        if !fits(&lt, &rt, *line)? {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("Operator '{}' cannot compare {} and {}", op, lt, rt),
+                                *line,
+                            );
+                        }
+                        Ok(Ty::Bool)
+                    }
+                }
+            }
+            Expr::ListLit { items, line } => {
+                let mut elem_t = Ty::Any;
+                for it in items {
+                    let it_t = self.ty_expr(it, env, fn_err)?;
+                    elem_t = match join_ty(&elem_t, &it_t, it.line())? {
+                        Some(t) => t,
+                        None => {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("List element has type {}, incompatible with {}", it_t, elem_t),
+                                it.line(),
+                            )
+                        }
+                    };
+                }
+                check_ty_depth(Ty::List(Box::new(elem_t)), *line)
+            }
+            Expr::ListOp { op, seq, var, body, line } => {
+                let seq_t = self.ty_expr(seq, env, fn_err)?;
+                let el_t = match seq_t {
+                    Ty::List(el) => *el,
+                    Ty::Any => Ty::Any,
+                    other => return fail("E_TYPE_MISMATCH", format!("'{}' requires a List, got {}", op, other), *line),
+                };
+                let mut body_env = env.clone();
+                body_env.insert(var.clone(), el_t.clone());
+                let bt = self.ty_expr(body, &body_env, fn_err)?;
+                if op == "map" {
+                    return check_ty_depth(Ty::List(Box::new(bt)), *line);
+                }
+                if !fits(&bt, &Ty::Bool, *line)? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("'{}' predicate must return Bool, got {}", op, bt),
+                        *line,
+                    );
+                }
+                if op == "filter" {
+                    return check_ty_depth(Ty::List(Box::new(el_t)), *line);
+                }
+                Ok(Ty::Bool)
+            }
+            Expr::Match(m) => {
+                let scrut_t = self.ty_expr(&m.scrutinee, env, fn_err)?;
+                let mut out_t = Ty::Any;
+                for arm in &m.arms {
+                    let mut arm_env = env.clone();
+                    self.ty_pattern(&arm.pattern, &scrut_t, &mut arm_env)?;
+                    let body_expr = match &arm.body {
+                        ArmBody::Expr(be) => be,
+                        ArmBody::Block(_) => return fail("E_INTERNAL", "block arm in expression match", m.line),
+                    };
+                    let bt = self.ty_expr(body_expr, &arm_env, fn_err)?;
+                    out_t = match join_ty(&out_t, &bt, body_expr.line())? {
+                        Some(t) => t,
+                        None => {
+                            return fail(
+                                "E_TYPE_MISMATCH",
+                                format!("Match arm has type {}, incompatible with {}", bt, out_t),
+                                body_expr.line(),
+                            )
+                        }
+                    };
+                }
+                Ok(out_t)
+            }
+            Expr::Call { callee, args, line } => self.ty_call(callee, args, *line, env, fn_err),
+        }
+    }
+
+    fn ty_call(&self, callee: &Expr, args: &[Expr], line: usize, env: &TypeEnv, fn_err: Option<&Ty>) -> Res<Ty> {
+        let mut arg_ts = Vec::with_capacity(args.len());
+        for a in args {
+            arg_ts.push(self.ty_expr(a, env, fn_err)?);
+        }
+        if let Expr::Name { ident, .. } = callee {
+            let n = ident.as_str();
+            if let Some(&idx) = self.fn_index.get(n) {
+                let fn_decl = &self.m.functions[idx];
+                for (i, (at, p)) in arg_ts.iter().zip(fn_decl.params.iter()).enumerate() {
+                    let pt = self.resolve(&p.ty)?;
+                    if !fits(at, &pt, args[i].line())? {
+                        return fail(
+                            "E_TYPE_MISMATCH",
+                            format!("Argument {} of '{}' expects {}, got {}", i + 1, n, pt, at),
+                            args[i].line(),
+                        );
+                    }
+                }
+                return self.resolve(&fn_decl.ret);
+            }
+            if builtin_arity(n).is_some() {
+                return self.ty_builtin(n, &arg_ts, args, line);
+            }
+            return self.ty_ctor_call(n, &arg_ts, args, line);
+        }
+        let path = dotted(callee).unwrap();
+        let cap_decl = self.m.caps.iter().find(|c| c.name == path).unwrap();
+        for (i, (at, pt_ref)) in arg_ts.iter().zip(cap_decl.params.iter()).enumerate() {
+            let pt = self.resolve(pt_ref)?;
+            if !fits(at, &pt, args[i].line())? {
+                return fail(
+                    "E_TYPE_MISMATCH",
+                    format!("Argument {} of capability '{}' expects {}, got {}", i + 1, path, pt, at),
+                    args[i].line(),
+                );
+            }
+        }
+        self.resolve(&cap_decl.ret)
+    }
+
+    fn ty_builtin(&self, n: &str, arg_ts: &[Ty], args: &[Expr], line: usize) -> Res<Ty> {
+        if let Some((param_tys, ret_ty)) = mono_builtin_sig(n) {
+            for (i, (at, pt)) in arg_ts.iter().zip(param_tys.iter()).enumerate() {
+                if !fits(at, pt, args[i].line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("Argument {} of '{}' expects {}, got {}", i + 1, n, pt, at),
+                        args[i].line(),
+                    );
+                }
+            }
+            return Ok(ret_ty);
+        }
+        match n {
+            "contains" => {
+                let (seq, x) = (&arg_ts[0], &arg_ts[1]);
+                match seq {
+                    Ty::String => {
+                        if !fits(x, &Ty::String, args[1].line())? {
+                            return fail("E_TYPE_MISMATCH", format!("contains(String, ...) expects String, got {}", x), args[1].line());
+                        }
+                        Ok(Ty::Bool)
+                    }
+                    Ty::List(el) => {
+                        if !fits(x, el, args[1].line())? {
+                            return fail("E_TYPE_MISMATCH", format!("contains({}, ...) expects {}, got {}", seq, el, x), args[1].line());
+                        }
+                        Ok(Ty::Bool)
+                    }
+                    Ty::Any => Ok(Ty::Bool),
+                    other => fail("E_TYPE_MISMATCH", format!("contains() expects String or List, got {}", other), args[0].line()),
+                }
+            }
+            "len" => match &arg_ts[0] {
+                Ty::String | Ty::List(_) | Ty::Map(_, _) | Ty::Any => Ok(Ty::Int32),
+                other => fail("E_TYPE_MISMATCH", format!("len() expects String, List or Map, got {}", other), args[0].line()),
+            },
+            "append" => {
+                let (seq, x) = (&arg_ts[0], &arg_ts[1]);
+                match seq {
+                    Ty::List(el) => {
+                        let joined = match join_ty(el, x, line)? {
+                            Some(t) => t,
+                            None => {
+                                return fail(
+                                    "E_TYPE_MISMATCH",
+                                    format!("append({}, ...) expects {}, got {}", seq, el, x),
+                                    args[1].line(),
+                                )
+                            }
+                        };
+                        check_ty_depth(Ty::List(Box::new(joined)), line)
+                    }
+                    Ty::Any => check_ty_depth(Ty::List(Box::new(x.clone())), line),
+                    other => fail("E_TYPE_MISMATCH", format!("append() expects List, got {}", other), args[0].line()),
+                }
+            }
+            "concat" => {
+                let (a, b) = (&arg_ts[0], &arg_ts[1]);
+                match a {
+                    Ty::String => {
+                        if !fits(b, &Ty::String, args[1].line())? {
+                            return fail("E_TYPE_MISMATCH", format!("concat(String, ...) expects String, got {}", b), args[1].line());
+                        }
+                        Ok(Ty::String)
+                    }
+                    Ty::List(el_a) => match b {
+                        Ty::List(el_b) => {
+                            let joined = match join_ty(el_a, el_b, line)? {
+                                Some(t) => t,
+                                None => {
+                                    return fail(
+                                        "E_TYPE_MISMATCH",
+                                        format!("concat({}, {}) element types differ", a, b),
+                                        args[1].line(),
+                                    )
+                                }
+                            };
+                            check_ty_depth(Ty::List(Box::new(joined)), line)
+                        }
+                        Ty::Any => Ok(a.clone()),
+                        _ => fail("E_TYPE_MISMATCH", format!("concat({}, ...) expects List, got {}", a, b), args[1].line()),
+                    },
+                    Ty::Any => match b {
+                        Ty::String | Ty::List(_) | Ty::Any => Ok(b.clone()),
+                        _ => fail("E_TYPE_MISMATCH", format!("concat() expects String or List, got {}", b), args[1].line()),
+                    },
+                    _ => fail("E_TYPE_MISMATCH", format!("concat() expects String or List, got {}", a), args[0].line()),
+                }
+            }
+            "take_last" => {
+                let (seq, k) = (&arg_ts[0], &arg_ts[1]);
+                if !matches!(seq, Ty::List(_) | Ty::Any) {
+                    return fail("E_TYPE_MISMATCH", format!("take_last() expects List, got {}", seq), args[0].line());
+                }
+                if !fits(k, &Ty::Int32, args[1].line())? {
+                    return fail("E_TYPE_MISMATCH", format!("take_last() count expects Int32, got {}", k), args[1].line());
+                }
+                if matches!(seq, Ty::List(_)) {
+                    Ok(seq.clone())
+                } else {
+                    Ok(Ty::List(Box::new(Ty::Any)))
+                }
+            }
+            "get_or" => {
+                let (mp, key, default) = (&arg_ts[0], &arg_ts[1], &arg_ts[2]);
+                match mp {
+                    Ty::Map(mk, mv) => {
+                        if !fits(key, mk, args[1].line())? {
+                            return fail("E_TYPE_MISMATCH", format!("get_or() key expects {}, got {}", mk, key), args[1].line());
+                        }
+                        match join_ty(mv, default, args[2].line())? {
+                            Some(t) => Ok(t),
+                            None => fail(
+                                "E_TYPE_MISMATCH",
+                                format!("get_or() default expects {}, got {}", mv, default),
+                                args[2].line(),
+                            ),
+                        }
+                    }
+                    Ty::Any => Ok(default.clone()),
+                    other => fail("E_TYPE_MISMATCH", format!("get_or() expects Map, got {}", other), args[0].line()),
+                }
+            }
+            "join" => {
+                let (seq, sep) = (&arg_ts[0], &arg_ts[1]);
+                let list_str = Ty::List(Box::new(Ty::String));
+                if !fits(seq, &list_str, args[0].line())? {
+                    return fail("E_TYPE_MISMATCH", format!("join() expects List[String], got {}", seq), args[0].line());
+                }
+                if !fits(sep, &Ty::String, args[1].line())? {
+                    return fail("E_TYPE_MISMATCH", format!("join() separator expects String, got {}", sep), args[1].line());
+                }
+                Ok(Ty::String)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn ty_ctor_call(&self, n: &str, arg_ts: &[Ty], args: &[Expr], line: usize) -> Res<Ty> {
+        match n {
+            "Ok" => check_ty_depth(Ty::Result(Box::new(arg_ts[0].clone()), Box::new(Ty::Any)), line),
+            "Err" => check_ty_depth(Ty::Result(Box::new(Ty::Any), Box::new(arg_ts[0].clone())), line),
+            "Some" => check_ty_depth(Ty::Option(Box::new(arg_ts[0].clone())), line),
+            "None" => Ok(Ty::Option(Box::new(Ty::Any))),
+            "JNull" => Ok(Ty::Json),
+            "JBool" | "JInt" | "JNum" | "JStr" | "JList" | "JObj" => {
+                let want = match n {
+                    "JBool" => Ty::Bool,
+                    "JInt" => Ty::Int32,
+                    "JNum" | "JStr" => Ty::String,
+                    "JList" => Ty::List(Box::new(Ty::Json)),
+                    "JObj" => Ty::Map(Box::new(Ty::String), Box::new(Ty::Json)),
+                    _ => unreachable!(),
+                };
+                if !fits(&arg_ts[0], &want, args[0].line())? {
+                    return fail(
+                        "E_TYPE_MISMATCH",
+                        format!("Constructor '{}' expects {}, got {}", n, want, arg_ts[0]),
+                        args[0].line(),
+                    );
+                }
+                Ok(Ty::Json)
+            }
+            other => {
+                let (union_name, _) = &self.ctors[other];
+                let td = self.m.types.iter().find(|t| t.name == *union_name).unwrap();
+                let variants = match &td.definition {
+                    TypeDef::Union(vs) => vs,
+                    _ => unreachable!(),
+                };
+                let vargs = &variants.iter().find(|(vn, _)| vn == other).unwrap().1;
+                for (i, (at, vt_ref)) in arg_ts.iter().zip(vargs.iter()).enumerate() {
+                    let vt = self.resolve(vt_ref)?;
+                    if !fits(at, &vt, args[i].line())? {
+                        return fail(
+                            "E_TYPE_MISMATCH",
+                            format!("Argument {} of constructor '{}' expects {}, got {}", i + 1, other, vt, at),
+                            args[i].line(),
+                        );
+                    }
+                }
+                Ok(Ty::Named(union_name.clone()))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Ty {
+    Int32,
+    Bool,
+    String,
+    Unit,
+    Json,
+    Named(String),
+    List(Box<Ty>),
+    Option(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
+    Any,
+}
+
+impl std::fmt::Display for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ty::Int32 => write!(f, "Int32"),
+            Ty::Bool => write!(f, "Bool"),
+            Ty::String => write!(f, "String"),
+            Ty::Unit => write!(f, "Unit"),
+            Ty::Json => write!(f, "Json"),
+            Ty::Named(n) => write!(f, "{}", n),
+            Ty::List(a) => write!(f, "List[{}]", a),
+            Ty::Option(a) => write!(f, "Option[{}]", a),
+            Ty::Map(k, v) => write!(f, "Map[{}, {}]", k, v),
+            Ty::Result(ok, err) => write!(f, "Result[{}, {}]", ok, err),
+            Ty::Any => write!(f, "Any"),
+        }
+    }
+}
+
+type TypeEnv = BTreeMap<String, Ty>;
+
+fn ty_depth(t: &Ty) -> usize {
+    match t {
+        Ty::Int32 | Ty::Bool | Ty::String | Ty::Unit | Ty::Json | Ty::Named(_) | Ty::Any => 0,
+        Ty::List(a) | Ty::Option(a) => 1 + ty_depth(a),
+        Ty::Map(a, b) | Ty::Result(a, b) => 1 + std::cmp::max(ty_depth(a), ty_depth(b)),
+    }
+}
+
+fn check_ty_depth(t: Ty, line: usize) -> Res<Ty> {
+    if ty_depth(&t) > MAX_TY_DEPTH {
+        return fail("E_NESTING_TOO_DEEP", format!("Type depth exceeds {}", MAX_TY_DEPTH), line);
+    }
+    Ok(t)
+}
+
+fn join_ty(a: &Ty, b: &Ty, line: usize) -> Res<Option<Ty>> {
+    match (a, b) {
+        (Ty::Any, _) => check_ty_depth(b.clone(), line).map(Some),
+        (_, Ty::Any) => check_ty_depth(a.clone(), line).map(Some),
+        (Ty::Int32, Ty::Int32) => Ok(Some(Ty::Int32)),
+        (Ty::Bool, Ty::Bool) => Ok(Some(Ty::Bool)),
+        (Ty::String, Ty::String) => Ok(Some(Ty::String)),
+        (Ty::Unit, Ty::Unit) => Ok(Some(Ty::Unit)),
+        (Ty::Json, Ty::Json) => Ok(Some(Ty::Json)),
+        (Ty::Named(x), Ty::Named(y)) if x == y => Ok(Some(Ty::Named(x.clone()))),
+        (Ty::List(x), Ty::List(y)) => match join_ty(x, y, line)? {
+            Some(inner) => check_ty_depth(Ty::List(Box::new(inner)), line).map(Some),
+            None => Ok(None),
+        },
+        (Ty::Option(x), Ty::Option(y)) => match join_ty(x, y, line)? {
+            Some(inner) => check_ty_depth(Ty::Option(Box::new(inner)), line).map(Some),
+            None => Ok(None),
+        },
+        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => match (join_ty(k1, k2, line)?, join_ty(v1, v2, line)?) {
+            (Some(k), Some(v)) => check_ty_depth(Ty::Map(Box::new(k), Box::new(v)), line).map(Some),
+            _ => Ok(None),
+        },
+        (Ty::Result(o1, e1), Ty::Result(o2, e2)) => match (join_ty(o1, o2, line)?, join_ty(e1, e2, line)?) {
+            (Some(o), Some(e)) => check_ty_depth(Ty::Result(Box::new(o), Box::new(e)), line).map(Some),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
+    }
+}
+
+fn fits(a: &Ty, b: &Ty, line: usize) -> Res<bool> {
+    Ok(join_ty(a, b, line)?.is_some())
+}
+
+fn mono_builtin_sig(name: &str) -> Option<(Vec<Ty>, Ty)> {
+    let opt_str = || Ty::Option(Box::new(Ty::String));
+    let opt_int = || Ty::Option(Box::new(Ty::Int32));
+    let opt_bool = || Ty::Option(Box::new(Ty::Bool));
+    let list_str = || Ty::List(Box::new(Ty::String));
+    let list_json = || Ty::List(Box::new(Ty::Json));
+    let res_int = || Ty::Result(Box::new(Ty::Int32), Box::new(Ty::String));
+    let res_json = || Ty::Result(Box::new(Ty::Json), Box::new(Ty::String));
+    match name {
+        "int_to_string" => Some((vec![Ty::Int32], Ty::String)),
+        "clip" => Some((vec![Ty::String, Ty::Int32], Ty::String)),
+        "sha256" | "lower" | "upper" | "trim" => Some((vec![Ty::String], Ty::String)),
+        "starts_with" | "ends_with" => Some((vec![Ty::String, Ty::String], Ty::Bool)),
+        "parse_int" => Some((vec![Ty::String], res_int())),
+        "div" | "mod" => Some((vec![Ty::Int32, Ty::Int32], res_int())),
+        "split" => Some((vec![Ty::String, Ty::String], list_str())),
+        "words" | "words_plain" => Some((vec![Ty::String], list_str())),
+        "index_of" => Some((vec![Ty::String, Ty::String], Ty::Int32)),
+        "replace" => Some((vec![Ty::String, Ty::String, Ty::String], Ty::String)),
+        "json_parse" => Some((vec![Ty::String], res_json())),
+        "json_get" | "json_path" => Some((vec![Ty::Json, Ty::String], Ty::Json)),
+        "json_at" => Some((vec![Ty::Json, Ty::Int32], Ty::Json)),
+        "json_str" => Some((vec![Ty::Json], opt_str())),
+        "json_int" => Some((vec![Ty::Json], opt_int())),
+        "json_bool" => Some((vec![Ty::Json], opt_bool())),
+        "json_list" => Some((vec![Ty::Json], list_json())),
+        "json_keys" => Some((vec![Ty::Json], list_str())),
+        _ => None,
+    }
 }
 
 /// Parses and checks an `.air` module. On failure the `code` is stable and identical to the
@@ -1947,6 +2817,7 @@ pub(crate) fn check_air_source(src: &str) -> Result<CheckedAir, VerificationFail
             checker.check_fn(f)?;
         }
         let order = checker.check_graph()?;
+        checker.check_types()?;
         (order, checker.ctors.keys().cloned().collect::<BTreeSet<String>>())
     };
     let mut capabilities: Vec<String> = module.caps.iter().map(|c| c.name.clone()).collect();

@@ -28,6 +28,7 @@ and the native shared library through ctypes (`"python3 -m vectocheck_engine.con
 """
 from __future__ import annotations
 import json
+import os
 import random
 import shlex
 import subprocess
@@ -241,7 +242,7 @@ class ProgGen:
         if t in ("Int32", "Small", "Bool", "String", "Name"):
             return self.lit(t)
         return {"List[Int32]": "[]", "List[String]": "[]", "Option[Int32]": "None", "Shape": "Dot",
-                "Result[Int32, String]": "Ok(0)", "Json": "JNull"}.get(t)
+                "Pt": 'Pt { a: 0, s: "" }', "Result[Int32, String]": "Ok(0)", "Json": "JNull"}.get(t)
 
     def lam(self, op: str, seq_t: str, body_t: str, env: dict[str, str], d: int) -> str:
         """A v0.4 list op. The body is pure (no caps, no `?`, no helper calls), as the checker requires."""
@@ -253,9 +254,9 @@ class ProgGen:
 
     def expr(self, t: str, env: dict[str, str], d: int, eff: bool, in_contract: bool = False) -> str:
         r = self.rng
-        if r.random() < 0.03 and d > 0:   # deliberately ill typed: exercises runtime fault texts
-            t = r.choice(TYPES)
         vs = self.vars_of(env, t)
+        if t == "Map[String, Int32]":
+            return r.choice(vs) if vs else "()"
         if d <= 0 or r.random() < 0.25:
             if vs and (d <= 0 or r.random() < 0.7):
                 return r.choice(vs)
@@ -264,8 +265,6 @@ class ProgGen:
                 return base
         if d <= 0:
             return "()"
-        if t == "Map[String, Int32]" and not vs:
-            t = "Int32"
         e = lambda tt: self.expr(tt, env, d - 1, eff, in_contract)
         if t in ("Int32", "Small"):
             opts = [
@@ -290,11 +289,12 @@ class ProgGen:
             ]
             if not in_contract:
                 opts += [lambda: f"(div({e('Int32')}, {e('Int32')}) ?)", lambda: f"(mod({e('Int32')}, {e('Int32')}) ?)",
-                         lambda: f"(parse_int({e('String')}) ?)", lambda: f"({self.call_helper(env, d, eff)} ?)"]
+                         lambda: f"(parse_int({e('String')}) ?)", lambda: f"({self.call_helper(env, d, eff, 'Int32')} ?)"]
                 if eff:
                     opts.append(lambda: f"(io.get({e('String')}) ?)")
             return r.choice(opts)()
         if t == "Bool":
+            cmp_types = [tt for tt in TYPES if tt != "Map[String, Int32]" or self.vars_of(env, tt)]
             opts = [
                 lambda: f"({e('Int32')} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {e('Int32')})",
                 lambda: f"({e('Bool')} {r.choice(['and', 'or'])} {e('Bool')})",
@@ -302,11 +302,13 @@ class ProgGen:
                 lambda: f"contains({e('List[Int32]')}, {e('Int32')})",
                 lambda: f"contains({e('String')}, {e('String')})",
                 lambda: f"{r.choice(['starts_with', 'ends_with'])}({e('String')}, {e('String')})",
-                lambda: (lambda tt: f"({e(tt)} {r.choice(['==', '!='])} {e(tt)})")(r.choice(TYPES)),
+                lambda: (lambda tt: f"({e(tt)} {r.choice(['==', '!='])} {e(tt)})")(r.choice(cmp_types)),
                 lambda: self.lam(r.choice(["all", "any"]), r.choice(["List[Int32]", "List[String]"]), "Bool", env, d),
                 lambda: f"match json_bool({e('Json')}) {{ Some(b{d}) => b{d}, None => {e('Bool')} }}",
                 lambda: (lambda vs2: f"({r.choice(vs2)} == {r.choice(vs2)})" if vs2 else "true")(
-                    self.vars_of(env, 'Pt') + self.vars_of(env, 'Map[String, Int32]')),
+                    self.vars_of(env, 'Pt')) if self.vars_of(env, 'Pt') else (
+                        lambda vs2: f"({r.choice(vs2)} == {r.choice(vs2)})" if vs2 else "true")(
+                    self.vars_of(env, 'Map[String, Int32]')),
             ]
             if eff and not in_contract:
                 opts.append(lambda: f"(io.ask({e('String')}, {e('Int32')}) ?)")
@@ -341,11 +343,9 @@ class ProgGen:
         if t == "Pt":
             if vs:
                 fld = r.choice(['a', 's'])
-                ft = ('Int32' if fld == 'a' else 'String') if r.random() < 0.85 else r.choice(['Int32', 'String'])
+                ft = 'Int32' if fld == 'a' else 'String'
                 return f"{r.choice(vs)} with {{ {fld}: {e(ft)} }}"
-            if r.random() < 0.9:
-                return f"Pt {{ a: {e('Int32')}, s: {e('String')} }}"
-            return "Dot"          # ill typed on purpose
+            return f"Pt {{ a: {e('Int32')}, s: {e('String')} }}"
         if t == "Shape":
             return r.choice([lambda: "Dot", lambda: f"Num({e('Int32')})", lambda: f"Pair({e('String')}, {e('Int32')})"])()
         if t == "Result[Int32, String]":
@@ -365,8 +365,10 @@ class ProgGen:
             return r.choice(opts)()
         return vs[0] if vs else "()"
 
-    def call_helper(self, env, d, eff) -> str:
-        cands = [f for f in self.fns if eff or not f[3]]
+    def call_helper(self, env, d, eff, want_t: str = "Int32") -> str:
+        def compat(rt: str) -> bool:
+            return rt == want_t or {rt, want_t} <= {"Int32", "Small"} or {rt, want_t} <= {"String", "Name"}
+        cands = [f for f in self.fns if (eff or not f[3]) and compat(f[2])]
         if not cands:
             return f"parse_int({self.expr('String', env, d - 1, eff)})"
         name, ptypes, _ret, _e = self.rng.choice(cands)
@@ -516,7 +518,7 @@ def make_cases(rng: random.Random, src: str, per_program: int) -> list[tuple[dic
 
 def run_rust(rust_bin: str, reqs: list[dict]) -> list[dict]:
     payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in reqs)
-    p = subprocess.run(shlex.split(rust_bin), input=payload.encode("utf-8"), capture_output=True, timeout=600)
+    p = subprocess.run(shlex.split(rust_bin, posix=os.name != "nt"), input=payload.encode("utf-8"), capture_output=True, timeout=600)
     if p.returncode != 0:
         raise RuntimeError(f"vectocheck-run exited {p.returncode}: {p.stderr.decode('utf-8', 'replace')[-2000:]}")
     lines = p.stdout.decode("utf-8").splitlines()

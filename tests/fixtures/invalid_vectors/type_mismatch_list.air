@@ -1,0 +1,10 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: mix incompatible element types inside a single list literal.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[List[Int32], String]
+  effects []
+{
+  let xs = [x, "bad"]
+  return Ok([1])
+}

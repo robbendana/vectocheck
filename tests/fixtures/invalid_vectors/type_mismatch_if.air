@@ -1,0 +1,12 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: use a non-Bool value as an `if` condition.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  if x {
+    return Ok(1)
+  }
+  return Ok(0)
+}

@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: update an undeclared field via `with` on a Record value.
+// EXPECTED: E_UNKNOWN_FIELD (both verifiers)
+type State = Record { step: Int32 }
+
+fn f(s: State) -> Result[State, String]
+  effects []
+{
+  return Ok(s with { approved: true })
+}

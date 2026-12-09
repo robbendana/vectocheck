@@ -227,11 +227,22 @@ fn function_count_ceiling() {
 
 #[test]
 fn v031_builtins_have_fixed_arity_and_reserved_names() {
-    let arity = [("lower", 1), ("upper", 1), ("trim", 1), ("starts_with", 2), ("ends_with", 2), ("parse_int", 1), ("div", 2), ("mod", 2)];
+    let valid_args: [(&str, &[&str]); 8] = [
+        ("lower", &["\"7\""]),
+        ("upper", &["\"7\""]),
+        ("trim", &["\"7\""]),
+        ("starts_with", &["\"7\"", "\"7\""]),
+        ("ends_with", &["\"7\"", "\"7\""]),
+        ("parse_int", &["\"7\""]),
+        ("div", &["7", "1"]),
+        ("mod", &["7", "1"]),
+    ];
     let len_fn = code_of(&format!("{}fn len(x: Int32) -> Result[Int32, String]\n effects []\n{{ return Ok(x) }}\n", HDR));
-    for (name, n) in arity {
-        let ok_args = vec!["\"7\""; n].join(", ");
-        let bad_args = vec!["\"7\""; n + 1].join(", ");
+    for (name, args) in valid_args {
+        let ok_args = args.join(", ");
+        let mut bad = args.to_vec();
+        bad.push("\"7\"");
+        let bad_args = bad.join(", ");
         assert_eq!(code_of(&format!("{}{}  let v = {}({})\n  return Ok(())\n}}", HDR, FN, name, ok_args)), "ACCEPTED", "{}", name);
         assert_eq!(code_of(&format!("{}{}  let v = {}({})\n  return Ok(())\n}}", HDR, FN, name, bad_args)), "E_ARITY_MISMATCH", "{}", name);
         assert_eq!(code_of(&format!("{}{}  let {} = 1\n  return Ok(())\n}}", HDR, FN, name)), "E_NAME_SHADOWING", "{}", name);
@@ -243,13 +254,26 @@ fn v031_builtins_have_fixed_arity_and_reserved_names() {
 
 #[test]
 fn v04_builtins_have_fixed_arity_and_reserved_names() {
-    let arity = [
-        ("split", 2), ("words", 1), ("index_of", 2), ("replace", 3), ("json_parse", 1), ("json_get", 2), ("json_at", 2),
-        ("json_path", 2), ("json_str", 1), ("json_int", 1), ("json_bool", 1), ("json_list", 1), ("json_keys", 1),
+    let valid_args: [(&str, &[&str]); 13] = [
+        ("split", &["\"7\"", "\"7\""]),
+        ("words", &["\"7\""]),
+        ("index_of", &["\"7\"", "\"7\""]),
+        ("replace", &["\"7\"", "\"7\"", "\"7\""]),
+        ("json_parse", &["\"7\""]),
+        ("json_get", &["JNull", "\"7\""]),
+        ("json_at", &["JNull", "0"]),
+        ("json_path", &["JNull", "\"7\""]),
+        ("json_str", &["JNull"]),
+        ("json_int", &["JNull"]),
+        ("json_bool", &["JNull"]),
+        ("json_list", &["JNull"]),
+        ("json_keys", &["JNull"]),
     ];
-    for (name, n) in arity {
-        let ok_args = vec!["\"7\""; n].join(", ");
-        let bad_args = vec!["\"7\""; n + 1].join(", ");
+    for (name, args) in valid_args {
+        let ok_args = args.join(", ");
+        let mut bad = args.to_vec();
+        bad.push("\"7\"");
+        let bad_args = bad.join(", ");
         assert_eq!(code_of(&format!("{}{}  let v = {}({})\n  return Ok(())\n}}", HDR, FN, name, ok_args)), "ACCEPTED", "{}", name);
         assert_eq!(code_of(&format!("{}{}  let v = {}({})\n  return Ok(())\n}}", HDR, FN, name, bad_args)), "E_ARITY_MISMATCH", "{}", name);
         assert_eq!(code_of(&format!("{}{}  let {} = 1\n  return Ok(())\n}}", HDR, FN, name)), "E_NAME_SHADOWING", "{}", name);
@@ -352,4 +376,69 @@ fn v041_constants() {
     );
     assert_eq!(code_of(&format!("{}{}  let w = words_plain(\"aB\")\n  return Ok(())\n}}", HDR, FN)), "ACCEPTED");
     assert_eq!(code_of(&format!("{}{}  let words_plain = 1\n  return Ok(())\n}}", HDR, FN)), "E_NAME_SHADOWING");
+}
+
+#[test]
+fn v06_prerequisite_declaration_fixes_and_static_types() {
+    let two_pass = format!(
+        "{}type T = Int32 where self >= 0 and len(TAGS) > 0 and match FlagA {{ FlagA => true, FlagB => false }}\n\
+         type Flag = Union {{ FlagA, FlagB }}\n\
+         const TAGS: List[String] = [\"ok\"]\n{}  return Ok(())\n}}\n",
+        HDR, FN
+    );
+    assert_eq!(code_of(&two_pass), "ACCEPTED");
+
+    let decl_cases = [
+        ("type Record = Int32 where true\n", "E_NAME_SHADOWING"),
+        ("type Union = Int32 where true\n", "E_NAME_SHADOWING"),
+        ("cap len.x : () -> Result[Unit, String]\n", "E_NAME_SHADOWING"),
+        ("cap Record.x : () -> Result[Unit, String]\n", "E_NAME_SHADOWING"),
+        ("cap Kb.x : () -> Result[Unit, String]\ntype U = Union { Kb }\n", "E_NAME_SHADOWING"),
+        ("type U = Union { Int32 }\n", "E_NAME_SHADOWING"),
+        ("type U = Union { List }\n", "E_NAME_SHADOWING"),
+        ("type U = Union { Json }\n", "E_NAME_SHADOWING"),
+        ("type U = Union { Record }\n", "E_NAME_SHADOWING"),
+        ("type U = Union { Union }\n", "E_NAME_SHADOWING"),
+        ("const XS: List[Json] = []\n", "E_BAD_CONST"),
+        ("const XS: List[Option[Int32]] = []\n", "E_BAD_CONST"),
+        ("type R = Record { a: Int32 }\nconst XS: List[R] = []\n", "E_BAD_CONST"),
+        ("const XS: List[Result[Int32, String]] = []\n", "E_BAD_CONST"),
+    ];
+    for (pre, want) in decl_cases {
+        assert_eq!(code_of(&format!("{}{}{}  return Ok(())\n}}", HDR, pre, FN)), want, "{}", pre);
+    }
+
+    let rec = "type P = Record { a: Int32, s: String }\ntype U = Union { A, B(Int32) }\n";
+    let bad_types = [
+        ("return wrong", "fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(\"text\") }"),
+        ("sha256 int", "fn f(n: Int32) -> Result[String, String]\n effects []\n{ return Ok(sha256(n)) }"),
+        ("contains str int", "fn f(s: String) -> Result[Bool, String]\n effects []\n{ return Ok(contains(s, 1)) }"),
+        ("all non-bool", "fn f(xs: List[Int32]) -> Result[Bool, String]\n effects []\n{ return Ok(all(xs, x => x)) }"),
+        ("jobj int", "fn f(n: Int32) -> Result[Json, String]\n effects []\n{ return Ok(JObj(n)) }"),
+        ("jobj map int", "fn f(m: Map[String, Int32]) -> Result[Json, String]\n effects []\n{ return Ok(JObj(m)) }"),
+        ("try err mismatch", "fn g() -> Result[Int32, String]\n effects []\n{ return Ok(1) }\nfn f() -> Result[Int32, Int32]\n effects []\n{ let y = g() ?\n return Ok(y) }"),
+        ("with field mismatch", "type P = Record { a: Int32, s: String }\nfn f(p: P) -> Result[P, String]\n effects []\n{ return Ok(p with { a: \"x\" }) }"),
+    ];
+    for (label, body) in bad_types {
+        assert_eq!(code_of(&format!("{}{}", HDR, body)), "E_TYPE_MISMATCH", "{}", label);
+    }
+
+    assert_eq!(code_of(&format!("{}fn f(x: Int32) -> Result[Int32, String]\n effects []\n{{ return Ok(x.a) }}", HDR)), "E_NOT_A_RECORD");
+    assert_eq!(code_of(&format!("{}{}fn f(p: P) -> Result[Int32, String]\n effects []\n{{ return Ok(p.missing) }}", HDR, rec)), "E_UNKNOWN_FIELD");
+    assert_eq!(code_of(&format!("{}{}fn f(u: U) -> Result[U, String]\n effects []\n{{ return Ok(u with {{ a: 1 }}) }}", HDR, rec)), "E_NOT_A_RECORD");
+    assert_eq!(code_of(&format!("{}{}fn f(p: P) -> Result[P, String]\n effects []\n{{ return Ok(p with {{ missing: 1 }}) }}", HDR, rec)), "E_UNKNOWN_FIELD");
+
+    let t64 = format!("{}Int32{}", "List[".repeat(64), "]".repeat(64));
+    for wrap in ["let y = [x]", "let y = Some(x)", "let y = Ok(x)", "let y = Err(x)", "let y = append([], x)", "let y = map([1], n => x)"] {
+        let src = format!("{}fn f(x: {}) -> Result[Int32, String]\n effects []\n{{\n  {}\n  return Ok(1)\n}}\n", HDR, t64, wrap);
+        assert_eq!(code_of(&src), "E_NESTING_TOO_DEEP", "{}", wrap);
+    }
+    let mut lets = String::from("let v0 = [1]\n");
+    for i in 1..65 {
+        lets.push_str(&format!("  let v{} = [v{}]\n", i, i - 1));
+    }
+    assert_eq!(
+        code_of(&format!("{}fn f(x: Int32) -> Result[Int32, String]\n effects []\n{{\n  {}  return Ok(1)\n}}\n", HDR, lets)),
+        "E_NESTING_TOO_DEEP"
+    );
 }

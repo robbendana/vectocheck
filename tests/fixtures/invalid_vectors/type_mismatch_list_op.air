@@ -1,0 +1,9 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: pass a non-Bool predicate to `filter` (or non-List sequence to a list op).
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(xs: List[Int32]) -> Result[List[Int32], String]
+  effects []
+{
+  return Ok(filter(xs, x => x + 1))
+}

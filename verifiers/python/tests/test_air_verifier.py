@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 
 from vectocheck_py.air_verifier import VerificationError, parse_and_verify_air
+from vectocheck_py.errors import ERROR_CODES
 
 ROOT = Path(__file__).resolve().parents[3]
 BASE_AIR = (ROOT / "specs" / "contracts" / "agent_harness.air").read_text(encoding="utf-8")
@@ -218,10 +219,19 @@ class TestAirStaticVerifier(unittest.TestCase):
         self.assertEqual(code_of(HDR + many), "E_TOO_MANY_FNS")
 
     def test_19_v031_builtins_have_fixed_arity_and_reserved_names(self):
-        arity = {"lower": 1, "upper": 1, "trim": 1, "starts_with": 2, "ends_with": 2, "parse_int": 1, "div": 2, "mod": 2}
-        for name, n in arity.items():
-            ok_args = ", ".join(['"7"'] * n)
-            bad_args = ", ".join(['"7"'] * (n + 1))
+        valid_args = {
+            "lower": ['"7"'],
+            "upper": ['"7"'],
+            "trim": ['"7"'],
+            "starts_with": ['"7"', '"7"'],
+            "ends_with": ['"7"', '"7"'],
+            "parse_int": ['"7"'],
+            "div": ["7", "1"],
+            "mod": ["7", "1"],
+        }
+        for name, args in valid_args.items():
+            ok_args = ", ".join(args)
+            bad_args = ", ".join(args + ['"7"'])
             with self.subTest(name=name):
                 self.assertEqual(code_of(HDR + FN + f"  let v = {name}({ok_args})\n  return Ok(())\n}}"), "ACCEPTED")
                 self.assertEqual(code_of(HDR + FN + f"  let v = {name}({bad_args})\n  return Ok(())\n}}"), "E_ARITY_MISMATCH")
@@ -230,11 +240,24 @@ class TestAirStaticVerifier(unittest.TestCase):
                 self.assertEqual(code_of(HDR + f"fn {name}(x: Int32) -> Result[Int32, String]\n effects []\n{{ return Ok(x) }}\n"), code_of(HDR + "fn len(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(x) }\n"))
 
     def test_20_v04_builtins_have_fixed_arity_and_reserved_names(self):
-        arity = {"split": 2, "words": 1, "index_of": 2, "replace": 3, "json_parse": 1, "json_get": 2, "json_at": 2,
-                 "json_path": 2, "json_str": 1, "json_int": 1, "json_bool": 1, "json_list": 1, "json_keys": 1}
-        for name, n in arity.items():
-            ok_args = ", ".join(['"7"'] * n)
-            bad_args = ", ".join(['"7"'] * (n + 1))
+        valid_args = {
+            "split": ['"7"', '"7"'],
+            "words": ['"7"'],
+            "index_of": ['"7"', '"7"'],
+            "replace": ['"7"', '"7"', '"7"'],
+            "json_parse": ['"7"'],
+            "json_get": ["JNull", '"7"'],
+            "json_at": ["JNull", "0"],
+            "json_path": ["JNull", '"7"'],
+            "json_str": ["JNull"],
+            "json_int": ["JNull"],
+            "json_bool": ["JNull"],
+            "json_list": ["JNull"],
+            "json_keys": ["JNull"],
+        }
+        for name, args in valid_args.items():
+            ok_args = ", ".join(args)
+            bad_args = ", ".join(args + ['"7"'])
             with self.subTest(name=name):
                 self.assertEqual(code_of(HDR + FN + f"  let v = {name}({ok_args})\n  return Ok(())\n}}"), "ACCEPTED")
                 self.assertEqual(code_of(HDR + FN + f"  let v = {name}({bad_args})\n  return Ok(())\n}}"), "E_ARITY_MISMATCH")
@@ -325,6 +348,118 @@ class TestAirStaticVerifier(unittest.TestCase):
         self.assertEqual(code_of(HDR + use + "type Small = Int32 where contains([1], self) and len(WORDS) == 1\n" + FN + "  return Ok(())\n}"), "ACCEPTED")
         self.assertEqual(code_of(HDR + FN + "  let w = words_plain(\"aB\")\n  return Ok(())\n}"), "ACCEPTED")
         self.assertEqual(code_of(HDR + FN + "  let words_plain = 1\n  return Ok(())\n}"), "E_NAME_SHADOWING")
+
+    def test_24_v06_prerequisite_declaration_fixes(self):
+        # Two-pass RefinementDef: refinement declared before const and union it references.
+        two_pass = (
+            HDR
+            + "type T = Int32 where self >= 0 and len(TAGS) > 0 and match FlagA { FlagA => true, FlagB => false }\n"
+            + "type Flag = Union { FlagA, FlagB }\n"
+            + 'const TAGS: List[String] = ["ok"]\n'
+            + FN
+            + "  return Ok(())\n}\n"
+        )
+        self.assertEqual(code_of(two_pass), "ACCEPTED")
+
+        # Reserved Record/Union, cap root namespace collisions, union variant collisions, empty list consts.
+        cases = [
+            ("type Record = Int32 where true\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type Union = Int32 where true\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("cap len.x : () -> Result[Unit, String]\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("cap Record.x : () -> Result[Unit, String]\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("cap Kb.x : () -> Result[Unit, String]\ntype U = Union { Kb }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type U = Union { Int32 }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type U = Union { List }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type U = Union { Json }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type U = Union { Record }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("type U = Union { Union }\n" + FN + " return Ok(())\n}", "E_NAME_SHADOWING"),
+            ("const XS: List[Json] = []\n" + FN + " return Ok(())\n}", "E_BAD_CONST"),
+            ("const XS: List[Option[Int32]] = []\n" + FN + " return Ok(())\n}", "E_BAD_CONST"),
+            ("type R = Record { a: Int32 }\nconst XS: List[R] = []\n" + FN + " return Ok(())\n}", "E_BAD_CONST"),
+            ("const XS: List[Result[Int32, String]] = []\n" + FN + " return Ok(())\n}", "E_BAD_CONST"),
+        ]
+        for src, want in cases:
+            with self.subTest(src=src[:45]):
+                self.assertEqual(code_of(HDR + src), want)
+
+    def test_25_v06_static_expression_typing(self):
+        rec = "type P = Record { a: Int32, s: String }\ntype U = Union { A, B(Int32) }\n"
+        bad_cases = [
+            ("return wrong type", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok("text") }'),
+            ("unary not int", 'fn f(x: Int32) -> Result[Bool, String]\n effects []\n{ return Ok(not x) }'),
+            ("unary neg bool", 'fn f(b: Bool) -> Result[Int32, String]\n effects []\n{ return Ok(-b) }'),
+            ("add bool", 'fn f(b: Bool) -> Result[Int32, String]\n effects []\n{ return Ok(b + 1) }'),
+            ("and int", 'fn f(x: Int32) -> Result[Bool, String]\n effects []\n{ return Ok(x and true) }'),
+            ("cmp str", 'fn f(s: String) -> Result[Bool, String]\n effects []\n{ return Ok(s < "z") }'),
+            ("eq mismatch", 'fn f(x: Int32) -> Result[Bool, String]\n effects []\n{ return Ok(x == "1") }'),
+            ("if int", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ if x { return Ok(1) }\n return Ok(0) }'),
+            ("list hetero", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ let a = [x, "s"]\n return Ok(0) }'),
+            ("list nested hetero", 'fn f() -> Result[Int32, String]\n effects []\n{ let a = [[], [1], ["s"]]\n return Ok(0) }'),
+            ("list_op non-list", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ let a = map(x, n => n)\n return Ok(0) }'),
+            ("filter non-bool", 'fn f(xs: List[Int32]) -> Result[List[Int32], String]\n effects []\n{ return Ok(filter(xs, n => n)) }'),
+            ("all non-bool", 'fn f(xs: List[Int32]) -> Result[Bool, String]\n effects []\n{ return Ok(all(xs, n => n)) }'),
+            ("try non-result", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ let y = x ?\n return Ok(y) }'),
+            ("try err mismatch", 'fn g() -> Result[Int32, String]\n effects []\n{ return Ok(1) }\nfn f() -> Result[Int32, Int32]\n effects []\n{ let y = g() ?\n return Ok(y) }'),
+            ("match arm mismatch", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(match x { 0 => 1, _ => "a" }) }'),
+            ("match pat mismatch", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(match x { "a" => 1, _ => 2 }) }'),
+            ("match ctor mismatch", 'fn f(x: Option[Int32]) -> Result[Int32, String]\n effects []\n{ return Ok(match x { Ok(v) => v, _ => 0 }) }'),
+            ("record lit field mismatch", rec + 'fn f() -> Result[P, String]\n effects []\n{ return Ok(P { a: "x", s: "y" }) }'),
+            ("with field mismatch", rec + 'fn f(p: P) -> Result[P, String]\n effects []\n{ return Ok(p with { a: "x" }) }'),
+            ("sha256 int", 'fn f(n: Int32) -> Result[String, String]\n effects []\n{ return Ok(sha256(n)) }'),
+            ("contains str int", 'fn f(s: String) -> Result[Bool, String]\n effects []\n{ return Ok(contains(s, 1)) }'),
+            ("contains list wrong", 'fn f(xs: List[Int32]) -> Result[Bool, String]\n effects []\n{ return Ok(contains(xs, "a")) }'),
+            ("len int", 'fn f(n: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(len(n)) }'),
+            ("append wrong", 'fn f(xs: List[Int32]) -> Result[List[Int32], String]\n effects []\n{ return Ok(append(xs, "a")) }'),
+            ("concat wrong", 'fn f(xs: List[Int32]) -> Result[List[Int32], String]\n effects []\n{ return Ok(concat(xs, ["a"])) }'),
+            ("take_last wrong", 'fn f(s: String) -> Result[List[String], String]\n effects []\n{ return Ok(take_last(s, 1)) }'),
+            ("get_or key", 'fn f(m: Map[String, Int32]) -> Result[Int32, String]\n effects []\n{ return Ok(get_or(m, 1, 0)) }'),
+            ("get_or default", 'fn f(m: Map[String, Int32]) -> Result[Int32, String]\n effects []\n{ return Ok(get_or(m, "k", "0")) }'),
+            ("join wrong", 'fn f(xs: List[Int32]) -> Result[String, String]\n effects []\n{ return Ok(join(xs, ",")) }'),
+            ("jobj int", 'fn f(n: Int32) -> Result[Json, String]\n effects []\n{ return Ok(JObj(n)) }'),
+            ("jobj map int", 'fn f(m: Map[String, Int32]) -> Result[Json, String]\n effects []\n{ return Ok(JObj(m)) }'),
+            ("requires non-bool", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n requires x + 1\n{ return Ok(x) }'),
+            ("ensures non-bool", 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n ensures 42\n{ return Ok(x) }'),
+            ("refinement non-bool", 'type Bad = Int32 where self + 1\nfn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(x) }'),
+            ("user fn arg", 'fn g(a: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(a) }\nfn f() -> Result[Int32, String]\n effects []\n{ return g("x") }'),
+            ("cap arg", 'fn f() -> Result[Unit, String]\n effects [kb.write]\n{ return kb.write("a", 1) }'),
+        ]
+        for label, body in bad_cases:
+            with self.subTest(label=label):
+                self.assertEqual(code_of(HDR + body), "E_TYPE_MISMATCH", label)
+
+        # Record field and `with` checks
+        self.assertEqual(code_of(HDR + 'fn f(x: Int32) -> Result[Int32, String]\n effects []\n{ return Ok(x.a) }'), "E_NOT_A_RECORD")
+        self.assertEqual(code_of(HDR + rec + 'fn f(u: U) -> Result[Int32, String]\n effects []\n{ return Ok(u.a) }'), "E_NOT_A_RECORD")
+        self.assertEqual(code_of(HDR + rec + 'fn f(p: P) -> Result[Int32, String]\n effects []\n{ return Ok(p.missing) }'), "E_UNKNOWN_FIELD")
+        self.assertEqual(code_of(HDR + rec + 'fn f(u: U) -> Result[U, String]\n effects []\n{ return Ok(u with { a: 1 }) }'), "E_NOT_A_RECORD")
+        self.assertEqual(code_of(HDR + rec + 'fn f(p: P) -> Result[P, String]\n effects []\n{ return Ok(p with { missing: 1 }) }'), "E_UNKNOWN_FIELD")
+
+        # Ty depth > 64 via ListLit, Call wrapping, ListOp, and sequential lets
+        t64 = "List[" * 64 + "Int32" + "]" * 64
+        for wrap in ("let y = [x]", "let y = Some(x)", "let y = Ok(x)", "let y = Err(x)", "let y = append([], x)", "let y = map([1], n => x)"):
+            src = f"{HDR}fn f(x: {t64}) -> Result[Int32, String]\n effects []\n{{\n  {wrap}\n  return Ok(1)\n}}\n"
+            self.assertEqual(code_of(src), "E_NESTING_TOO_DEEP", wrap)
+        lets = "\n  ".join(["let v0 = [1]"] + [f"let v{i} = [v{i - 1}]" for i in range(1, 65)])
+        self.assertEqual(code_of(f"{HDR}fn f(x: Int32) -> Result[Int32, String]\n effects []\n{{\n  {lets}\n  return Ok(1)\n}}\n"), "E_NESTING_TOO_DEEP")
+
+        # Canonical error codes registry count & CLI pre-read guard
+        self.assertEqual(len(ERROR_CODES), 58)
+        import tempfile, io
+        from contextlib import redirect_stderr
+        from vectocheck_py import cli
+        with tempfile.TemporaryDirectory() as tmp:
+            big = Path(tmp) / "huge.air"
+            big.write_bytes(b"x" * 300_000)
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc = cli.main([str(big)])
+            self.assertEqual(rc, 1)
+            self.assertIn("E_SOURCE_TOO_LARGE", err_buf.getvalue())
+            err_buf = io.StringIO()
+            with redirect_stderr(err_buf):
+                rc = cli.main([tmp])
+            self.assertEqual(rc, 2)
+            self.assertIn("regular non-symlink file", err_buf.getvalue())
 
 
 if __name__ == "__main__":

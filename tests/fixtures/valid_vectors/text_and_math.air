@@ -5,7 +5,7 @@ type Percent = Int32 where self >= 0 and self <= 100
 
 fn normalize(email: String) -> Result[String, String]
   effects []
-  ensures len(result) <= len(email)
+  ensures match result { Ok(e) => len(e) <= len(email), Err(_) => true }
 {
   let e = lower(trim(email))
   if not contains(e, "@") {

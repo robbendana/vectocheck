@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: access an undeclared `.field` on a Record value.
+// EXPECTED: E_UNKNOWN_FIELD (both verifiers)
+type State = Record { step: Int32 }
+
+fn f(s: State) -> Result[Bool, String]
+  effects []
+{
+  return Ok(s.approved)
+}

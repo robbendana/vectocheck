@@ -1,0 +1,20 @@
+* text=auto eol=lf
+*.air text=auto eol=lf
+*.json eol=lf
+*.tsv eol=lf
+*.sh eol=lf
+*.ebnf eol=lf
+*.py eol=lf
+*.rs eol=lf
+*.mjs eol=lf
+*.ts eol=lf
+*.go eol=lf
+*.yml eol=lf
+*.yaml eol=lf
+*.md eol=lf
+*.toml eol=lf
+*.txt eol=lf
+*.svg eol=lf
+*.png binary
+*.wasm binary
+*.ico binary

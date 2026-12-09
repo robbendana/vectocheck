@@ -1,0 +1,9 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: add a String to an Int32 in an arithmetic expression.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(x + "1")
+}

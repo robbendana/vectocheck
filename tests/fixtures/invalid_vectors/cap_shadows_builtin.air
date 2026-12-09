@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: declare a capability whose root namespace collides with a reserved builtin (`len`).
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+cap len.x : () -> Result[Unit, String]
+
+fn f() -> Result[Unit, String]
+  effects [len.x]
+{
+  return len.x()
+}

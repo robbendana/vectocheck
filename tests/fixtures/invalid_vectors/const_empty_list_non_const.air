@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: declare an empty list constant whose element type is not a valid constant type (Json).
+// EXPECTED: E_BAD_CONST (both verifiers)
+const PAYLOADS: List[Json] = []
+
+fn f() -> Result[Int32, String]
+  effects []
+{
+  return Ok(0)
+}

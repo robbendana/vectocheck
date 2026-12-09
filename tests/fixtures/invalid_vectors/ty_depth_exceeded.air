@@ -1,0 +1,10 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: exceed MAX_TY_DEPTH (64) by wrapping a 64-deep List type inside another List literal.
+// EXPECTED: E_NESTING_TOO_DEEP (both verifiers)
+fn f(x: List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[List[Int32]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]) -> Result[Int32, String]
+  effects []
+{
+  let y = [x]
+  return Ok(len(y))
+}

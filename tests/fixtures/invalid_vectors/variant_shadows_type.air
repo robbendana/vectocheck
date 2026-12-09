@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: declare a union variant whose name collides with a builtin type (`Json`).
+// EXPECTED: E_NAME_SHADOWING (both verifiers)
+type Bad = Union { Json, Int32 }
+
+fn f() -> Result[Int32, String]
+  effects []
+{
+  return Ok(0)
+}

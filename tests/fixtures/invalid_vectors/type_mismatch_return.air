@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: return an Int32 where a Verdict is required (mirrors frontier policy type error).
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+type Verdict = Union { Allow, Block(String) }
+
+fn decide(x: Int32) -> Result[Verdict, String]
+  effects []
+{
+  return Ok(x)
+}

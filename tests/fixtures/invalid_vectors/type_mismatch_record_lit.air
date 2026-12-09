@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: construct a Record literal with an ill-typed field value.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+type State = Record { step: Int32, approved: Bool }
+
+fn f() -> Result[State, String]
+  effects []
+{
+  return Ok(State { step: "zero", approved: false })
+}

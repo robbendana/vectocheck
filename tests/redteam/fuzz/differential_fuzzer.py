@@ -55,6 +55,13 @@ TOKENS = [
     "JNum(", "JBool(", "json_parse(", "json_get(", "json_at(", "json_path(", "json_str(", "json_keys(",
     "\ntype Json = Record { raw: String }\n", "\ntype F = Union { JStr(Int32) }\n",
     "match j { JNull => 0, _ => 1 }",
+    # v0.4.1 / v0.6: constants, words_plain, reserved Record/Union, cap/variant shadowing, type mismatches
+    "const ", "const X: Int32 = 1\n", "const X: List[Json] = []\n", "const A: List[Option[Int32]] = []\n",
+    "words_plain(", "words_plain(x)", "\ntype Record = Int32 where true\n", "\ntype Union = Int32 where true\n",
+    "\ncap len.x : () -> Result[Unit, String]\n", "\ntype U = Union { Json, Int32 }\n",
+    '1 + "x"', "true + 1", "if 1 {", "return Ok(1)", 'return Ok("x")', "x.missing", "1.a", "1 ?",
+    "1 with { a: 1 }", '[1, "a"]', "map(1, n => n)", "filter([1], n => n)", "sha256(1)", "JObj(1)",
+    'match 1 { "a" => 1, _ => 2 }', 'match 1 { 1 => "a", _ => 2 }', 'P { a: "x", b: 1 }',
 ]
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|\"[^\"\n]*\"|\S")
 
@@ -136,7 +143,7 @@ def run_differential_campaign(rust_bin: str, iterations: int = 600, seed: int = 
             # Every 4th sample mutates the canonical contract, so the accept path is exercised.
             base = corpus[0] if i % 4 == 0 else rng.choice(corpus)
             src = mutate(rng, base, corpus)
-            sample.write_text(src, encoding="utf-8")
+            sample.write_text(src, encoding="utf-8", newline="\n")
             p, r = py_code(src), rust_code(rust_bin, sample)
             stats["samples"] += 1
             codes.add(p)

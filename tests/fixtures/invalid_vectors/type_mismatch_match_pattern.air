@@ -1,0 +1,9 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: match a String pattern against an Int32 scrutinee.
+// EXPECTED: E_TYPE_MISMATCH (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(match x { "zero" => 0, _ => 1 })
+}

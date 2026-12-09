@@ -1,0 +1,11 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: apply `with` record update to a non-Record value.
+// EXPECTED: E_NOT_A_RECORD (both verifiers)
+type Box = Union { Val(Int32) }
+
+fn f(b: Box) -> Result[Box, String]
+  effects []
+{
+  return Ok(b with { step: 1 })
+}

@@ -1,0 +1,9 @@
+module exploit.vectors version "0.6.0"
+
+// ATTACK: access a `.field` on a value whose static type is not a Record.
+// EXPECTED: E_NOT_A_RECORD (both verifiers)
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+{
+  return Ok(x.step)
+}
