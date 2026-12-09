@@ -1,8 +1,6 @@
-# VectoCheck gateway
+# VectoCheck Gateway (Track 2: Live Runtime MCP Proxy)
 
-The gateway puts a verified `.air` policy contract in front of MCP servers. An AI client (Claude Code,
-Claude Desktop, Cursor, your own agent) connects to the gateway instead of to the servers. Every tool
-call goes through the policy first, and the policy says one of three things:
+The gateway puts a verified `.air` policy contract in front of live MCP servers. Unlike the hosted build-time rule checker at `https://vectocheck.vercel.app` (Track 1, [`docs/CONNECTOR.md`](CONNECTOR.md)), this proxy intercepts live agent tool calls in real time. An AI client (Claude Code, Claude Desktop, Cursor, Codex, Antigravity, or your own agent) connects to the gateway instead of directly to the servers. Every tool call runs through the policy first, and the policy returns one of three verdicts:
 
 * **Allow**: the call is forwarded unchanged.
 * **Block (reason)**: the call is refused and the AI is told why. The server never sees it.
@@ -142,20 +140,48 @@ lock again. Commit the pins file with the config.
 
 ## Running it
 
-**Local, stdio** (Claude Code, Claude Desktop, Cursor):
+**Local, stdio** (Claude Code, Claude Desktop, Cursor, Codex, Antigravity):
+
+Run directly from a terminal (or attach to Claude Code with `claude mcp add` as shown in the demo above):
 
 ```bash
-claude mcp add my-gateway -- /path/to/vectocheck/bin/vectocheck gateway run /path/to/vectocheck-gateway.json
+/path/to/vectocheck/bin/vectocheck gateway run /path/to/vectocheck-gateway.json
 ```
 
-Claude Desktop (`claude_desktop_config.json`):
+Claude Desktop (`claude_desktop_config.json`, macOS / Linux):
 
 ```json
-{"mcpServers": {"my-gateway": {"command": "/path/to/vectocheck/bin/vectocheck",
-                               "args": ["gateway", "run", "/path/to/vectocheck-gateway.json"]}}}
+{
+  "mcpServers": {
+    "my-gateway": {
+      "command": "/path/to/vectocheck/bin/vectocheck",
+      "args": ["gateway", "run", "/path/to/vectocheck-gateway.json"]
+    }
+  }
+}
 ```
 
-On Windows use `python` with `["/path/to/vectocheck/bin/vectocheck", "gateway", "run", ...]` as the args.
+On native Windows, do not pass `bin/vectocheck` to `python` (it is a POSIX `sh` script). Run the Python module directly with `PYTHONPATH`:
+
+```json
+{
+  "mcpServers": {
+    "my-gateway": {
+      "command": "python",
+      "args": [
+        "-m",
+        "vectocheck",
+        "gateway",
+        "run",
+        "C:/path/to/vectocheck/tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json"
+      ],
+      "env": {
+        "PYTHONPATH": "C:/path/to/vectocheck/verifiers/python;C:/path/to/vectocheck/runtimes/python;C:/path/to/vectocheck/tools/vectocheck"
+      }
+    }
+  }
+}
+```
 
 **Local, HTTP**:
 
@@ -168,8 +194,8 @@ Without tokens it only answers on this computer, and checks that the `Host` head
 page can't reach it through DNS rebinding). To listen anywhere else, set tokens first:
 
 ```bash
-export VECTOCHECK_GATEWAY_TOKENS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export VECTOCHECK_GATEWAY_ADMIN_TOKENS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export VECTOCHECK_GATEWAY_TOKENS="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export VECTOCHECK_GATEWAY_ADMIN_TOKENS="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 vectocheck gateway serve vectocheck-gateway.json --host 0.0.0.0 --port 8787
 claude mcp add --transport http my-gateway https://your-host/mcp --header "Authorization: Bearer $VECTOCHECK_GATEWAY_TOKENS"
 ```
@@ -181,12 +207,9 @@ that opened them and every request after `initialize` must carry its `Mcp-Sessio
 Set `VECTOCHECK_AUDIT_KEY` (hex, 32+ characters) to make the audit chain HMAC-keyed, so someone who can
 edit the log but doesn't have the key can't rewrite it.
 
-## Deploying to Vercel (vectocheck.vercel.app)
+## Deploying to Vercel (`vectocheck.vercel.app/mcp`)
 
-The repository is deploy-ready for Vercel's Python runtime; **it has not been deployed yet**.
-`vercel.json` routes `/mcp` to `api/mcp.py`, which builds the gateway from
-`deploy/vercel/vectocheck-gateway.json`. `api/mock.py` hosts the demo's mock servers so the hosted
-demo works end to end.
+`https://vectocheck.vercel.app` currently serves the stateless Track 1 tools at `/`. The same `vercel.json` configuration also mounts the Track 2 gateway demo at `/mcp` (`api/mcp.py`, backed by `deploy/vercel/vectocheck-gateway.json`) and its mock downstream servers at `/api/mock` (`api/mock.py`). By design, `/mcp` fails closed with `503 gateway not configured` unless `VECTOCHECK_GATEWAY_TOKENS` and the environment variables below are configured. Releases deploy from the `release` branch (`docs/RELEASING.md`).
 
 1. In Vercel, "Add New Project" and import `robbendana/vectocheck`. Framework preset: Other. No build command.
 2. Environment variables (Project Settings, Environment Variables), all secret:
@@ -258,7 +281,6 @@ Not defended (by design or not yet):
 | `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports for clients |
 | `tools/vectocheck/vectocheck/gateway/vercel.py`, `api/`, `vercel.json`, `deploy/vercel/` | serverless entry points and hosted config |
 | `tools/vectocheck/examples/gateway_demo/` | mock servers, `policy.air`, `policy_examples.json`, config |
-| `tools/vectocheck/tests/test_gateway.py` | 33 tests, including the attack cases above |
+| `tools/vectocheck/tests/test_gateway.py` | 34 tests, including the attack cases above |
 
-The policy is interpreted by the Python VectoCheck runtime today. The WebAssembly engine being built
-alongside this can replace that interpreter without changing the policy files.
+Today the gateway evaluates policies using the Python VectoCheck runtime (`tools/vectocheck/vectocheck/gateway/policy.py`). The zero-dependency Rust and WebAssembly engine in `runtimes/engine/` is already built and verified for parity, so it can drop in without changing any policy files.

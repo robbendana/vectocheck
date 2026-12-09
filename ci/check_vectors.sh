@@ -14,7 +14,14 @@ fail=0
 
 [ "$#" -ge 1 ] || { echo "usage: $0 <verifier command...>" >&2; exit 2; }
 
-for f in "$VALID"/*.air; do
+shopt -s nullglob
+valid_files=("$VALID"/*.air)
+if [ "${#valid_files[@]}" -eq 0 ]; then
+  echo "FATAL: no valid vectors found in $VALID" >&2
+  exit 1
+fi
+
+for f in "${valid_files[@]}"; do
   if "$@" "$f" >/dev/null 2>&1; then
     echo "accepted: ${f#"$ROOT"/}"
   else
@@ -24,7 +31,9 @@ for f in "$VALID"/*.air; do
 done
 
 listed=0
-while IFS=$'\t' read -r name code; do
+while IFS=$'\t' read -r name code || [ -n "${name:-}" ]; do
+  name="${name%$'\r'}"
+  code="${code%$'\r'}"
   [ -n "$name" ] || continue
   listed=$((listed + 1))
   out="$("$@" "$INVALID/$name" 2>&1)"
@@ -40,7 +49,8 @@ while IFS=$'\t' read -r name code; do
   fi
 done < "$INVALID/EXPECTED.tsv"
 
-on_disk=$(find "$INVALID" -maxdepth 1 -name '*.air' | wc -l)
+invalid_files=("$INVALID"/*.air)
+on_disk="${#invalid_files[@]}"
 if [ "$listed" -ne "$on_disk" ]; then
   echo "FATAL: EXPECTED.tsv lists $listed vectors but $on_disk .air files exist" >&2
   fail=1

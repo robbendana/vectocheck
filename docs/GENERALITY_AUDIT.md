@@ -15,7 +15,7 @@ shaped, so a fix that only worked for approvals still looked like progress.
 
 Restate every finding without the reporting project's vocabulary, then test the fix on unrelated contracts.
 The triage playbook (`field-reports/TRIAGE.md`) says so, `tools/vectocheck/tests/test_generality.py` enforces
-the words, and the benchmark now has four unrelated tasks next to the approval ones.
+the words, and the benchmark keeps unrelated tasks (now 6 of 11) alongside the approval ones.
 
 ## What was project-specific, and what changed
 
@@ -29,7 +29,7 @@ the words, and the benchmark now has four unrelated tasks next to the approval o
 | Guide, playbooks, skills | The "real list" step said "tool names, categories, commands". | "tool names, product codes, statuses, categories, commands". |
 | Triage (`workflow.py`) | Rule words were tuned to approvals and money; a state machine or "can't go negative" got the vaguer "can't tell how risky". | More rule words (only, never, must, round, balance, date, step...). |
 | Exported tests and `conform` | An example for an out-of-range input expects the checker's own sentence (`does not conform to`). Real code never says that, so exported tests failed on correct code. Found by wiring the invoice example to real Python. | Exported as "any error". Examples that name the app's own words still must match them. |
-| Benchmark | 5 of 6 tasks approval or tool-policy shaped. | 4 new tasks (calculation, form check, state machine, money limit). 5 of 10 are now not approval shaped. |
+| Benchmark | Originally 5 of 6 tasks were approval or tool-policy shaped. | Added 4 non-approval tasks (calculation, form check, state machine, money limit) plus `scan-any-codebase` (game, UI, billing, agent code). Now 6 of 11 tasks are non-approval shaped (546 of 547 checks pass on `v0.6.0`, including 59 gateway checks). |
 
 ## Earlier work, one by one
 

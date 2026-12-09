@@ -1,18 +1,23 @@
-# VectoCheck hosted MCP connector
+# VectoCheck Hosted MCP Connector (Track 1: Build-Time Rule Checker)
 
-The link is **https://vectocheck.vercel.app**. Paste it into Claude Code, Codex, Antigravity, or Claude on the web and VectoCheck's authoring tools are ready. Nothing to install and no sign-in.
+The hosted URL is **[https://vectocheck.vercel.app](https://vectocheck.vercel.app)**. Paste it into Claude, ChatGPT, Codex, Antigravity, or any MCP editor to connect VectoCheck's 12 stateless build-time checking tools with nothing to install and no sign-in.
 
-For full local setup (including the 4 built-in skills and the Allow / Block / Ask safety gateway), see [`docs/SETUP.md`](SETUP.md).
+**Important distinction:** `https://vectocheck.vercel.app` is **Track 1 (build-time code and rule auditing)**. It helps your AI scan code, write strict `.air` contracts, test edge cases, and export unit tests. It does **not** sit in front of live email, payment, or database calls at runtime. For live **Allow / Ask Human / Block** interception in front of external MCP tools, run **Track 2 (`vectocheck gateway`)** locally as described in [`docs/GATEWAY.md`](GATEWAY.md) and [`docs/SETUP.md`](SETUP.md).
 
-## Add it
+## Add It
 
-**Claude on the web or the desktop app**
+**Claude on the web or desktop**
 
 1. Open **Settings**, then **Connectors**.
 2. Click **Add custom connector**.
 3. Name: `VectoCheck`. URL: `https://vectocheck.vercel.app`. Click **Add**.
-4. In a chat, open the tools menu (the sliders icon under the message box) and check that
-   VectoCheck is switched on.
+4. In a chat, open the tools menu under the message box and verify that **VectoCheck** is switched on.
+
+**ChatGPT on the web or desktop**
+
+1. Open **Settings -> Apps & Connectors** (enable Developer mode if shown) and click **Create**.
+2. Name: `VectoCheck`. URL: `https://vectocheck.vercel.app`. Authentication: **None**. Click **Save**.
+3. Switch **VectoCheck** on inside your chat tools menu.
 
 **Claude Code** (in a terminal):
 
@@ -44,96 +49,65 @@ Check it with `codex mcp list` or `/mcp`.
 
 Check it under **Additional Options (...) > MCP Servers**.
 
-## Use it
+## How to Use It and What You Get
 
-Ask in plain words, for example: *"Use VectoCheck to write and verify a contract for a tip
-splitter, then explain it to me."* Claude reads the guide, writes the contract, the manifest and the
-examples, verifies them until they pass, and shows you the plain-English report before building.
+Ask in plain English. For an existing project, say: *"Scan this codebase with VectoCheck and tell me which rules need protecting."* For a new rule, say: *"Use VectoCheck to write and verify a contract for my refund policy, then ask me about any edge cases."*
 
-You don't have to tell the AI to run the deeper checks. The connector carries its own playbook (a
-"skill inside the MCP server"), and every answer ends with the next step, so any AI follows it to the
-end:
+The connector ships its own playbooks inside the MCP server, and every tool reply ends with a `Next:` line so your AI follows the workflow from scan to exported tests:
 
-- **Point anything at it.** You don't decide whether VectoCheck fits your project (a game, a screen,
-  a shop, an agent). The AI's first call is `vectocheck_scan` with your code (or its own description of
-  it). VectoCheck picks out the rule-shaped parts it is good at (limits, formulas, checks on input, who
-  can do what, stages, what switches on or off, actions that need a go-ahead), says how much of the code
-  that is ("VectoCheck can protect about 12% of your game"), and asks plain "is this what you meant?"
-  questions. The share is rule lines divided by code lines (see `tools/vectocheck/vectocheck/scan.py`).
-  Ask for `report: true` (or run `vectocheck scan <folder> --report <out>`) to get a shareable page for
-  non-developers, with a box to paste into any AI coding tool so it fixes everything until the checks pass.
-- **It decides how careful to be.** The AI's first call is `vectocheck_triage`: it describes the
-  change in a sentence, and VectoCheck answers skip (look and feel, no extra checks), light (a small
-  contract for the key rules) or full (the whole workflow, for money, deleting, sending messages,
-  logins and permissions, and personal data), with one plain sentence the AI passes on to you, such
-  as *"This touches money, so I'm checking it fully."* You never have to decide.
-- **Verified is not done.** Once a contract verifies, `vectocheck_verify` also runs the mutation and
-  rule checks and says how much of the contract the examples pin down, for example *"Verified, but not
-  complete: 85% pinned down, 2 gaps left"*, with each gap spelled out. Only 100% (or gaps the person
-  accepted) counts as done.
-- **Every answer ends with `Next:`**: add the missing examples, run the corpus on the real list, show
-  the person the explanation, export the tests, and finally file the field report.
-- **Playbooks**: the server offers three as MCP prompts and as resources
-  (`vectocheck://playbook/build`, `harden`, `review-code`), and its instructions list what done means.
-  The same playbooks ship as skills in the plugin (`skills/vectocheck-harden`,
-  `skills/vectocheck-review-code`, and `skills/contract-first`).
+* **Point anything at it (`vectocheck_scan`):** You never have to guess whether VectoCheck fits a project (a game, UI, billing app, or agent). Your AI calls `vectocheck_scan` with your code or a plain description. VectoCheck picks out rule-shaped logic (limits, formulas, input checks, role permissions, stages, UI toggles, actions needing a go-ahead), reports what share of the codebase it covers (*"VectoCheck can protect about 12% of your game"*, computed as rule lines divided by code lines in `tools/vectocheck/vectocheck/scan.py`), and surfaces plain-English questions. Ask for `report: true` (or run `bin/vectocheck scan <folder> --report <out>`) to generate `vectocheck-report.html` and `vectocheck-report.md` with Yes/No checkboxes and a ready-to-paste fix prompt for any AI coding tool.
+* **Automatic effort sizing (`vectocheck_triage`):** Before editing code, your AI sends a one-sentence description to `vectocheck_triage`. VectoCheck replies `SKIP` (CSS, layout, pure copy), `LIGHT` (small rule contract), or `FULL` (money, deletes, outbound messages, logins, permissions, personal data) along with a single plain sentence to show you.
+* **Mutation completeness (`vectocheck_verify` and `vectocheck_mutate`):** A contract that compiles is only step one. `vectocheck_verify` runs mutation and vacuity checks too and reports how much your examples pin down, such as *"Verified, but not complete: 85% pinned down, 2 gaps left"*, spelling out each surviving mutant or rule that never fails.
+* **Real-world list checks and founder confirmation (`vectocheck_corpus` and `vectocheck_confirm`):** Rules over product codes, statuses, or tool names run over the full real list (`vectocheck_corpus`), then `vectocheck_confirm` asks up to five A-or-B questions in everyday terms (*"Is this what you meant?"*) and turns your answers into permanent examples.
+* **Exported native tests (`vectocheck_export_tests`):** Ask your AI to save `app.air`, `vectocheck.json`, and `examples.json` in your repository and export tests for Python (`unittest`), TypeScript (`node:test`), Go (`testing`), Rust (`#[test]`), or neutral JSON (`vectocheck-testvectors/1`), plus the drift guard (`vectocheck.lock.json`, `vectocheck_guard.py`, and CI workflow). On live VectoBots connector code, exported Rust tests exposed 23 of 49 failing cases, led to a 1-line fix where all 49 passed, and caught 5 injected refactor regressions at zero AI tokens.
+* **Built-in playbooks:** The server exposes 4 playbooks as MCP prompts (`vectocheck-scan`, `vectocheck-build`, `vectocheck-harden`, `vectocheck-review-code`) and 4 MCP resources (`vectocheck://playbook/scan`, `build`, `harden`, `review-code`), alongside server instructions defining what done means. Those same 4 playbooks ship as local skills in `skills/` (`skills/vectocheck-scan`, `skills/contract-first`, `skills/vectocheck-harden`, `skills/vectocheck-review-code`).
 
-Which part each client uses: every client reads the tool answers, so the `Next:` lines and the
-completeness score work everywhere (Claude, ChatGPT, Vectobots or any MCP client). Clients that read
-server instructions (Claude, and most agent frameworks) also get the definition of done up front.
-Clients with a prompt menu (Claude Desktop, Claude Code's `/` menu) show the playbooks as commands, and
-clients that load skills (Claude Code with the plugin) use the SKILL.md files.
+Which parts each client uses: every MCP client reads tool responses, so `Next:` steps and mutation completeness scores work across Claude, ChatGPT, Codex, Antigravity, or custom agent loops. Clients that read server instructions receive the definition of done up front, clients with prompt menus expose the 4 slash prompts, and local plugin installs load the 4 `SKILL.md` files and edit hooks.
 
-In a code project, ask Claude to keep the three files (`app.air`, `vectocheck.json`,
-`examples.json`) in the repo and to export the examples as tests for the app with
-`vectocheck_export_tests`. Then the app's own test command keeps the code and the contract in step.
+## Hosted Connector vs. Local Plugin
 
-## What it can and can't do
+| Hosted connector (`https://vectocheck.vercel.app`) | Local plugin (`/plugin install vectocheck@vectocheck` or `bin/vectocheck mcp`) |
+| :--- | :--- |
+| **12 pure tools:** `triage`, `scan`, `guide`, `verify`, `explain`, `test`, `mutate`, `corpus`, `confirm`, `export_tests`, `report`, `adapters` | **17 tools:** all 12 hosted tools plus `save`, `run`, `audit`, `conform`, `doctor` |
+| Client passes `app.air`, `vectocheck.json`, and `examples.json` as text on each call | Reads and writes project folders directly on your computer |
+| Keeps nothing: no files, no logs, no user accounts | Keeps verified stamps, hash-chained audit logs, and history in `.vectocheck/` |
+| Runs examples only against mocked capabilities | Runs verified contracts against real vetted adapters and checks shipping binaries (`conform`) |
+| Returns field reports as text plus a one-click GitHub issue link | Saves field reports locally and can file issues with `VECTOCHECK_REPORT_TOKEN` |
+| No edit hooks | Auto-verify hooks re-check on edits and block finishing on broken contracts |
 
-| Hosted connector (this link) | Local plugin (`/plugin install vectocheck@vectocheck`) |
-|---|---|
-| triage, guide, verify, explain, test, mutate, corpus, export tests, report, adapters | all of those, plus run, audit, conform, save, doctor |
-| Claude passes the project as text on every call | works on project folders on your computer |
-| keeps nothing: no files, no logs, no accounts | keeps the verified stamp, audit log and history in `.vectocheck/` |
-| never runs real actions (examples run against mocks) | runs verified contracts for real through vetted adapters |
-| field reports come back as a one-click GitHub link | field reports are saved locally, optionally filed with a token |
-| no hooks | hooks re-verify on every change and block finishing on a failing contract |
+## Why There Is No Sign-In, and What Protects It
 
-## Why there is no sign-in, and what protects it
+Hosted MCP connectors in claude.ai and ChatGPT work directly with either zero auth or full OAuth. Requiring user accounts adds friction before someone tests their first contract, while embedding a shared token in a public URL leaks it into screenshots and chat logs. So this endpoint stays open and read-only by design:
 
-claude.ai connectors accept either no sign-in or a full OAuth login. OAuth means building accounts,
-which is deferred. A secret in the URL would be copied into chats and screenshots and can't be
-revoked per person. So the hosted connector is open, and is made safe by what it is:
+* **Pure tools only.** Every hosted tool parses text, verifies contracts, generates tests, or runs examples against in-memory mocks. Nothing touches real files, external networks, or local programs. Folder and execution tools (`save`, `run`, `audit`, `conform`, `doctor`) are omitted from `hosted.py`.
+* **Zero persistence.** Requests are processed in memory or inside a temporary directory deleted before the response returns, with temporary paths scrubbed from output.
+* **Work caps** to protect free serverless capacity: 1 MB (1,000,000 bytes) per request body, 120,000 characters per text file, 500 expanded example cases, 2,000 corpus values, 40,000 mutation runs per `vectocheck_mutate` call (20,000 inside `vectocheck_verify`), 20 JSON-RPC messages per batch, and a **60-second** serverless `maxDuration` per request (`vercel.json`).
+* **Per-instance rate limits:** 60 requests per minute per caller and 600 per minute per serverless instance, held in memory to stop runaway loops. For a hard edge limit, configure a Vercel Firewall rule (below).
+* **Sanitized errors:** Internal tracebacks and server file paths never leave the handler.
 
-* **Pure tools only.** Every tool parses text, checks it and runs examples against mocks. Nothing
-  touches files, programs, networks or real adapters, so there is nothing to steal or break. The
-  tools that do touch real things (run, audit, conform, save, doctor) are not offered here.
-* **Nothing kept.** Each request is answered and forgotten. Tools that need a folder internally use a
-  throwaway temporary folder that is deleted before the answer goes out, and its path is removed
-  from every answer.
-* **Caps on work**, to protect the free hosting budget: 1 MB per request, 120,000 characters per
-  file, 500 example cases, 2,000 corpus values, 40,000 mutation runs, 20 messages per batch, and a
-  20-second time limit per request.
-* **Rate limits**: 60 requests a minute per caller and 600 a minute per server instance. They are
-  kept in memory, so each Vercel instance counts on its own; they stop runaway loops, not a
-  determined attacker. For a hard limit, add a Vercel Firewall rate-limit rule (below).
-* **No stack traces or server paths** in error messages.
+The bearer-token runtime gateway demo at `/mcp` (`api/mcp.py`) is completely separate and fails closed (`503`) unless configured with `VECTOCHECK_GATEWAY_TOKENS`.
 
-The bearer-token gateway at `/mcp` is separate and unchanged.
+### Optional: Hard Rate Limit in Vercel
 
-### Optional: a hard rate limit in Vercel
+In the Vercel dashboard: open project **vectocheck** -> **Firewall** -> **Configure** -> **New Rule**. Name it `connector rate limit`; set **If Request Path is one of** `/`, `/mcp-tools`, `/api/tools` (or matches `/api/tools` alongside `/` and `/mcp-tools`); **Then Rate Limit**, 100 requests per 60 seconds keyed by IP. Save, review changes, and publish.
 
-In the Vercel dashboard: project **vectocheck**, **Firewall**, **Configure**, **New Rule**. Name it
-`connector rate limit`; If **Request Path** **equals** `/`; Then **Rate Limit**, 100 requests per 60
-seconds, keyed by IP. Save, then **Review Changes** and **Publish**.
+## How It Works
 
-## How it works
+`api/tools.py` wraps `tools/vectocheck/vectocheck/hosted.py` and serves it on Vercel at `/`, `/mcp-tools`, `/api/tools`, and `/healthz` (`vercel.json` rewrites `/`, `/mcp-tools`, and `/healthz` to `/api/tools`, and `/mcp`, `/admin`, `/admin/:path*` to `/api/mcp`). It implements stateless MCP Streamable HTTP: `POST` JSON-RPC requests return `application/json` with no `Mcp-Session-Id`, `GET` with `Accept: text/event-stream` returns `405`, and a plain browser `GET` renders the setup page.
 
-`api/tools.py` serves `tools/vectocheck/vectocheck/hosted.py` at `/` (also `/mcp-tools` and
-`/api/tools`). It speaks MCP Streamable HTTP in stateless mode: a POST with JSON-RPC is answered with
-JSON, there is no `Mcp-Session-Id`, and a GET asking for an event stream gets 405. A plain GET in a
-browser shows a short page with the steps above. `GET /healthz` lists the tools. The tools reuse the
-local server's code (`mcp_server.py`), so a contract verifies the same way in both.
+When running `hosted.serve()` locally or hitting the `/healthz` rewrite on Vercel, `GET /healthz` returns JSON health status and the 12 tool names (`http://127.0.0.1:8788/healthz`).
 
-Run it on your computer: `python3 -c "from vectocheck.hosted import serve; serve().serve_forever()"`
-from `tools/vectocheck` with the repo's Python paths set, then use `http://127.0.0.1:8788/`.
+Run the hosted connector server locally from the repository root:
+
+```bash
+# macOS / Linux
+PYTHONPATH="$PWD/verifiers/python:$PWD/runtimes/python:$PWD/tools/vectocheck" python -c "from vectocheck.hosted import serve; serve().serve_forever()"
+```
+
+```powershell
+# Windows PowerShell
+$env:PYTHONPATH = "$PWD\verifiers\python;$PWD\runtimes\python;$PWD\tools\vectocheck"
+python -c "from vectocheck.hosted import serve; serve().serve_forever()"
+```
+
+Then connect your local MCP client to `http://127.0.0.1:8788/`.

@@ -6,7 +6,7 @@ The **VectoCheck (`vectocheck-protocol`)** repository is designed as a **determi
 
 1. **Atomic Verification:** Any change to the formal specifications or static verifiers is immediately tested against both the Python and Rust runtimes in a single Continuous Integration (CI) run.
 2. **Zero Manual Overhead:** Automated GitHub Actions pipelines execute unit tests, fuzzing suites, and Rust builds automatically, removing the need for manual command-line testing.
-3. **AI-Agent Discoverability:** Dedicated root-level instruction files (`CLAUDE.md` and `AGENTS.md`) allow AI coding assistants to immediately understand capability boundaries, unpack archives, and verify invariants autonomously.
+3. **AI-Agent Discoverability:** Dedicated root-level instruction files (`CLAUDE.md` and `AGENTS.md`) allow AI coding assistants to immediately understand capability boundaries and verify invariants autonomously.
 
 ---
 
@@ -25,61 +25,72 @@ To keep the repository modular and auditable, each of the six hardened ZIP archi
 
 ---
 
-## 3. Proposed Directory Structure
+## 3. Repository Directory Structure
 
 ```text
-vectocheck-protocol/
+vectocheck/
 |-- .github/
 |   |-- workflows/
-|   |   |-- ci-verify.yml            # Master CI pipeline triggered on every push/PR
+|   |   |-- ci-verify.yml            # Master CI pipeline: verifiers, unit tests, parity, benchmark gate
 |   |   |-- fuzz-adversarial.yml     # Automated 250-iteration property fuzzer workflow
-|   |   `-- rust-zero-dep-audit.yml  # Enforces zero external crates in Rust core
-|   `-- CODEOWNERS                   # Enforces review rules for critical security specs
+|   |   |-- rust-zero-dep-audit.yml  # Enforces zero external crates in Rust core
+|   |   `-- release-to-vercel.yml    # Manual batch release promotion from main to release
+|   |-- ISSUE_TEMPLATE/
+|   |   `-- field-report.md          # Template for AI and developer field reports
+|   `-- CODEOWNERS                   # Review rules for specs, verifiers, fixtures, CI
+|
+|-- api/
+|   |-- tools.py                     # Vercel entrypoint for hosted build-time MCP (/, /mcp-tools)
+|   |-- mcp.py                       # Vercel entrypoint for token-gated gateway (/mcp)
+|   `-- mock.py                      # Vercel mock mail/pay downstream servers for gateway demo
+|
+|-- benchmark/
+|   |-- BASELINE.json                # Recorded score bar (546/547 on v0.6.0 across 11 tasks)
+|   |-- README.md                    # Benchmark rules and frontier check documentation
+|   `-- tasks/                       # 11 real-world and domain tasks with holdout cases
+|
+|-- bin/
+|   `-- vectocheck                   # POSIX launcher for the VectoCheck CLI and MCP server
 |
 |-- ci/
-|   |-- verify_all.sh                # Single-entry orchestration script for AI/CI runners
-|   `-- check_zero_deps.py           # Verifies Cargo.toml / pyproject.toml purity
+|   |-- verify_all.py                # Cross-platform verification runner (Windows, macOS, Linux)
+|   |-- verify_all.sh                # POSIX verification script for local runs and CI parity
+|   |-- check_vectors.sh             # Runs a verifier over valid and invalid .air fixtures
+|   `-- check_zero_deps.py           # Audits manifests, Cargo.lock, and all Python imports for zero deps
 |
 |-- specs/
-|   |-- README.md                    # Human & LLM guide to VectoCheck formal semantics
-|   |-- grammar/                     # EBNF / schema definitions for verifiable contracts
-|   |-- proofs/                      # Formal decidability & termination proofs
-|   `-- capabilities/                # Explicit capability token & authority models
+|   |-- README.md                    # Guide to VectoCheck formal semantics
+|   |-- contracts/                   # Canonical agent_harness.air contract
+|   |-- grammar/                     # EBNF definitions (vectocheck_v0_3.ebnf)
+|   `-- proofs/                      # Formal decidability and termination proofs
 |
 |-- verifiers/
-|   |-- python/                      # Reference static contract & type verifier
-|   `-- rust/                        # High-assurance zero-dependency Rust validator
-|       |-- Cargo.toml
-|       `-- src/
+|   |-- python/                      # Reference static lexer, parser, and AST verifier (vectocheck_py)
+|   `-- rust/                        # Zero-dependency Rust verifier and execution engine
+|       |-- Cargo.toml               # Two binaries: vectocheck-check and vectocheck-run
+|       `-- src/                     # lib.rs (verifier), runtime.rs (interpreter), ffi.rs (C/Wasm ABI)
 |
 |-- runtimes/
-|   |-- python/                      # Hardened Python sandbox & contract executor
-|   |   |-- pyproject.toml
-|   |   `-- vectocheck_runtime/
-|   `-- rust/                        # Hardened zero-dependency Rust execution engine
-|       |-- Cargo.toml
-|       `-- src/
+|   |-- python/                      # Python contract interpreter, host capabilities, vault, audit log
+|   `-- engine/                      # Embeddable Rust/Wasm engine + JS/TS and Python ctypes bindings
 |
 |-- inspector/
-|   |-- README.md                    # Guide to trace inspection and capability auditing
-|   |-- dashboard/                   # UI/Web inspector for visualizing agent boundaries
-|   `-- trace-parser/                # Deterministic execution log analyzer
+|   `-- dashboard/                   # Loopback trace inspector UI (vectocheck_dashboard)
+|
+|-- tools/
+|   `-- vectocheck/                  # Build-time MCP, CLI, scanner, mutator, test exporter, and runtime MCP gateway
 |
 |-- tests/
-|   |-- unit/                        # Core Python unittest suites for verifier & runtime
-|   |-- adversarial/                 # Privilege-escalation & ambient-authority attack vectors
-|   |-- fuzzer/                      # 250-iteration property-based fuzzer
-|   `-- fixtures/                    # Shared valid/invalid VectoCheck contract samples
+|   |-- fixtures/
+|   |   |-- valid_vectors/           # 5 valid .air modules accepted by both verifiers
+|   |   `-- invalid_vectors/         # 71 exploit .air files + EXPECTED.tsv error codes
+|   `-- redteam/                     # End-to-end red-team suite, property fuzzer, verifier & runtime diff fuzzers
 |
-|-- docs/
-|   |-- ARCHITECTURE.md              # High-level overview of VectoCheck guarantees
-|   |-- SECURITY_MODEL.md            # Threat model & capability-security explanation
-|   `-- NON_DEVELOPER_GUIDE.md       # Plain-language guide for managing the repo via AI
-|
-|-- CLAUDE.md                        # Direct operational instructions for Claude Code
-|-- AGENTS.md                        # Universal context file for AI coding assistants
-|-- LICENSE                          # Open-source or proprietary license file
-`-- README.md                        # Project landing page & status badges
+|-- .claude-plugin/, commands/, hooks/, skills/   # Claude Code plugin, 4 portable SKILL.md playbooks, auto-verify hooks
+|-- deploy/vercel/, vercel.json      # Vercel routing and demo gateway config
+|-- docs/                            # Setup, connector, gateway, architecture, assessments, case studies
+|-- CLAUDE.md, AGENTS.md             # Operational instructions for AI coding assistants
+|-- BRAND.md, CONTRIBUTING.md, LICENSE, SECURITY.md, README.md
 ```
 
 ---
@@ -91,55 +102,57 @@ All code in the repository is subordinate to `/specs`. Any modification to how a
 
 ### 4.2 `/verifiers` & `/runtimes` (Dual-Ecosystem Parity)
 Separating static verification (`/verifiers`) from execution (`/runtimes`) mirrors VectoCheck's core security guarantee: **invalid or over-privileged contracts fail statically before execution begins**. Since v0.3 the runtime has no parser of its own: it imports the Python verifier's front end and interprets the AST that was verified, so the checked program and the executed program cannot differ.
-* **Python Implementation:** Optimized for rapid AI-agent integration, LLM tool-calling hooks, and readable reference logic.
-* **Rust Implementation:** A line-for-line port of the Python verifier (verification only; contracts are executed by the Python runtime). Strictly zero-dependency (`Cargo.toml` contains `[dependencies]` with zero external crates) to eliminate supply-chain risk and guarantee memory-safe, deterministic validation.
+* **Python Implementation:** Reference verifier (`verifiers/python/`) and reference contract interpreter (`runtimes/python/`), used by the VectoCheck CLI, hosted MCP server, and local MCP gateway.
+* **Rust Implementation & Embeddable Engine:** `verifiers/rust/` provides a line-for-line port of the Python verifier (`vectocheck-check`) AND a full deterministic Rust execution engine (`verifiers/rust/src/runtime.rs`, exposed via `vectocheck-run`, C ABI in `src/ffi.rs`, and WebAssembly + Python ctypes wrappers in `runtimes/engine/`). Strictly zero-dependency (`Cargo.toml` has no `[dependencies]`). Both the Python and Rust engines produce identical return values, `Err` strings, capability call logs, fuel exhaustion, and depth bounds, enforced on every CI run by `tests/redteam/fuzz/runtime_differential_fuzzer.py`.
 
 ### 4.3 `/tests` (Adversarial & Fuzzing Quarantine)
-Housing all adversarial payloads and the 250-iteration fuzzer in a top-level `/tests` directory ensures that intentionally malformed contracts used to test security boundaries are cleanly isolated from production runtime modules.
+Housing all adversarial payloads, exploit vectors (`tests/fixtures/invalid_vectors/`), and differential/property fuzzers (`tests/redteam/fuzz/`) in a top-level `/tests` directory ensures that intentionally malformed contracts used to test security boundaries are cleanly isolated from production runtime modules.
 
 ### 4.4 `/inspector` (Observability)
-Provides human-readable visibility into what an LLM is permitted to do versus what was blocked, translating strict algebraic capability checks into clear audit trails.
+Provides human-readable loopback trace visibility into what an agent is permitted to do versus what was blocked, writing tamper-evident SHA-256 / HMAC hash-chained audit trails.
+
+### 4.5 `/tools/vectocheck` (Build-Time Rule Checker & Runtime MCP Gateway)
+* **Build-Time Rule Checker (`mcp_server.py`, `hosted.py`, `scan.py`, `mutate.py`, `export.py`):** Scans existing code, drafts and checks `.air` contracts, measures mutation coverage, asks founder confirmation questions, and exports standard-library tests with a drift guard.
+* **Runtime MCP Safety Gateway (`gateway/`):** Sits as a proxy between an AI client and downstream MCP servers, running a pure `.air` `decide()` policy on every tool call with per-session budgets, tool-definition pinning, single-use approvals, and hash-chained audit logs.
 
 ---
 
 ## 5. AI-Native Configuration (`CLAUDE.md` & `AGENTS.md`)
 
-Because VectoCheck is built for AI-native workflows—and so you do not have to run terminal commands manually—the root directory includes `CLAUDE.md`. When Claude Code opens this repository, it automatically reads `CLAUDE.md` and follows strict operational rules:
+Because VectoCheck is built for AI-native workflows, the root directory includes `CLAUDE.md` and `AGENTS.md`. When an AI coding assistant opens this repository, it reads those rules directly:
 
-1. **Unpack & Map:** Automatically extract the six ZIP packages into their designated folders above without altering security invariants.
-2. **Self-Verification:** Run Python `unittest` suites, execute the 250-iteration fuzzer, and run `cargo test` on the Rust validator inside its own sandboxed environment, reporting results in plain English.
-3. **Zero-Dependency Guardrail:** Never add third-party packages or external Rust crates when proposing fixes or updates.
-4. **No Ambient Authority:** Maintain strict capability passing across all modules.
+1. **Specs Lead Code:** Update `specs/` before changing parser, checker, or verifier logic.
+2. **Self-Verification:** Run `ci/verify_all.sh` (zero-dependency audit, vector checks, Python unit tests, red-team suite, Rust tests, verifier and runtime differential fuzzers, Wasm/ctypes engine tests, and `vectocheck bench check`) locally before reporting completion.
+3. **Zero-Dependency Guardrail:** Never add third-party Python packages or external Rust crates.
+4. **No Ambient Authority & Lockstep Parity:** Maintain explicit capability passing and identical Python/Rust verification and runtime behavior.
 
 ---
 
 ## 6. Continuous Integration (GitHub Actions) Design
 
-Once hosted on GitHub, the workflows inside `/.github/workflows/` act as an automatic gatekeeper every time an AI assistant or contributor proposes a change:
+The workflows inside `.github/workflows/` act as an automatic gatekeeper on pushes and pull requests:
 
 * **Stage 1: Zero-Dependency Audit (`rust-zero-dep-audit.yml`)**
-  Scans `Cargo.toml` and `pyproject.toml` to confirm no unauthorized external libraries were introduced.
-* **Stage 2: Static & Unit Verification (`ci-verify.yml`)**
-  Runs both verifiers over the canonical contract, the valid fixtures and every exploit vector (checking the expected error code), the Python `unittest` suites, the Rust tests (`cargo test --locked`), and the Python/Rust differential fuzzer.
+  Scans `Cargo.toml` and `pyproject.toml` files to confirm no external libraries were introduced.
+* **Stage 2: Static, Parity, Engine & Benchmark Verification (`ci-verify.yml`)**
+  Runs both verifiers over the canonical contract and all valid/invalid fixtures via `ci/check_vectors.sh`, runs Python unit tests (`verifiers/python`, `runtimes/python`, `inspector/dashboard`, `tools/vectocheck`), runs Rust `cargo test --locked`, executes the verifier and runtime differential fuzzers across native Rust, WebAssembly, and Python ctypes builds, and finishes with the `vectocheck bench check` regression gate.
 * **Stage 3: Adversarial & Property Fuzzing (`fuzz-adversarial.yml`)**
-  Executes the 250-iteration fuzzer and adversarial attack fixtures to confirm capability boundaries cannot be bypassed.
-
-If all three stages pass, GitHub displays a green checkmark on the repository, giving you visual confirmation that the protocol remains mathematically sound without writing or running a single line of code yourself.
+  Executes the 250-iteration property fuzzer and red-team test suite against hostile host capabilities.
+* **Batch Release (`release-to-vercel.yml`)**
+  Manually promotes `main` to `release` so Vercel performs a single batched production deployment (`docs/RELEASING.md`).
 
 ---
 
 ## 7. Recommended Repository Settings on GitHub
 
-When initializing this repository on GitHub (which Claude Code can also configure via the GitHub CLI if desired), apply the following settings:
-
 * **Default Branch:** `main` (Protected).
 * **Branch Protection Rules:**
   * Require a Pull Request before merging changes into `main`.
   * Require status checks to pass (`ci-verify`, `fuzz-adversarial`, `rust-zero-dep-audit`) before merging.
-* **Issues & Discussions:** Enable GitHub Issues for tracking future capability extensions or LLM adapter integrations.
+* **Issues & Discussions:** Enable GitHub Issues for tracking field reports (`vectocheck_report`) and capability extensions.
 
 ---
 
 ## 8. Status of this document
 
-Sections 2 and 3 describe the planned layout from the original six packages. Directories that were planned but do not exist yet (`runtimes/rust`, `inspector/trace-parser`, `specs/capabilities`, `docs/SECURITY_MODEL.md`, `docs/NON_DEVELOPER_GUIDE.md`, `CODEOWNERS`) are not implemented. `README.md` lists what the repository actually contains.
+Sections 1 and 2 capture the original six-package scaffold from v0.1/v0.2. Section 3 reflects the current repository layout on disk. Legacy planned paths that were superseded or never created: `runtimes/rust/` (implemented instead as `verifiers/rust/src/runtime.rs` plus `runtimes/engine/`), `inspector/trace-parser/`, `specs/capabilities/`, `docs/SECURITY_MODEL.md` (covered by `SECURITY.md`, `docs/GATEWAY.md`, and `docs/CONNECTOR.md`), and `docs/NON_DEVELOPER_GUIDE.md` (covered by `README.md` and `docs/SETUP.md`). `.github/CODEOWNERS` is implemented and active.

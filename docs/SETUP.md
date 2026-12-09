@@ -1,6 +1,9 @@
 # Setup Guide: Claude Code, Codex, and Antigravity
 
-You can connect VectoCheck (`vectocheck`) in two ways. The hosted MCP server takes under 60 seconds with nothing to install. A local clone adds the 4 built-in skills, real project execution, and the Allow / Block / Ask safety gateway.
+You can connect VectoCheck (`vectocheck`) for two distinct workflows:
+
+* **Track 1 — Check Your Code & Rules (Build-Time MCP):** Connect the hosted MCP at `https://vectocheck.vercel.app` (under 60 seconds, nothing to install) or run `bin/vectocheck mcp` locally. It scans repos, turns plain-English intent into `.air` contracts, runs mutation checks, and exports native unit tests. It does **not** block live email, payment, or database calls.
+* **Track 2 — Guard Live Agent Calls (Runtime MCP Safety Gateway):** Clone the repo and run `vectocheck gateway` locally in front of external MCP servers so every live call passes an **Allow / Ask Human / Block** `.air` policy and hash-chained audit check before running.
 
 **Zero-terminal setup:** Paste this single sentence into Claude Code, Codex, or Antigravity and let your agent set it up for you:
 
@@ -8,11 +11,11 @@ You can connect VectoCheck (`vectocheck`) in two ways. The hosted MCP server tak
 Connect VectoCheck from https://github.com/robbendana/vectocheck (or https://vectocheck.vercel.app for zero-install hosted tools) and set it up for my coding tool following docs/SETUP.md.
 ```
 
-## 1. 60-Second Hosted MCP Connector (No Install, No Sign-In)
+## 1. 60-Second Hosted MCP Connector (Track 1: Build-Time Checker — No Install, No Sign-In)
 
 The live connector runs at **`https://vectocheck.vercel.app`**. It provides 12 read-only tools for scanning code, drafting contracts, verifying rules, running mutation checks, explaining decisions in plain English, and exporting native tests.
 
-It keeps nothing, stores no logs, and never runs real actions on your machine. Every response includes a `Next:` step and built-in playbooks (`vectocheck://playbook/build`, `harden`, `review-code`), so your AI knows the workflow automatically.
+It keeps nothing, stores no logs, and never runs real actions on your machine or intercepts live tool calls. Every response includes a `Next:` step and built-in playbooks (`vectocheck://playbook/scan`, `build`, `harden`, `review-code`), so your AI knows the workflow automatically.
 
 ### Claude Code
 

@@ -1,6 +1,6 @@
 # Contributing to VectoCheck
 
-Thank you for helping make VectoCheck and VectoCheck stronger. Before opening a pull request, keep these core project rules in mind:
+Thank you for helping make VectoCheck stronger. Before opening a pull request, keep these core project rules in mind:
 
 ## Core Invariants
 

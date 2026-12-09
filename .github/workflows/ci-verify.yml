@@ -50,9 +50,11 @@ jobs:
           for e in examples/*/; do [ -f "$e/app.air" ] || continue; python3 -m vectocheck check "$e"; done
           python3 -m vectocheck doctor
           python3 -m vectocheck mutate examples/tool_review
+          python3 -m vectocheck mutate examples/connector_args
           python3 -m vectocheck skills --check
           for e in examples/*/; do [ -f "$e/app.air" ] || continue; python3 -m vectocheck export-tests "$e" --check; done
           python3 -m vectocheck gateway check examples/gateway_demo/vectocheck-gateway.json
+          python3 -m vectocheck gateway check ../../deploy/vercel/vectocheck-gateway.json
 
       - name: Rust validator tests
         working-directory: verifiers/rust

@@ -92,12 +92,12 @@ For any model output and any behaviour of the host capabilities, one step of `sp
 
 The property fuzzer checks these against a host whose capabilities return garbage or raise at random. To confirm the fuzzer can actually see a violation, I removed the approval check and then the allow-list check from a copy of the contract; it caught both.
 
-## 5. How it is tested
+## 5. How it is tested (v0.3 hardening snapshot)
 
-| Check | Before | Now |
+| Check | Before (v0.2) | At v0.3 |
 | --- | --- | --- |
-| Exploit vectors, each with an expected error code, both verifiers | 12 (verdict only) | 31 (verdict and code) |
-| Valid programs both verifiers must accept | 1 (the canonical contract) | 3 |
+| Exploit vectors, each with an expected error code, both verifiers | 12 (verdict only) | 31 (verdict and code; 54 today) |
+| Valid programs both verifiers must accept | 1 (the canonical contract) | 3 (5 today) |
 | Python verifier tests | 12 | 18 |
 | Rust verifier tests | 5 | 12 |
 | Runtime tests | 26 | 60 |
@@ -107,17 +107,21 @@ The property fuzzer checks these against a host whose capabilities return garbag
 
 No existing test or vector was removed to make anything pass. Tests that asserted v0.2 behaviour which this change deliberately replaces were rewritten to assert the stricter behaviour (for example: a contract violation is now an `Err` with nothing executed, where it used to be an exception).
 
-## 6. What is still open
+## 6. What was open at v0.3, and status as of v0.6.0
 
-These are real limits. None of them is hidden by a passing test.
+These are real limits recorded at v0.3, alongside their resolution status on `v0.6.0`:
 
-1. **Types are checked at run time, not statically.** A contract that passes a string where an integer is expected verifies, and then returns an `Err` when it runs. This is safe but late. Static expression typing is the most valuable next step.
-2. **Statements have no terminator.** `a` on one line followed by `(b)` on the next is the call `a(b)`. Both verifiers and the interpreter agree, so it is not a bypass, but it can surprise an author.
-3. **Approval is only as good as the host's prompt.** The dashboard asks once per run. A real deployment needs a per-write prompt that shows the title and body.
-4. **Rolling back the audit log and its anchor together** to an older genuine pair cannot be detected from the same directory. Closing it needs the head stored somewhere the agent cannot write; the hooks exist, a destination does not.
-5. **Rust verifies but does not execute.** Only the Python runtime interprets contracts, so "two independent implementations" applies to verification only.
-6. **The host is trusted.** The vault, the network client and the approval function are ordinary Python. VectoCheck bounds what the contract and the model can ask for; it does not sandbox the host.
-7. **The formal spec is prose.** `FORMAL_DECIDABILITY_SPEC.md` states the termination and effect arguments; nothing has been machine-checked.
+1. **Types checked at run time vs. statically (Resolved in `v0.6.0`: `E_TYPE_MISMATCH`).** Both the Python (`verifiers/python/vectocheck_py/checker.py`) and Rust (`verifiers/rust/src/lib.rs`) verifiers now run a lockstep static expression type-checking pass (`check_types`), catching mismatched returns, operator operands, `.field`/`with` records, list/map/option/result constructors, and builtin calls up front (closing `gateway-mail-and-payments::refuses/policy_type_error.air`, and expanding `tests/fixtures/invalid_vectors/` to 71 vectors).
+2. **Statements have no terminator (Open by design).** `a` on one line followed by `(b)` on the next is the call `a(b)`. Both verifiers and both interpreters agree, so it is not a bypass, though it can surprise an author.
+3. **Dashboard approval prompt granularity (Resolved in `v0.6.0`: per-write approval UI).** `inspector/dashboard/vectocheck_dashboard/dashboard_server.py` now supports interactive per-write review (`review_writes` + `POST /api/approve`), pausing `approve.mutation(title, body)` cleanly, recording `ApprovalRequested` / `ApprovalDecided` on the hash-chained audit log, and showing the operator the exact `title`, `body`, and `body_sha256` before any write runs, while keeping headless pre-authorization off by default.
+4. **Rolling back the audit log and its anchor together (Open).** Rolling back both files to an older genuine pair cannot be detected from the same directory. Closing it needs the head stored somewhere the agent cannot write; the hooks exist, a destination does not.
+5. **Rust execution engine (Resolved since v0.3.1).** Rust no longer only verifies. `verifiers/rust/src/runtime.rs` (`vectocheck-run`), the WebAssembly build (`runtimes/engine/dist/vectocheck_engine.wasm`), and the Python ctypes library (`runtimes/engine/python`) now execute verified contracts with identical results, `Err` text, fuel accounting, and depth bounds, verified on every CI run by `tests/redteam/fuzz/runtime_differential_fuzzer.py`.
+6. **The host is trusted (Open by design).** The vault, the network client and the approval function are ordinary Python. VectoCheck bounds what the contract and the model can ask for; it does not sandbox the host.
+7. **The formal spec is prose (Open).** `FORMAL_DECIDABILITY_SPEC.md` states the termination and effect arguments; nothing has been machine-checked.
+
+### Additional `v0.6.0` hardening completed
+
+* **Property-based `ensures` checking (Resolved in `v0.6.0`: `X_ENSURES_VIOLATED`):** `tools/vectocheck/vectocheck/falsify.py` synthesizes edge inputs outside `examples.json` for pure `ensures` functions (`not fn.effects`), closing `vectobots-connector-approval::bug/ensures-broken-off-examples`. (Gateway policy `ensures` falsification remains open as the `v0.7.0` frontier check `gateway-mail-and-payments::refuses/frontier_policy_ensures_broken.air`.)
 
 ## 7. How to reproduce
 
