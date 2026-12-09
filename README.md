@@ -52,6 +52,8 @@ People sometimes confuse the hosted URL (`https://vectocheck.vercel.app`) with t
 
 <img src="docs/assets/vectocheck-architecture.png" alt="VectoCheck Two-Layer Protection Architecture: Build-Time Contract Guard and Runtime MCP Safety Gateway" width="100%" />
 
+<img src="docs/assets/vectocheck-two-tracks-flow.png" alt="How Both Tracks Connect Your Tools: Track 1 Build-Time MCP Tools and Track 2 Runtime Safety Gateway Proxy" width="100%" />
+
 ---
 
 ## Who Can Use VectoCheck: 10 Real-World Sectors and Use Cases

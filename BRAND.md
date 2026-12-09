@@ -19,6 +19,7 @@ Click any download link below to open or save the standalone file in [`docs/asse
 | **High-Res Square Icon** | Social posts, thumbnails, app tiles | High-Res PNG | [`vectocheck-logo.png`](docs/assets/vectocheck-logo.png) |
 | **Dual-Architecture Hero Banner** | Repository homepage and launch announcements | High-Res PNG (16:9) | [`vectocheck-hero.png`](docs/assets/vectocheck-hero.png) |
 | **Two-Layer Architecture Diagram** | Explaining the live safety gate alongside the code guard | High-Res PNG (16:9) | [`vectocheck-architecture.png`](docs/assets/vectocheck-architecture.png) |
+| **Two-Tracks Flow Diagram** | Showing how Track 1 and Track 2 connect your tools | High-Res PNG (16:9) | [`vectocheck-two-tracks-flow.png`](docs/assets/vectocheck-two-tracks-flow.png) |
 | **Dual-Engine Parity Graph** | Architecture talks and verification deep dives | High-Res PNG (16:9) | [`vectocheck-verification-graph.png`](docs/assets/vectocheck-verification-graph.png) |
 
 <p align="center">
