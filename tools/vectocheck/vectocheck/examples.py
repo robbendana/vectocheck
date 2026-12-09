@@ -373,6 +373,8 @@ def _expand_table(t: dict) -> tuple[list[dict], list[Problem]]:
     base_args = t.get("args", {})
     if not isinstance(base_args, dict):
         return bad("a table's args must be an object (named arguments)")
+    if len(rows) > MAX_CASES:
+        return bad(f"table has more than {MAX_CASES} rows")
     out = []
     for i, row in enumerate(rows, 1):
         if not isinstance(row, list) or len(row) != len(cols):
@@ -403,11 +405,14 @@ def _expand_property(p: dict) -> tuple[list[dict], list[Problem]]:
     base_args = p.get("args", {})
     if not isinstance(base_args, dict):
         return bad("a property's args must be an object (named arguments)")
+    total = 1
+    for vals in fe.values():
+        total *= len(vals)
+        if total > MAX_CASES:
+            return bad(f"for_each makes more than {MAX_CASES} cases")
     combos: list[dict] = [{}]
     for k, vals in fe.items():
         combos = [{**c, k: v} for c in combos for v in vals]
-        if len(combos) > MAX_CASES:
-            return bad(f"for_each makes more than {MAX_CASES} cases")
     out = []
     for c in combos:
         case = _base_case(p, PROPERTY_KEYS)

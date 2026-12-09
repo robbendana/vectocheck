@@ -9,7 +9,7 @@
       "name": "vectocheck",
       "source": "./",
       "description": "Contract-first coding: write and verify a VectoCheck contract and its examples before writing code.",
-      "version": "0.5.0"
+      "version": "0.6.0"
     }
   ]
 }

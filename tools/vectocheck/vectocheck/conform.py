@@ -33,6 +33,7 @@ from typing import Any
 PROTOCOL = "vectocheck-conform/1"
 MAX_LINE = 1_000_000
 MAX_MESSAGES = 10_000
+MAX_STDERR = 65_536
 
 
 class Caps:
@@ -155,6 +156,21 @@ def _reader(stream, q: "queue.Queue[Any]") -> None:
         q.put(None)
 
 
+def _drain_stderr(stream, chunks: list[str], limit: int = MAX_STDERR) -> None:
+    kept = 0
+    try:
+        while True:
+            chunk = stream.read(4096)
+            if not chunk:
+                break
+            if kept < limit:
+                take = chunk[: limit - kept]
+                chunks.append(take)
+                kept += len(take)
+    except (OSError, ValueError):
+        pass
+
+
 def run_case(command: list[str], case: dict, max_calls: dict, timeout: float = 10.0, cwd: str | None = None,
              calls_mode: str = "observed", errors_mode: str = "text", labels: str = "strict") -> CaseResult:
     res = CaseResult(case["name"], case.get("says", ""), False)
@@ -169,7 +185,7 @@ def run_case(command: list[str], case: dict, max_calls: dict, timeout: float = 1
     out_q: "queue.Queue[Any]" = queue.Queue()
     err_chunks: list[str] = []
     readers = [threading.Thread(target=_reader, args=(proc.stdout, out_q), daemon=True),
-               threading.Thread(target=lambda: err_chunks.append(proc.stderr.read()), daemon=True)]
+               threading.Thread(target=_drain_stderr, args=(proc.stderr, err_chunks), daemon=True)]
     for th in readers:
         th.start()
 

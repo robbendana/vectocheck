@@ -16,6 +16,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    Float(f64),
     Str(String),
     List(Vec<Value>),
     Obj(BTreeMap<String, Value>),
@@ -37,6 +38,13 @@ impl Value {
         if let Value::Obj(m) = self { m.get(key) } else { None }
     }
     pub fn as_i64(&self) -> Option<i64> { if let Value::Int(n) = self { Some(*n) } else { None } }
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Float(f) => Some(*f),
+            Value::Int(n) => Some(*n as f64),
+            _ => None,
+        }
+    }
     pub fn as_str(&self) -> Option<&str> { if let Value::Str(s) = self { Some(s) } else { None } }
     pub fn as_bool(&self) -> Option<bool> { if let Value::Bool(b) = self { Some(*b) } else { None } }
     pub fn to_json(&self) -> String {
@@ -44,6 +52,7 @@ impl Value {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
+            Value::Float(f) => if f.is_finite() { f.to_string() } else { "null".to_string() },
             Value::Str(s) => {
                 let mut o = String::from("\"");
                 for ch in s.chars() {

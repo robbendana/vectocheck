@@ -7,7 +7,8 @@
     "amount parsing: spaces, exponents, signs, Int32 overflow, wrong JSON types",
     "argument limits enforced before the policy runs",
     "policies the gateway must refuse to load",
-    "frontier: a policy type error only static typing can catch"
+    "static typing catches a policy return type error (solved in 0.6.0)",
+    "frontier: gateway policy ensures falsification"
   ],
   "checks": [
     {
@@ -26,7 +27,8 @@
         "policy_with_capability.air",
         "policy_wrong_verdicts.air",
         "policy_unverifiable.air",
-        "frontier_policy_type_error.air"
+        "policy_type_error.air",
+        "frontier_policy_ensures_broken.air"
       ]
     }
   ]

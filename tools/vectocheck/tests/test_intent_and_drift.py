@@ -195,7 +195,7 @@ class TestPutToAVibeCoder(unittest.TestCase):
                                   "args": {"amount": 900, "note": "x"},
                                   "mocks": {"boss.approve": [{"ok": True}], "clock.today": {"ok": "2026-11-28"},
                                             "ledger.save": [{"ok": None}]}})
-        self.assertIn("on your 6 real categorys", qs.friction)
+        self.assertIn("on your 6 real categories", qs.friction)
         self.assertNotIn("ask the person", qs.friction)
         self.assertIn("rejected", qs.friction)
         self.assertIn("ledger save on", qs.friction)
@@ -338,8 +338,12 @@ class TestDriftGuard(unittest.TestCase):
         r = self.run_guard()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("VectoCheck guard OK", r.stdout)
-        hr = subprocess.run(["sh", ".git/hooks/pre-commit"], cwd=self.repo, capture_output=True, text=True)
-        self.assertEqual(hr.returncode, 0, hr.stdout + hr.stderr)
+        sh_bin = shutil.which("sh") or (
+            r"C:\Program Files\Git\bin\sh.exe" if Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else None
+        )
+        if sh_bin:
+            hr = subprocess.run([sh_bin, ".git/hooks/pre-commit"], cwd=self.repo, capture_output=True, text=True)
+            self.assertEqual(hr.returncode, 0, hr.stdout + hr.stderr)
         # exporting again changes nothing
         before = (self.p / g.LOCK).read_text(encoding="utf-8")
         self.export()

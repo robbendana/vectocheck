@@ -25,18 +25,18 @@ question about this version, and the score is how many pass.
 | :--- | :--- | ---: |
 | `vectobots-connector-approval` | Rob's VectoBots go / ask / always-ask rules for connector tool calls, with 88 held-out real tool names from Gmail, Calendar, Drive, Slack, GitHub and SQL tools (camelCase, `get_and_send_all`, attendees given as a string, SQL column names that look like commands) | 105 |
 | `expense-export-and-conformance` | The expense approver as the spec for hand-written Python: exported tests and `vectocheck conform` must pass on the real code and catch 5 planted bugs in it (including a crash), and drift must be detected | 35 |
-| `gateway-mail-and-payments` | The gateway policy against 31 real bypass attempts (recipient smuggling, look-alike domains, newline injection, secrets, amount parsing, oversized arguments) and 4 policies it must refuse to load | 58 |
-| `vectobots-approval-kinds` | The second VectoBots field report: which approval card (delete, payment, public share, send, change) each connector tool name gets, with shared word lists as named constants, `check_out` caught by `words_plain`, 36 held-out real names, and every mutant caught. Added open on 0.3.0 (no constants); solved by 0.4.0 | 41 |
+| `gateway-mail-and-payments` | The gateway policy against 23 normal example calls, 31 real bypass attempts (recipient smuggling, look-alike domains, newline injection, secrets, amount parsing, oversized arguments), and 5 invalid policies it must refuse to load | 59 |
+| `vectobots-approval-kinds` | The second VectoBots field report: which approval card (delete, payment, public share, send, change) each connector tool name gets, with shared word lists as named constants, `check_out` caught by `words_plain`, 36 held-out real names, and every mutant caught. Added open on 0.3.0 (no constants); solved by 0.4.0 | 42 |
 | `vectobots-go-or-ask` | The second round of the VectoBots field report: a rule that only cares about go or ask, whatever the approval card says. One table per outcome with `{"ok_kind": ...}`, label-only mutants are not gaps, a forgotten send or write word still is, 36 held-out real names. Added open on 0.4.0 (no `ok_kind`); solved by 0.5.0 | 44 |
 | `tip-splitter` | The first project built end to end in Claude Code with the plugin: text people type, division at the Int32 limit | 25 |
-| `calc-invoice-total` | A calculation with no capabilities: percent discount, tax in basis points rounded half up, nothing may overflow at the biggest values, every range limit at and one past its edge. Not an approval project | 38 |
-| `form-signup-check` | A form check: email shape (dots before the @ are fine), password length, typed age. The first draft wrongly rejected `john.doe@example.com`; the held-out real-looking addresses catch that. Not an approval project | 44 |
+| `calc-invoice-total` | A calculation with no capabilities: percent discount, tax in basis points rounded half up, nothing may overflow at the biggest values, every range limit at and one past its edge. Not an approval project | 41 |
+| `form-signup-check` | A form check: email shape (dots before the @ are fine), password length, typed age. The first draft wrongly rejected `john.doe@example.com`; the held-out real-looking addresses catch that. Not an approval project | 47 |
 | `state-order-lifecycle` | A state machine over typed states and events: all 56 state-and-event pairs checked, and state names such as `pending` are only states. Not an approval project | 72 |
 | `limit-refund` | A money limit with one capability that must not be called when refused: never more than what is left, never after 30 days, a failing provider. Not an approval project | 30 |
+| `scan-any-codebase` | Point anything at `vectocheck scan`: game scripts, UI form and control rules, billing code, agent tools, plain descriptions, and noise rejection when code has no rules. Not an approval project | 47 |
 
 **Keep the mix honest.** Real feedback tends to come from one project at a time, so the benchmark must not lean
-on it. Before this round five of the six tasks were approval or tool-policy shaped. Now five of ten are
-not (the tip splitter, a calculation, a form, a state machine, a money limit). When a field report adds a
+on it. Originally five of six tasks were approval or tool-policy shaped. Now **6 of 11 tasks** are not (the repo scanner, the tip splitter, a calculation, a form, a state machine, and a money limit), totaling **547 checks** (`546` passing on `v0.6.0`, `1` open frontier check for `v0.7.0`). When a field report adds a
 task, add one of a different kind beside it, and restate the fix without that project's words.
 
 The kinds of check, all defined in `tools/vectocheck/vectocheck/bench.py`:
@@ -85,13 +85,14 @@ reached by an example):
   reaches returns the wrong type. `check` now refuses the unreached branch. Static expression typing
   (on the roadmap) would also catch the type error itself.
 
-Still open:
+Solved in `v0.6.0` (renamed from `frontier-` / `frontier_` once solved):
 
-* `gateway-mail-and-payments::refuses/frontier_policy_type_error.air`: the same mistake in a
-  gateway policy. The gateway fails closed when it happens, but should refuse the policy up front.
-* `vectobots-connector-approval::bug/frontier-ensures-broken-off-examples`: a bug that breaks the
-  contract's own `ensures` only on names no example uses (`get_delete_old_logs` goes ahead).
-  Checking `ensures` on generated inputs would catch it.
+* `gateway-mail-and-payments::refuses/policy_type_error.air`: static expression type-checking (`E_TYPE_MISMATCH`) across Python and Rust now refuses mismatched return/operator types up front before a policy ever loads.
+* `vectobots-connector-approval::bug/ensures-broken-off-examples`: property-based `ensures` falsification (`X_ENSURES_VIOLATED`) synthesizes edge inputs outside `examples.json` for pure contracts and catches `get_delete_old_logs` breaking `review`'s postcondition.
+
+Still open on `v0.6.0` (targeted for `v0.7.0`):
+
+* `gateway-mail-and-payments::refuses/frontier_policy_ensures_broken.air`: a gateway policy whose `decide` function breaks its own `ensures` clause on a rare branch; gateway `Policy` loading currently runs static verification + interface checks without `ensures` falsification.
 
 ## Turning a field report into a task
 

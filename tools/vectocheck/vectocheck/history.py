@@ -43,7 +43,7 @@ def record(state, snap: dict) -> None:
     if h.get("current") != snap:
         h = {"previous": h.get("current"), "current": snap}
         state.mkdir(parents=True, exist_ok=True)
-        (state / HISTORY).write_text(json.dumps(h, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        (state / HISTORY).write_text(json.dumps(h, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def baseline(state, snap: dict) -> dict | None:

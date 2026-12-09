@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from .. import __version__
 from .core import INSTRUCTIONS, AskHuman, Gateway, Session
 
-PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-VERSION = "0.1.0"
+PROTOCOL_VERSIONS = ("2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+VERSION = __version__
 
 
 def ok(mid: Any, result: dict) -> dict:
@@ -24,7 +25,8 @@ def handle(gw: Gateway, session: Session, msg: Any, ask_human: AskHuman | None =
         if isinstance(msg, dict) and ("result" in msg or "error" in msg):
             return None
         return err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
-    method, mid, params = msg["method"], msg.get("id"), msg.get("params") or {}
+    method, mid = msg["method"], msg.get("id")
+    params = {} if ("params" not in msg or msg["params"] is None) else msg["params"]
     if "id" not in msg:
         return None
     if not isinstance(params, dict):

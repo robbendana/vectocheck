@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -27,14 +28,27 @@ DEFAULT_CONFIG = "deploy/vercel/vectocheck-gateway.json"
 
 
 def _unavailable(reason: str):
+    sys.stderr.write(f"vectocheck-gateway unavailable: {reason}\n")
+
     class Unavailable(BaseHTTPRequestHandler):
+        def _headers(self, length: int) -> None:
+            self.send_header("Content-Length", str(length))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+
         def _no(self):
-            data = json.dumps({"error": "gateway not configured", "detail": reason}).encode()
+            data = json.dumps({"error": "gateway unavailable"}).encode()
             self.send_response(503)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(data)))
+            self._headers(len(data))
             self.end_headers()
             self.wfile.write(data)
+
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._headers(0)
+            self.end_headers()
+
         do_GET = do_POST = do_DELETE = _no
 
         def log_message(self, *a):
@@ -45,6 +59,8 @@ def _unavailable(reason: str):
 def build_handler(env: dict | None = None):
     env = dict(os.environ if env is None else env)
     env.setdefault("VECTOCHECK_GATEWAY_STATE", "/tmp/vectocheck-gateway")
+    if "VECTOCHECK_PUBLIC_URL" in env:
+        env["VECTOCHECK_PUBLIC_URL"] = env["VECTOCHECK_PUBLIC_URL"].rstrip("/")
     try:
         tokens = parse_tokens(env.get(TOKENS_ENV), TOKENS_ENV)
         if not tokens:

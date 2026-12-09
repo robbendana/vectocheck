@@ -126,6 +126,73 @@ class TestHostedTools(unittest.TestCase):
         self.assertEqual([rl.allow("b") for _ in range(3)], [True, True, False])  # instance total is 5
         now[0] = 61.0
         self.assertTrue(rl.allow("a"))
+        # Batch cost accounting & expired caller eviction (>10,000 old callers pruned cleanly)
+        rl_ev = hosted.RateLimit(per_caller=5, total=20000, clock=lambda: now[0])
+        for i in range(10_005):
+            rl_ev.allow(f"old-{i}")
+        now[0] += 61.0
+        self.assertTrue(rl_ev.allow("fresh", cost=3))
+        self.assertEqual(len(rl_ev._calls), 1)
+        self.assertFalse(rl_ev.allow("fresh", cost=3))  # 3 + 3 > 5
+
+    def test_hosted_hardening_scrub_caps_stdout_and_export_sync(self):
+        # MAX_TEXT on triage files and scan code/files
+        r = call("vectocheck_triage", change="ok", files=["a" * (hosted.MAX_TEXT + 1)])
+        self.assertTrue(r["isError"])
+        r = call("vectocheck_scan", code="x" * (hosted.MAX_TEXT + 1))
+        self.assertTrue(r["isError"])
+        r = call("vectocheck_scan", files=[{"path": "a.py", "text": "x" * (hosted.MAX_TEXT + 1)}])
+        self.assertTrue(r["isError"])
+
+        # _scrub strips POSIX and Windows/POSIX-escaped scratch paths inside nested structures
+        root = Path(r"C:\Temp\vectocheck-hosted-abc123")
+        dirty = {
+            "msg": f"failed at {root}\\app.air and {root.as_posix()}/examples.json",
+            "nested": [{"err": str(root)}],
+        }
+        cleaned = hosted._scrub(dirty, root)
+        dumped = json.dumps(cleaned)
+        self.assertNotIn("vectocheck-hosted-abc123", dumped)
+        self.assertIn("app.air", cleaned["msg"])
+
+        # Thread-safe stdout capture under concurrent calls
+        import sys
+        errs = []
+
+        def worker():
+            try:
+                with hosted._capture_stdout():
+                    print("leaked inside worker")
+            except Exception as exc:
+                errs.append(exc)
+        threads = [threading.Thread(target=worker) for _ in range(16)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(errs, [])
+        self.assertIsNotNone(sys.stdout)
+
+        # export_tests: \r in test_command rejected; non-tests Rust dir omits default command; lock syncs options
+        bad_cmd = call("vectocheck_export_tests", **texts(), language="python", test_command="pytest\recho hi")
+        self.assertTrue(bad_cmd["isError"])
+        r_custom = call("vectocheck_export_tests", **texts(), language="rust", tests_path="mycrate/custom_dir")
+        self.assertNotIn("isError", r_custom, text_of(r_custom))
+        self.assertEqual(r_custom["structuredContent"]["commands"], [])
+        self.assertTrue(any("tests/" in n for n in r_custom["structuredContent"]["notes"]))
+
+        first = call("vectocheck_export_tests", **texts(), language="go", calls="declared", errors="any",
+                     go_package="billing", test_command="go test ./billing/...")
+        self.assertNotIn("isError", first, text_of(first))
+        lock_txt = first["structuredContent"]["guard_files"]["vectocheck/vectocheck.lock.json"]
+        second = call("vectocheck_export_tests", **texts(), language="python", lock=lock_txt)
+        self.assertNotIn("isError", second, text_of(second))
+        lock2 = json.loads(second["structuredContent"]["guard_files"]["vectocheck/vectocheck.lock.json"])
+        by_lang = {e["language"]: e for e in lock2["exports"]}
+        self.assertEqual(by_lang["go"]["calls"], "declared")
+        self.assertEqual(by_lang["go"]["errors"], "any")
+        self.assertEqual(by_lang["go"]["go_package"], "billing")
+        self.assertEqual(by_lang["go"]["command"], "go test ./billing/...")
 
 
 class TestHostedHttp(unittest.TestCase):
@@ -187,8 +254,15 @@ class TestHostedHttp(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("text/html", h["Content-Type"])
         self.assertIn(b"Add custom connector", raw)
-        for tool_name in (b"Claude", b"ChatGPT", b"Codex", b"Antigravity", b"Streamable HTTP", b"claude mcp add", b"/mcp", b"#0B0F17", b"#09090B"):
+        for tool_name in (b"Claude", b"ChatGPT", b"Codex", b"Antigravity", b"Streamable HTTP", b"claude mcp add", b"/mcp", b"#0B0F17", b"#09090B",
+                          b"#10B981", b"#F59E0B", b"#EF4444"):
             self.assertIn(tool_name, raw)
+        # Local HTTP fallback uses http:// instead of https:// when X-Forwarded-Proto is absent
+        self.assertIn(f"http://127.0.0.1:{self.srv.server_address[1]}".encode(), raw)
+        csp = h.get("Content-Security-Policy", "")
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("sha256-", csp)
+        self.assertEqual(h.get("X-Frame-Options"), "DENY")
         self.assertNotIn(b"Live Policy Decision Preview", raw)
         code, _, _ = self.req("/", headers={"Accept": "text/event-stream"})
         self.assertEqual(code, 405)
@@ -201,6 +275,8 @@ class TestHostedHttp(unittest.TestCase):
         self.assertEqual(self.req("/", b"{}", headers={"Content-Type": "text/plain"})[0], 415)
         self.assertEqual(self.req("/", b"not json")[0], 400)
         self.assertEqual(self.req("/", b'{"a":1,"a":2}')[0], 400)
+        self.assertEqual(self.req("/", b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}')[0], 400)
+        self.assertEqual(self.req("/", b'{"a":' * 6000 + b"1" + b"}" * 6000)[0], 400)
         self.assertEqual(self.req("/", [{"jsonrpc": "2.0", "id": i, "method": "ping"}
                                         for i in range(hosted.MAX_BATCH + 1)])[0], 400)
         # Declare an oversized body but send only a little of it: the server must refuse on the header
@@ -213,6 +289,30 @@ class TestHostedHttp(unittest.TestCase):
         conn.endheaders(b"{}")
         self.assertEqual(conn.getresponse().status, 413)
         conn.close()
+
+        # Missing Content-Length returns 411
+        conn = http.client.HTTPConnection(self.base.split("//")[1], timeout=20)
+        conn.putrequest("POST", "/")
+        conn.putheader("Content-Type", "application/json")
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 411)
+        conn.close()
+
+        # Batch requests count each item in len(msg) against RateLimit
+        rl_srv = ThreadingHTTPServer(("127.0.0.1", 0), hosted.make_handler(hosted.RateLimit(per_caller=2, total=10)))
+        threading.Thread(target=rl_srv.serve_forever, daemon=True).start()
+        try:
+            r = urllib.request.Request(
+                f"http://127.0.0.1:{rl_srv.server_address[1]}/",
+                data=json.dumps([{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(3)]).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(r, timeout=10)
+            self.assertEqual(cm.exception.code, 429)
+            cm.exception.close()
+        finally:
+            rl_srv.shutdown()
+            rl_srv.server_close()
 
 
 if __name__ == "__main__":

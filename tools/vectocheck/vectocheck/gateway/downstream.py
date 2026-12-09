@@ -17,9 +17,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .. import __version__
 from .config import ServerSpec
 
-CLIENT_INFO = {"name": "vectocheck-gateway", "version": "0.1.0"}
+CLIENT_INFO = {"name": "vectocheck-gateway", "version": __version__}
 PROTOCOL = "2025-06-18"
 MAX_LINE = 8_000_000
 # Only these variables reach a stdio server unless the config passes more by name.
@@ -30,6 +31,10 @@ class DownstreamError(Exception):
     pass
 
 
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
 def _strict_json(text: str) -> Any:
     def no_dupes(pairs):
         d = {}
@@ -38,7 +43,7 @@ def _strict_json(text: str) -> Any:
                 raise ValueError(f"duplicate key {k!r}")
             d[k] = v
         return d
-    return json.loads(text, object_pairs_hook=no_dupes)
+    return json.loads(text, object_pairs_hook=no_dupes, parse_constant=_no_nan)
 
 
 class _Base:
@@ -127,7 +132,7 @@ class StdioDownstream(_Base):
                 continue
             try:
                 self._inbox.put(_strict_json(line))
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue  # not protocol; ignore
 
     def _drain_stderr(self) -> None:
@@ -142,7 +147,7 @@ class StdioDownstream(_Base):
         if self.proc.poll() is not None or self.proc.stdin is None:
             raise DownstreamError(f"server {self.spec.name!r} is not running")
         try:
-            self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            self.proc.stdin.write(json.dumps(msg, ensure_ascii=False, allow_nan=False) + "\n")
             self.proc.stdin.flush()
         except (BrokenPipeError, OSError):
             raise DownstreamError(f"server {self.spec.name!r} closed its input") from None
@@ -206,7 +211,7 @@ class HttpDownstream(_Base):
     def __init__(self, spec: ServerSpec, opener: Any = None):
         super().__init__(spec)
         self.session_id: str | None = None
-        self._opener = opener or urllib.request.build_opener(_NoRedirect())
+        self._opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         self._initialized = False
 
     def _post(self, msg: dict, expect_id: Any) -> Any:
@@ -216,14 +221,14 @@ class HttpDownstream(_Base):
             headers["MCP-Protocol-Version"] = self.protocol
         if self.session_id:
             headers["Mcp-Session-Id"] = self.session_id
-        req = urllib.request.Request(self.spec.url, data=json.dumps(msg).encode("utf-8"), headers=headers,
+        req = urllib.request.Request(self.spec.url, data=json.dumps(msg, allow_nan=False).encode("utf-8"), headers=headers,
                                      method="POST")
         try:
             with self._opener.open(req, timeout=self.spec.timeout) as resp:
                 sid = resp.headers.get("Mcp-Session-Id")
                 if sid:
                     self.session_id = sid
-                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip()
+                ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 body = resp.read(MAX_LINE + 1)
         except urllib.error.HTTPError as e:
             raise DownstreamError(f"server {self.spec.name!r} answered HTTP {e.code}") from None
@@ -247,7 +252,7 @@ class HttpDownstream(_Base):
             elif text.strip():
                 m = _strict_json(text)
                 msgs = m if isinstance(m, list) else [m]
-        except ValueError:
+        except (ValueError, RecursionError):
             raise DownstreamError(f"server {self.spec.name!r} sent malformed JSON") from None
         for m in msgs:
             if isinstance(m, dict) and m.get("id") == expect_id and "method" not in m:

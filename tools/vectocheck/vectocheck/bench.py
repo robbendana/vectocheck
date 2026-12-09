@@ -172,7 +172,7 @@ def _engine_commands() -> dict[str, tuple[list[str] | None, dict[str, str], str]
     lib = any((dist / f).is_file() for f in ("libvectocheck_engine.so", "libvectocheck_engine.dylib", "vectocheck_engine.dll"))
     if lib:
         py = str(REPO_ROOT / "runtimes/engine/python")
-        env = {"PYTHONPATH": os.pathsep.join([py, os.environ.get("PYTHONPATH", "")])}
+        env = {"PYTHONPATH": os.pathsep.join(p for p in (py, os.environ.get("PYTHONPATH", "")) if p)}
         out["ctypes"] = ([sys.executable, "-m", "vectocheck_engine.conformance"], env, "")
     else:
         out["ctypes"] = (None, {}, "the native engine library is not built (runtimes/engine/build.sh)")
@@ -339,7 +339,8 @@ def check_engines(task: Path, spec: dict, ctx: dict) -> list[Check]:
             out.append(Check(f"engine/{name}", False, f"engine failed: {e}"))
             continue
         bad = [(n, res, calls, a) for (n, res, calls), a in zip(expected, answers)
-               if _canon(a.get("result")) != _canon(res) or _canon(a.get("calls")) != _canon(calls)]
+               if not isinstance(a, dict) or "error" in a
+               or _canon(a.get("result")) != _canon(res) or _canon(a.get("calls")) != _canon(calls)]
         detail = "" if not bad else (f"{len(bad)} of {len(reqs)} cases differ; first: {bad[0][0]}: python "
                                      f"{_canon(bad[0][1])[:200]}, {name} {_canon(bad[0][3])[:200]}")
         out.append(Check(f"engine/{name}", not bad, detail or f"{len(reqs)} cases identical"))
@@ -414,16 +415,16 @@ def check_export(task: Path, spec: dict, ctx: dict) -> list[Check]:
         for bug in _native_bugs(task, spec):
             f = native / bug.get("file", "")
             original = f.read_text(encoding="utf-8")
-            f.write_text(plant(original, bug, bug.get("file", "")), encoding="utf-8")
+            f.write_text(plant(original, bug, bug.get("file", "")), encoding="utf-8", newline="\n")
             ok, why = _python_tests(native)
-            f.write_text(original, encoding="utf-8")
+            f.write_text(original, encoding="utf-8", newline="\n")
             out.append(Check(f"export/bug/{bug['id']}", not ok, why if not ok else "exported tests still pass: not caught"))
         # Drift: someone rewords a promise in examples.json and forgets to export again.
         ex = work / "examples.json"
         data = json.loads(ex.read_text(encoding="utf-8"))
         first = next(e for e in data if isinstance(e, dict) and "says" in e)
         first["says"] = first["says"] + " (reworded)"
-        ex.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        ex.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
         stale = [s for r in check_all(proj) for s in r.stale]
         out.append(Check("export/drift-detected", bool(stale), f"stale: {stale}" if stale else "drift not detected"))
     return out
@@ -450,9 +451,9 @@ def check_conform(task: Path, spec: dict, ctx: dict) -> list[Check]:
         for bug in _native_bugs(task, spec):
             f = native / bug.get("file", "")
             original = f.read_text(encoding="utf-8")
-            f.write_text(plant(original, bug, bug.get("file", "")), encoding="utf-8")
+            f.write_text(plant(original, bug, bug.get("file", "")), encoding="utf-8", newline="\n")
             ok, why = run()
-            f.write_text(original, encoding="utf-8")
+            f.write_text(original, encoding="utf-8", newline="\n")
             out.append(Check(f"conform/bug/{bug['id']}", not ok, why if not ok else "conformance still passes: not caught"))
     return out
 
@@ -717,7 +718,7 @@ def results_json(results: list[TaskResult]) -> dict:
 
 
 def write_baseline(data: dict, path: Path | None = None) -> None:
-    Path(path or BASELINE_FILE).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    Path(path or BASELINE_FILE).write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def parse_engines(text: str) -> tuple[str, ...]:

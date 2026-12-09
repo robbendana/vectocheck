@@ -105,5 +105,5 @@ def find_spec_file(*candidates: str) -> Path | None:
 
 
 def grammar_text() -> str:
-    p = find_spec_file("specs/grammar/vectocheck_v0_3.ebnf", "docs/proposals/vectocheck_v0_3_draft.ebnf")
+    p = find_spec_file("specs/grammar/vectocheck_v0_3.ebnf")
     return p.read_text(encoding="utf-8") if p else ""

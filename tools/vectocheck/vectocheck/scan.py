@@ -424,22 +424,37 @@ def read_folder(root: Any) -> list[dict]:
     """Code files under a folder (or one file), smallest-first within the byte budget; junk folders skipped."""
     from pathlib import Path
     p = Path(root)
-    found: list[Path] = [p] if p.is_file() else sorted(
-        (q for q in p.rglob("*") if q.is_file() and q.suffix.lower() in CODE_EXT
-         and not any(part in SKIP_DIRS or part.startswith(".") for part in q.relative_to(p).parts[:-1])),
-        key=lambda q: q.stat().st_size)
+    candidates: list[tuple[int, str, Path]] = []
+    try:
+        if p.is_file():
+            candidates.append((p.stat().st_size, p.name, p))
+        else:
+            for q in p.rglob("*"):
+                try:
+                    rel = q.relative_to(p)
+                    if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts[:-1]):
+                        continue
+                    if q.is_file() and q.suffix.lower() in CODE_EXT:
+                        candidates.append((q.stat().st_size, rel.as_posix(), q))
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    candidates.sort(key=lambda item: (item[0], item[1]))
     out, used = [], 0
-    for q in found:
+    for size, rel_posix, q in candidates:
         if len(out) >= MAX_FILES:
             break
+        if size + used > MAX_BYTES:
+            continue
         try:
-            if q.stat().st_size + used > MAX_BYTES:
-                continue
-            text = q.read_text(encoding="utf-8", errors="ignore")
+            raw = q.read_bytes()
         except OSError:
             continue
-        used += len(text)
-        out.append({"path": str(q.relative_to(p)) if p.is_dir() else q.name, "text": text})
+        if len(raw) + used > MAX_BYTES:
+            continue
+        used += len(raw)
+        out.append({"path": rel_posix, "text": raw.decode("utf-8", errors="ignore")})
     return out
 
 

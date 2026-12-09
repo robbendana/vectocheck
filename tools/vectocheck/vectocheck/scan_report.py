@@ -188,10 +188,17 @@ def page(r: dict) -> str:
         for g in r["groups"]:
             kind = g["kind"]
             why, does = WHY[kind]
-            uniq = {item_sentence(kind, it): it for it in reversed(g["items"])}
-            lis = "".join(
-                f"<li><label><input type='checkbox'> Yes</label> <label><input type='checkbox'> No</label> &nbsp;{e(sent)}"
-                f" <span class='muted'>({e(it['id'])})</span></li>" for sent, it in reversed(list(uniq.items())))
+            seen_sent: set[str] = set()
+            li_parts = []
+            for it in g["items"]:
+                sent = item_sentence(kind, it)
+                if sent in seen_sent:
+                    continue
+                seen_sent.add(sent)
+                li_parts.append(
+                    f"<li><label><input type='checkbox'> Yes</label> <label><input type='checkbox'> No</label> &nbsp;{e(sent)}"
+                    f" <span class='muted'>({e(it['id'])})</span></li>")
+            lis = "".join(li_parts)
             more = f"<p class='muted'>...and {g['more']} more like these, which VectoCheck will go through after these.</p>" if g["more"] else ""
             body.append(f"<section class='area'><h2>{e(KINDS[kind][0])}</h2><p><strong>Why it matters:</strong> {e(why)}</p>"
                         f"<p><strong>How VectoCheck helps:</strong> {e(does)}</p><p><strong>Are these right?</strong></p>"

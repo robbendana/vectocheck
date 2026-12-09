@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -131,8 +132,27 @@ class TestMcpTools(unittest.TestCase):
 
 class TestHooks(unittest.TestCase):
     def run_hook(self, which, event):
-        p = subprocess.run([str(REPO / "bin" / "vectocheck"), "hook", which], input=json.dumps(event),
-                           capture_output=True, text=True, timeout=60)
+        launcher = REPO / "bin" / "vectocheck"
+        if os.name == "nt":
+            sh = shutil.which("sh") or (
+                r"C:\Program Files\Git\bin\sh.exe" if Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else None
+            )
+            if sh:
+                cmd = [sh, str(launcher), "hook", which]
+                env = dict(os.environ)
+                env["PYTHONUTF8"] = "1"
+            else:
+                cmd = [sys.executable, "-m", "vectocheck", "hook", which]
+                env = dict(os.environ)
+                env["PYTHONPATH"] = os.pathsep.join([
+                    str(REPO / "verifiers" / "python"),
+                    str(REPO / "runtimes" / "python"),
+                    str(REPO / "tools" / "vectocheck"),
+                ])
+        else:
+            cmd = [str(launcher), "hook", which]
+            env = None
+        p = subprocess.run(cmd, input=json.dumps(event), capture_output=True, text=True, timeout=60, env=env)
         return p.returncode, p.stdout, p.stderr
 
     def test_post_edit_flags_a_broken_contract_and_ignores_other_files(self):
@@ -164,8 +184,15 @@ class TestHooks(unittest.TestCase):
             self.assertEqual(self.run_hook("stop", {"cwd": tmp, "stop_hook_active": True})[1], "")
 
     def test_hook_never_breaks_the_session_on_garbage(self):
-        p = subprocess.run([str(REPO / "bin" / "vectocheck"), "hook", "stop"], input="{{{", capture_output=True,
-                           text=True, timeout=60)
+        launcher = REPO / "bin" / "vectocheck"
+        if os.name == "nt":
+            sh = shutil.which("sh") or (
+                r"C:\Program Files\Git\bin\sh.exe" if Path(r"C:\Program Files\Git\bin\sh.exe").is_file() else None
+            )
+            cmd = [sh, str(launcher), "hook", "stop"] if sh else [sys.executable, "-m", "vectocheck", "hook", "stop"]
+        else:
+            cmd = [str(launcher), "hook", "stop"]
+        p = subprocess.run(cmd, input="{{{", capture_output=True, text=True, timeout=60)
         self.assertEqual((p.returncode, p.stdout), (0, ""))
 
 
@@ -180,6 +207,205 @@ class TestPluginFiles(unittest.TestCase):
         self.assertIn("PostToolUse", hooks_json["hooks"])
         self.assertTrue((REPO / "skills" / "contract-first" / "SKILL.md").is_file())
         self.assertTrue(os.access(REPO / "bin" / "vectocheck", os.X_OK))
+
+
+class TestV060HardeningAndFixes(unittest.TestCase):
+    def test_examples_reject_cartesian_explosion_before_materializing(self):
+        from vectocheck.examples import MAX_CASES, expand_examples
+        big = list(range(10_000))
+        cases, probs = expand_examples([{
+            "property": "huge", "entry": "f", "for_each": {"a": big, "b": big}, "expect": {"ok": 1},
+        }])
+        self.assertEqual(cases, [])
+        self.assertEqual([p.code for p in probs], ["X_BAD_PROPERTY"])
+        self.assertIn(str(MAX_CASES), probs[0].message)
+
+    def test_mcp_server_fixes_and_stdio_batch(self):
+        s = Server()
+
+        # Falsy non-dict params / arguments rejected; inline examples without manifest rejected
+        for bad in ([], "", 0, False):
+            res = s.handle({"jsonrpc": "2.0", "id": 1, "method": "ping", "params": bad})
+            self.assertEqual(res["error"]["code"], -32602, bad)
+            tres = s.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                             "params": {"name": "vectocheck_guide", "arguments": bad}})
+            self.assertTrue(tres["result"]["isError"], bad)
+        r_no_man = call(s, "vectocheck_verify", contract='module a version "1"', examples="[]")
+        self.assertTrue(r_no_man["isError"])
+        self.assertIn("manifest", r_no_man["content"][0]["text"])
+
+        # export_tests: preview=True & guard=False writes nothing; check=True & language; invalid go_package; \r in cmd
+        with TmpDir() as tmp:
+            proj = copy_example(tmp)
+            p_res = call(s, "vectocheck_export_tests", project=str(proj), language="python", preview=True, guard=False)
+            self.assertNotIn("isError", p_res, p_res)
+            self.assertTrue(p_res["structuredContent"]["preview"])
+            self.assertIn("without a drift guard", p_res["structuredContent"]["plan"][0])
+            self.assertFalse((proj / "vectocheck" / "tests").exists())
+
+            for bad_pkg in ("func", "1abc", "_"):
+                self.assertTrue(call(s, "vectocheck_export_tests", project=str(proj), language="go",
+                                     go_package=bad_pkg)["isError"], bad_pkg)
+            self.assertTrue(call(s, "vectocheck_export_tests", project=str(proj), language="python",
+                                 test_command="pytest\recho bad")["isError"])
+
+            call(s, "vectocheck_verify", project=str(proj))
+            out_dir = str(proj / "vectocheck" / "tests")
+            ex_res = call(s, "vectocheck_export_tests", project=str(proj), out=out_dir, language="python", hook=False)
+            self.assertNotIn("isError", ex_res, ex_res)
+            chk = call(s, "vectocheck_export_tests", project=str(proj), out=out_dir, language="python", check=True)
+            self.assertNotIn("isError", chk, chk)
+            self.assertIn("Exported python tests", chk["content"][0]["text"])
+
+            # vectocheck_save populates guard_ok when lock exists
+            files = {k: (proj / f).read_text(encoding="utf-8") for k, f in
+                     (("contract", "app.air"), ("manifest", "vectocheck.json"), ("examples", "examples.json"))}
+            sv = call(s, "vectocheck_save", project=str(proj), **files)
+            self.assertIn("guard_ok", sv["structuredContent"])
+
+            # Bad manifest name with newline rejected
+            bad_man = json.loads(files["manifest"])
+            bad_man["name"] = "evil\nworkflow"
+            sv_bad = call(s, "vectocheck_save", project=str(proj),
+                          contract=files["contract"], manifest=json.dumps(bad_man), examples=files["examples"])
+            self.assertFalse(sv_bad["structuredContent"]["verified"])
+            self.assertIn("M_NAME", [p["code"] for p in sv_bad["structuredContent"]["problems"]])
+
+        # serve_stdio captures stdout in batch, enforces batch limit (>50), and rejects NaN
+        batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in range(51)]
+        inp = io.StringIO(
+            '[{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vectocheck_guide","arguments":{"intent":"hi"}}}]\n'
+            + json.dumps(batch) + "\n"
+            + '{"jsonrpc":"2.0","id":2,"method":"ping","params":{"x":NaN}}\n'
+        )
+        out = io.StringIO()
+        serve_stdio(inp, out)
+        lines = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertIsInstance(lines[0], list)
+        self.assertEqual(lines[1]["error"]["code"], -32600)
+        self.assertEqual(lines[2]["error"]["code"], -32700)
+
+    def test_runner_host_origin_content_type_and_native_floats(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from vectocheck.native_tests import _rs_val, valid_go_package
+        from vectocheck.runner import load_runtime, make_server
+
+        self.assertEqual(_rs_val(1.5), "Value::Float(1.5_f64)")
+        with self.assertRaises(ValueError):
+            _rs_val(float("nan"))
+        self.assertFalse(valid_go_package("switch"))
+        self.assertTrue(valid_go_package("orders_v1"))
+
+        with TmpDir() as tmp:
+            proj = copy_example(tmp)
+            from vectocheck.cli import main as cli
+            self.assertEqual(cli(["check", str(proj)]), 0)
+            rt = load_runtime(proj, echo=False)
+            srv = make_server(rt, port=0)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            port = srv.server_address[1]
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/call/submit_expense",
+                    data=json.dumps({"amount": 10, "category": "meals", "note": "tea"}).encode(),
+                    headers={"Content-Type": "Application/JSON; charset=utf-8"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                for bad_hdr in ({"Host": "evil.example"}, {"Origin": "https://evil.example"}):
+                    bad = urllib.request.Request(f"http://127.0.0.1:{port}/", headers=bad_hdr, method="GET")
+                    with self.assertRaises(urllib.error.HTTPError) as cm:
+                        urllib.request.urlopen(bad, timeout=5)
+                    self.assertEqual(cm.exception.code, 403)
+                    cm.exception.close()
+
+                nan_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/call/submit_expense",
+                    data=b'{"amount":NaN}',
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(nan_req, timeout=5)
+                self.assertEqual(cm.exception.code, 400)
+                cm.exception.close()
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                rt.close()
+
+    def test_scan_mutate_confirm_guard_and_hints_fixes(self):
+        from vectocheck.air import check_contract
+        from vectocheck.confirm import BLANKET, _plural
+        from vectocheck.guard import check as guard_check
+        from vectocheck.hints import HINTS, hint
+        from vectocheck.mutate import mutants
+        from vectocheck.scan import read_folder
+        from vectocheck.scan_report import report
+        from vectocheck_py.errors import ERROR_CODES
+
+        # All canonical static error codes + falsifier X_ENSURES_VIOLATED have hints
+        for code in (*ERROR_CODES, "X_ENSURES_VIOLATED"):
+            h = hint(code)
+            self.assertIn(code, HINTS)
+            self.assertTrue(h, code)
+
+        # confirm._plural and narrowed BLANKET
+        self.assertEqual(_plural("status"), "statuses")
+        self.assertEqual(_plural("category"), "categories")
+        self.assertEqual(_plural("item", 1), "item")
+        self.assertTrue(BLANKET.search("all yes"))
+        self.assertTrue(BLANKET.search("lgtm"))
+        self.assertFalse(BLANKET.search("yes, approve all refunds in staging"))
+        self.assertFalse(BLANKET.search("looks normal here"))
+
+        # scan.read_folder posix paths & report HTML forward dedup order
+        with TmpDir() as tmp:
+            sub = Path(tmp) / "sub"
+            sub.mkdir()
+            (sub / "app.py").write_text("def f(x):\n  if x > 10:\n    return 1\n", encoding="utf-8")
+            (sub / "dir.py").mkdir()  # is_file() is False; does not crash
+            files = read_folder(tmp)
+            self.assertEqual([f["path"] for f in files], ["sub/app.py"])
+            (Path(tmp) / "vectocheck.lock.json").write_text(json.dumps({"format": "other/0"}), encoding="utf-8")
+            gok, glines = guard_check(tmp)
+            self.assertFalse(gok)
+            self.assertIn("not a vectocheck-lock/1", glines[0])
+
+        r = {
+            "label": "app", "found": 2, "share_percent": 50, "tell_person": "",
+            "share_how": "count", "next": "done",
+            "groups": [{"kind": "limits", "title": "Limits", "found": 2, "more": 0,
+                        "how_it_helps": "h", "what_could_go_wrong": "w",
+                        "items": [
+                            {"id": "L1", "where": "a.py:1", "snippet": "if x > 10", "rule": "x is more than 10",
+                             "moment": "m", "you_see": "y", "choices": ["Y", "N"], "impact": "i"},
+                            {"id": "L2", "where": "a.py:2", "snippet": "if x > 10", "rule": "x is more than 10",
+                             "moment": "m", "you_see": "y", "choices": ["Y", "N"], "impact": "i"},
+                        ]}],
+        }
+        rep = report(r)
+        self.assertIn("(reference: L1)", rep["markdown"])
+        self.assertIn("(L1)", rep["html"])
+        self.assertNotIn("(L2)", rep["html"].split("<details>")[0])
+
+        # mutate: unary minus after keywords is not flipped to unary `+`, and fn.end_line bounds body lines
+        src = '''module t.mut version "1"
+fn f(x: Int32) -> Result[Int32, String]
+  effects []
+  requires x > -5
+{
+  return Ok(-1)
+}
+'''
+        checked, prob = check_contract(src)
+        self.assertIsNone(prob)
+        ms = mutants(src, checked)
+        self.assertFalse(any(m.before == "-" and m.after == "+" for m in ms), [(m.line, m.before, m.after) for m in ms])
 
 
 if __name__ == "__main__":

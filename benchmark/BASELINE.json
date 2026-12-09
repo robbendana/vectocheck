@@ -1,9 +1,9 @@
 {
   "format": "vectocheck-benchmark/1",
   "$comment": "Written by `vectocheck bench record`. Do not edit by hand: CI compares every run with it.",
-  "version": "0.5.0",
-  "score": 544,
-  "checks": 546,
+  "version": "0.6.0",
+  "score": 546,
+  "checks": 547,
   "tasks": {
     "calc-invoice-total": {
       "title": "Invoice total: percent, tax and rounding in whole cents",
@@ -151,7 +151,7 @@
     },
     "gateway-mail-and-payments": {
       "title": "Gateway policy in front of MCP servers: mail and payments",
-      "digest": "5b70d1f771904d2facb36a35532cd15a7f2b76a7825ad8bf930b736fae877d61",
+      "digest": "6f2c7ecac0e78eb1610fc72219067162441d1d14e26818fc353742fbf961190b",
       "passed": [
         "gateway/$1,000.01 is refused",
         "gateway/$100.01 needs a person",
@@ -207,12 +207,13 @@
         "gateway/tool arguments that are not an object are refused",
         "gateway/tool names are exact: List_Inbox is not list_inbox",
         "gateway/uppercase internal address with spaces is still internal",
+        "refuses/policy_type_error.air",
         "refuses/policy_unverifiable.air",
         "refuses/policy_with_capability.air",
         "refuses/policy_wrong_verdicts.air"
       ],
       "open": [
-        "refuses/frontier_policy_type_error.air"
+        "refuses/frontier_policy_ensures_broken.air"
       ]
     },
     "limit-refund": {
@@ -468,10 +469,11 @@
     },
     "vectobots-connector-approval": {
       "title": "VectoBots connector approval rules (go / ask / always ask)",
-      "digest": "ec853a1eb3089ab4b5a6947f161eef83cd7a6b98e8431df35684b85c5c35419d",
+      "digest": "7c5a5d35711afeab8e77a40aa500932cdcac61011c2d1202885e0842e7792cc3",
       "passed": [
         "bug/camelcase-not-split",
         "bug/destructive-checked-after-read",
+        "bug/ensures-broken-off-examples",
         "bug/get-and-send-all-goes",
         "bug/nested-attendees-ignored",
         "bug/read-verb-anywhere",
@@ -575,9 +577,7 @@
         "mutation/vacuous-rules",
         "verifies"
       ],
-      "open": [
-        "bug/frontier-ensures-broken-off-examples"
-      ]
+      "open": []
     },
     "vectobots-go-or-ask": {
       "title": "Go or ask only, any card kind (second round of VectoBots field report)",
@@ -901,6 +901,41 @@
       "removed_tasks": [],
       "retired": [],
       "note": "VectoCheck cross-platform POSIX path and benchmark digest alignment."
+    },
+    {
+      "version": "0.6.0",
+      "date": "2026-12-09",
+      "score": 546,
+      "checks": 546,
+      "solved": [
+        "gateway-mail-and-payments::refuses/frontier_policy_type_error.air",
+        "vectobots-connector-approval::bug/frontier-ensures-broken-off-examples"
+      ],
+      "added_tasks": [],
+      "new_checks": 0,
+      "edited_tasks": [],
+      "removed_tasks": [],
+      "retired": [],
+      "note": "0.6.0: static expression typing (E_TYPE_MISMATCH) and property-based ensures falsification (X_ENSURES_VIOLATED)"
+    },
+    {
+      "version": "0.6.0",
+      "date": "2026-12-09",
+      "score": 546,
+      "checks": 547,
+      "solved": [],
+      "added_tasks": [],
+      "new_checks": 3,
+      "edited_tasks": [
+        "gateway-mail-and-payments",
+        "vectobots-connector-approval"
+      ],
+      "removed_tasks": [],
+      "retired": [
+        "vectobots-connector-approval::bug/frontier-ensures-broken-off-examples",
+        "gateway-mail-and-payments::refuses/frontier_policy_type_error.air"
+      ],
+      "note": "0.6.0: graduate solved frontier checks and open v0.7.0 frontier (gateway policy ensures falsification)"
     }
   ]
 }

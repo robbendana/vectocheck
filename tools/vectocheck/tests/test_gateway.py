@@ -251,10 +251,11 @@ class GatewayCoreTests(unittest.TestCase):
 
     def test_denied_approval_blocks(self):
         gw = self.gw(approval="queue")
+        s = Session()
         args = {"payment_id": "p1"}
-        aid = gw.call_tool(Session(), "pay__refund_payment", args)["structuredContent"]["approval_id"]
+        aid = gw.call_tool(s, "pay__refund_payment", args)["structuredContent"]["approval_id"]
         gw.decide_approval(aid, False, "test")
-        res = gw.call_tool(Session(), "pay__refund_payment", args)
+        res = gw.call_tool(s, "pay__refund_payment", args)
         self.assertEqual(res["structuredContent"]["verdict"], "denied")
         with self.assertRaises(ValueError):
             gw.decide_approval(aid, True, "test")  # already decided
@@ -347,11 +348,100 @@ class GatewayCoreTests(unittest.TestCase):
                {"servers": {"a": {"url": "http://example.com/mcp"}}},
                {"servers": {"a": {"command": ["x"], "url": "https://x"}}},
                {"servers": {"a": {"command": ["${NOT_SET_ANYWHERE_123}"]}}},
+               {"servers": {"a": {"url": "https://169.254.169.254/mcp"}}},
+               {"servers": {"a": {"url": "https://127.0.0.1/mcp"}}},
                {"approval": "always"},
                {"surprise": 1}]
         for o in bad:
             with self.assertRaises(ConfigError, msg=o):
                 load_config(demo_copy(tempfile.mkdtemp(dir=self.tmp), **o), env={})
+
+    def test_approvals_bound_to_session_and_owner_and_hide_path(self):
+        gw = self.gw(approval="queue")
+        s1 = Session(owner="alice")
+        s2 = Session(owner="alice")
+        s3 = Session(owner="bob")
+        args = {"amount_cents": 50000, "currency": "USD", "to_account": "acct-42"}
+        r1 = gw.call_tool(s1, "pay__create_payment", args)
+        aid = r1["structuredContent"]["approval_id"]
+        txt = text_of(r1)
+        # Do not leak full local directory paths in pending approval messages
+        self.assertIn(gw.cfg.path.name, txt)
+        self.assertNotIn(str(gw.cfg.path.parent), txt)
+        # Different session gets its own approval request and cannot consume s1's granted approval
+        r2 = gw.call_tool(s2, "pay__create_payment", args)
+        aid2 = r2["structuredContent"]["approval_id"]
+        self.assertNotEqual(aid2, aid)
+        gw.decide_approval(aid, True, "admin")
+        # s2 still needs approval; s3 (different owner) also still needs approval
+        self.assertEqual(gw.call_tool(s2, "pay__create_payment", args)["structuredContent"]["verdict"], "pending")
+        self.assertEqual(gw.call_tool(s3, "pay__create_payment", args)["structuredContent"]["verdict"], "pending")
+        # s1 can use its own granted approval once; if denied, only s1 sees denial
+        self.assertFalse(gw.call_tool(s1, "pay__create_payment", args).get("isError"))
+        self.assertEqual(len(self.fakes.clients["pay"].calls), 1)
+        gw.decide_approval(aid2, False, "admin")
+        self.assertEqual(gw.call_tool(s2, "pay__create_payment", args)["structuredContent"]["verdict"], "denied")
+        self.assertEqual(gw.call_tool(s3, "pay__create_payment", args)["structuredContent"]["verdict"], "pending")
+
+    def test_audit_fail_closed_across_paths_and_bounded_refresh(self):
+        gw = self.gw(approval="deny")
+        gw.list_tools()
+        # Audit failure in deny mode, unknown tool, DownstreamFailed, and decide_approval
+        orig_audit = gw.audit
+        gw.audit = lambda ev: False
+        self.assertIn("audit log", text_of(gw.call_tool(Session(), "pay__refund_payment", {"payment_id": "p1"})))
+        self.assertIn("audit log", text_of(gw.call_tool(Session(), "pay__nonexistent", {})))
+        self.fakes.clients["pay"].call_tool = lambda *a: (_ for _ in ()).throw(DownstreamError("boom"))
+        self.assertIn("audit log", text_of(gw.call_tool(Session(), "pay__get_balance", {})))
+        gw.audit = orig_audit
+        gw_q = Gateway(load_config(demo_copy(tempfile.mkdtemp(dir=self.tmp), approval="queue")), connect_fn=self.fakes)
+        aid = gw_q.call_tool(Session(), "pay__refund_payment", {"payment_id": "p1"})["structuredContent"]["approval_id"]
+        gw_q.audit = lambda ev: False
+        with self.assertRaisesRegex(RuntimeError, "audit log"):
+            gw_q.decide_approval(aid, True, "admin")
+
+        # Unknown tool refresh is throttled (10s) and list_tools preserves healthy cached tools on transient error
+        gw2 = Gateway(load_config(demo_copy(tempfile.mkdtemp(dir=self.tmp))), connect_fn=self.fakes)
+        initial = [t["name"] for t in gw2.list_tools()]
+        self.assertIn("mail__list_inbox", initial)
+        list_calls = [0]
+        orig_pay = self.fakes.clients["pay"].list_tools
+
+        def flaky_list():
+            list_calls[0] += 1
+            if list_calls[0] == 1:
+                raise DownstreamError("temporary flake")
+            return orig_pay()
+        self.fakes.clients["pay"].list_tools = flaky_list
+        names_after = [t["name"] for t in gw2.list_tools()]
+        self.assertIn("pay__get_balance", names_after)  # preserved cached pay tools despite flake
+        self.assertIn("mail__list_inbox", names_after)
+        # Rapid unknown tool calls within 10s must not repeatedly invoke list_tools()
+        before_calls = list_calls[0]
+        for _ in range(5):
+            r = gw2.call_tool(Session(), "pay__no_such_tool", {})
+            self.assertTrue(r["isError"])
+        self.assertEqual(list_calls[0], before_calls)
+
+    def test_protocol_version_and_params_validation(self):
+        from vectocheck import __version__
+        from vectocheck.gateway.protocol import PROTOCOL_VERSIONS, VERSION, handle
+        self.assertIn("2026-07-28", PROTOCOL_VERSIONS)
+        self.assertEqual(VERSION, __version__)
+        gw = self.gw()
+        s = Session()
+        init = handle(gw, s, {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                              "params": {"protocolVersion": "2026-07-28"}})
+        self.assertEqual(init["result"]["protocolVersion"], "2026-07-28")
+        self.assertEqual(init["result"]["serverInfo"]["version"], __version__)
+        # Falsy non-dict params ([], "", 0, False) must be rejected with -32602
+        for bad_params in ([], "", 0, False):
+            res = handle(gw, s, {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": bad_params})
+            self.assertEqual(res["error"]["code"], -32602, bad_params)
+        # Mock server rejects falsy non-dict params too
+        for bad_params in ([], "", 0):
+            mres = mock_server.handle("pay", {"jsonrpc": "2.0", "id": 2, "method": "ping", "params": bad_params})
+            self.assertEqual(mres["error"]["code"], -32602, bad_params)
 
 
 # ------------------------------------------------------------------ real subprocess + stdio transport
@@ -423,9 +513,13 @@ class MockHttpServer:
 
             def do_POST(self):
                 if redirect:
+                    n = int(self.headers.get("Content-Length", "0") or 0)
+                    if 0 < n <= 65_536:
+                        self.rfile.read(n)
                     self.send_response(307)
                     self.send_header("Location", "http://127.0.0.1:9/steal")
                     self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
                     self.end_headers()
                     return
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -572,6 +666,103 @@ class HttpTests(unittest.TestCase):
         finally:
             bad.close()
 
+    def test_http_hardening_cors_hosts_limits_and_sessions(self):
+        import http.client
+        from vectocheck.gateway.http_transport import MAX_INITS_PER_MIN, MAX_SESSIONS, SessionTable
+
+        # OPTIONS preflight & CORS expose Mcp-Session-Id
+        st, _, hdrs = self.req("/mcp", method="OPTIONS", headers={"Origin": "https://claude.ai"})
+        self.assertEqual(st, 204)
+        self.assertEqual(hdrs["Access-Control-Allow-Origin"], "https://claude.ai")
+        self.assertIn("Mcp-Session-Id", hdrs.get("Access-Control-Expose-Headers", ""))
+
+        # /admin CSP blocks framing
+        with urllib.request.urlopen(urllib.request.Request(self.base + "/admin"), timeout=10) as resp:
+            st, hdrs, page = resp.status, resp.headers, resp.read().decode("utf-8")
+        self.assertEqual(st, 200)
+        self.assertIn("frame-ancestors 'none'", hdrs.get("Content-Security-Policy", ""))
+        self.assertEqual(hdrs.get("X-Frame-Options"), "DENY")
+        self.assertIn("polling paused", page)
+
+        # Portless IPv6 [::1] Host allowed, empty Host and scheme-forged Origin rejected
+        sid = self.init()
+        self.assertEqual(self.req("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, sid=sid,
+                                  headers={"Host": "[::1]"})[0], 200)
+        self.assertEqual(self.req("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, sid=sid,
+                                  headers={"Host": ""})[0], 403)
+        self.assertEqual(self.req("/mcp", {"jsonrpc": "2.0", "id": 1, "method": "ping"}, sid=sid,
+                                  headers={"Origin": "javascript://127.0.0.1"})[0], 403)
+
+        # Case-insensitive Content-Type with charset; initialize without id rejected; NaN/RecursionError rejected
+        st, body, _ = self.req("/mcp", {"jsonrpc": "2.0", "id": 2, "method": "ping"}, sid=sid,
+                               headers={"Content-Type": "Application/JSON; charset=utf-8"})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(self.req("/mcp", {"jsonrpc": "2.0", "method": "initialize", "params": {}})[0], 400)
+        self.assertEqual(self.req("/mcp", sid=sid, raw=b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}')[0], 400)
+        deep = b'{"a":' * 6000 + b"1" + b"}" * 6000
+        self.assertEqual(self.req("/mcp", sid=sid, raw=deep)[0], 400)
+
+        # Missing Content-Length returns 411
+        conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
+        conn.putrequest("POST", "/mcp")
+        conn.putheader("Authorization", f"Bearer {TOKEN}")
+        conn.putheader("Content-Type", "application/json")
+        conn.endheaders()
+        self.assertEqual(conn.getresponse().status, 411)
+        conn.close()
+
+        # Mixed-case SSE Content-Type works in HttpDownstream
+        class MixedSseHandler(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                m = json.loads(self.rfile.read(n))
+                if "id" not in m:
+                    self.send_response(202)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                data = f"data: {json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': {'protocolVersion': '2025-06-18', 'serverInfo': {'name': 'm'}}})}\n\n".encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "Text/Event-Stream; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+        sse_srv = ThreadingHTTPServer(("127.0.0.1", 0), MixedSseHandler)
+        threading.Thread(target=sse_srv.serve_forever, daemon=True).start()
+        try:
+            c = HttpDownstream(ServerSpec("pay", url=f"http://127.0.0.1:{sse_srv.server_address[1]}/mcp", timeout=5))
+            c.initialize()
+            self.assertEqual(c.server_info["name"], "m")
+        finally:
+            sse_srv.shutdown()
+            sse_srv.server_close()
+
+        # SessionTable: re-initialize preserves counts per owner, limits init spam, isolates eviction to heaviest owner
+        t = [1000.0]
+        table = SessionTable(clock=lambda: t[0], mono=lambda: t[0])
+        s_a1 = table.open("alice")
+        s_a1.counts["mail__send_email"] = 5
+        s_a2 = table.open("alice")
+        self.assertEqual(s_a2.counts["mail__send_email"], 5)
+        for _ in range(MAX_INITS_PER_MIN - 2):
+            self.assertIsNotNone(table.open("alice"))
+        self.assertIsNone(table.open("alice"))
+        self.assertIsNotNone(table.open("bob"))  # bob unaffected by alice spam
+        # Heaviest owner is evicted when table hits MAX_SESSIONS
+        m2 = [1000.0]
+        table2 = SessionTable(clock=lambda: 1000.0, mono=lambda: m2[0])
+        victims_keep = table2.open("victim")
+        for i in range(MAX_SESSIONS - 1):
+            m2[0] += 61.0  # advance init rate window without expiring victim's SESSION_IDLE
+            self.assertIsNotNone(table2.open(f"flooder-{i % 5}"))
+        m2[0] += 61.0
+        extra = table2.open("newcomer")
+        self.assertIsNotNone(extra)
+        self.assertIsNotNone(table2.get(victims_keep.id, "victim"))
+
 
 class VercelEntryTests(unittest.TestCase):
     """api/mcp.py and api/mock.py as Vercel would run them, served locally."""
@@ -632,6 +823,77 @@ class VercelEntryTests(unittest.TestCase):
                 urllib.request.urlopen(r, timeout=10)
             self.assertEqual(cm.exception.code, 401)
             cm.exception.close()
+
+            # api/mcp.py can be imported directly and exposes top-level `handler`; Unavailable returns generic 503 + OPTIONS
+            mcp_spec = importlib.util.spec_from_file_location("vercel_mcp", repo / "api" / "mcp.py")
+            mcp_mod = importlib.util.module_from_spec(mcp_spec)
+            mcp_spec.loader.exec_module(mcp_mod)
+            self.assertTrue(hasattr(mcp_mod, "handler"))
+            unavail = build_handler({"VECTOCHECK_GATEWAY_STATE": tmp, "VECTOCHECK_PUBLIC_URL": env["VECTOCHECK_PUBLIC_URL"] + "/"})
+            u_srv = ThreadingHTTPServer(("127.0.0.1", 0), unavail)
+            threading.Thread(target=u_srv.serve_forever, daemon=True).start()
+            try:
+                req_opt = urllib.request.Request(f"http://127.0.0.1:{u_srv.server_address[1]}/api/mcp", method="OPTIONS")
+                with urllib.request.urlopen(req_opt, timeout=5) as resp:
+                    self.assertEqual(resp.status, 204)
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(f"http://127.0.0.1:{u_srv.server_address[1]}/api/mcp", timeout=5)
+                self.assertEqual(cm.exception.code, 503)
+                self.assertEqual(cm.exception.headers.get("X-Content-Type-Options"), "nosniff")
+                err_txt = cm.exception.read().decode()
+                self.assertNotIn("VECTOCHECK_GATEWAY_TOKENS", err_txt)
+                cm.exception.close()
+            finally:
+                u_srv.shutdown()
+                u_srv.server_close()
+
+            # api/mock.py hardening: 405 GET/HEAD, 411 missing length, negative length, 413, NaN, negative balance blocked
+            import http.client
+            mbase = f"127.0.0.1:{mock_srv.server_address[1]}"
+            conn = http.client.HTTPConnection(mbase, timeout=5)
+            conn.request("GET", "/api/mock?server=pay")
+            gr = conn.getresponse()
+            gr.read()
+            self.assertEqual(gr.status, 405)
+            self.assertEqual(gr.getheader("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(gr.getheader("Cache-Control"), "no-store")
+            conn.close()
+
+            conn = http.client.HTTPConnection(mbase, timeout=5)
+            conn.putrequest("POST", "/api/mock?server=pay")
+            conn.putheader("Authorization", f"Bearer {down}")
+            conn.putheader("Content-Type", "application/json")
+            conn.endheaders()
+            self.assertEqual(conn.getresponse().status, 411)
+            conn.close()
+
+            for hdr_val, expected_code in (("-5", 400), ("1000001", 413)):
+                conn = http.client.HTTPConnection(mbase, timeout=5)
+                conn.putrequest("POST", "/api/mock?server=pay")
+                conn.putheader("Authorization", f"Bearer {down}")
+                conn.putheader("Content-Type", "application/json")
+                conn.putheader("Content-Length", hdr_val)
+                conn.endheaders(b"")
+                self.assertEqual(conn.getresponse().status, expected_code)
+                conn.close()
+
+            nan_req = urllib.request.Request(
+                env["VECTOCHECK_PUBLIC_URL"] + "/api/mock?server=pay",
+                data=b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}',
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {down}"}, method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(nan_req, timeout=5)
+            self.assertEqual(cm.exception.code, 400)
+            cm.exception.close()
+
+            orig_bal = mock_mod.mock_server.STATE["balance_cents"]
+            mock_mod.mock_server.STATE["balance_cents"] = 100
+            try:
+                res = mock_mod.mock_server.call("pay", "create_payment", {"amount_cents": 200, "currency": "USD", "to_account": "a"})
+                self.assertTrue(res["isError"])
+                self.assertEqual(mock_mod.mock_server.STATE["balance_cents"], 100)
+            finally:
+                mock_mod.mock_server.STATE["balance_cents"] = orig_bal
         finally:
             for k, v in old.items():
                 if v is None:

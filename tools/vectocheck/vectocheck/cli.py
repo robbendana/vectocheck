@@ -350,6 +350,9 @@ def cmd_export_tests(args) -> int:
         if not args.lang or not args.out:
             print("export-tests needs --lang and --out (or --check).", file=sys.stderr)
             return 2
+        if args.test_command is not None and (not args.test_command.strip() or len(args.test_command) > 500
+                                             or "\n" in args.test_command or "\r" in args.test_command):
+            raise ValueError("test-command must be one line (at most 500 characters)")
         if args.guard_plan:
             from .export import guard_plan
             print("\n".join(guard_plan(proj, not args.no_hook)))
@@ -526,8 +529,8 @@ def cmd_scan(args) -> int:
         rep = report(r)
         out = Path(args.report)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "vectocheck-report.md").write_text(rep["markdown"], encoding="utf-8")
-        (out / "vectocheck-report.html").write_text(rep["html"], encoding="utf-8")
+        (out / "vectocheck-report.md").write_text(rep["markdown"], encoding="utf-8", newline="\n")
+        (out / "vectocheck-report.html").write_text(rep["html"], encoding="utf-8", newline="\n")
         print(f"wrote {out / 'vectocheck-report.html'} and {out / 'vectocheck-report.md'}")
         return 0
     print(json.dumps(r, indent=2) if args.json else sc.scan_text(r))
@@ -548,7 +551,7 @@ def cmd_skills(args) -> int:
             stale.append(str(path))
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline="\n")
         print(f"wrote {path}")
     if stale:
         print("stale skill files (run `vectocheck skills`): " + ", ".join(stale), file=sys.stderr)

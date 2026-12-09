@@ -6,7 +6,7 @@ come from the text in this file:
 
 1. As a skill inside the MCP server: the server instructions, MCP prompts (one per playbook) and
    MCP resources (vectocheck://playbook/<name>), plus the same playbooks as SKILL.md files under
-   skills/ for clients that load skills (`vectocheck skills --write` regenerates them; a test
+   skills/ for clients that load skills (`vectocheck skills` regenerates them; a test
    fails if they drift).
 2. In every tool answer, for clients that never open prompts or resources: verify runs the
    mutation and rule checks itself and reports a completeness score with the gaps left, and every

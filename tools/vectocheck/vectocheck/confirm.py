@@ -520,8 +520,29 @@ ALONE_RISK = 6
 # "hold", "card" or "check" are ordinary states, products and payment cards in other kinds of apps.
 ASK_WORDS = {"ask", "asks", "approve", "approval", "escalate", "escalated"}
 GUARD = ("RequiresViolated", "does not conform to")
-BLANKET = re.compile(r"^\W*(y|yes|yep|ok|okay|sure)?\W*(to\s+)?(all|everything|them all)\b|\byes\s+(to\s+)?(all|everything)\b"
-                     r"|\ball\s+(yes|good|fine|ok|okay|right)\b|\bexcept\b|\b(lgtm|looks good|sounds good)\b", re.I)
+BLANKET = re.compile(
+    r"^\W*(?:all|everything|them all)\W*$"
+    r"|^\W*(?:y|yes|yep|yeah|ok|okay|sure)\W+(?:to\s+)?(?:all|everything|them all)\b"
+    r"|\b(?:yes|yep|yeah|ok|okay|sure)\s+(?:to\s+)?(?:all|everything|them all)\b"
+    r"|\ball\s+(?:yes|good|fine|ok|okay|right)\b"
+    r"|\b(?:yes|yep|yeah|ok|okay|sure|all|everything)\s*,?\s*except\b"
+    r"|\b(?:lgtm|looks good|sounds good)\b",
+    re.I,
+)
+
+
+def _plural(word: str, count: int = 2) -> str:
+    if not word:
+        return ""
+    if count == 1:
+        return word
+    if word.endswith(("ss", "us", "is", "os", "as", "x", "z", "ch", "sh")):
+        return word + "es"
+    if word.endswith("y") and len(word) > 1 and word[-2].lower() not in "aeiou":
+        return word[:-1] + "ies"
+    if word.endswith("s"):
+        return word
+    return word + "s"
 
 
 def phrase(got: Any) -> str:
@@ -668,15 +689,15 @@ def shape(out: Questions, checked: Any, corpus: dict | None, limits: dict | None
                 for v, got in runs:       # a value counts once, however many look-alike changes would move it
                     n += any((alt := answer(m.alt_checked, entry, {**base, arg: v}, mocks, limits)) is not None
                              and alt[0] != got for m in members)
-                q.impact = (f"Picking B changes how {n} of your {total} real {arg_word}s are handled; A changes none."
-                            if n else f"Either way none of your {total} real {arg_word}s changes today; it only "
+                q.impact = (f"Picking B changes how {n} of your {total} real {_plural(arg_word, total)} are handled; A changes none."
+                            if n else f"Either way none of your {total} real {_plural(arg_word, total)} changes today; it only "
                                       "matters for new ones.")
             elif q.kind == "surprising":
                 like = [v for v, got in runs if isinstance(v, str) and set(q.lookalike[2]) <= words(v) and got == q.answer]
-                q.impact = f"{len(like)} of your {total} real {arg_word}s are like this one."
+                q.impact = f"{len(like)} of your {total} real {_plural(arg_word, total)} are like this one."
             else:
                 n = sum(1 for _, got in runs if got == q.answer)
-                q.impact = f"{n} of your {total} real {arg_word}s get this same answer today."
+                q.impact = f"{n} of your {total} real {_plural(arg_word, total)} get this same answer today."
     if not any(q.role == "decide" for q in out.questions) and not out.confirmed and out.questions:
         out.questions[0].role = "decide"
     for q in out.decisions[:MAX_ALONE]:
@@ -691,7 +712,7 @@ def shape(out: Questions, checked: Any, corpus: dict | None, limits: dict | None
         parts = ", ".join(f"{n} {k}" for k, n in sorted(by.items(), key=lambda kv: -kv[1])[:6])
         extra = len(by) - 6
         parts += f", and {extra} other kinds" if extra > 0 else ""
-        out.friction = f"How this plays out on your {total} real {arg_word}s: {parts}."
+        out.friction = f"How this plays out on your {total} real {_plural(arg_word, total)}: {parts}."
         asks = sum(1 for _, got in real[4] if careful(got) == 1)   # by the outcome's name only
         if asks:
             out.friction += f" {asks} of {total} ({round(100 * asks / total)}%) need a person's OK."
@@ -703,7 +724,7 @@ def shape(out: Questions, checked: Any, corpus: dict | None, limits: dict | None
             out.friction += " Outside actions used: " + ", ".join(
                 f"{c.replace('.', ' ').replace('_', ' ')} on {n}" for c, n in sorted(uses.items(), key=lambda kv: -kv[1])[:4]) + "."
         out.overall = (f"Saying yes to everything keeps today's behavior, so none of your {total} real "
-                       f"{arg_word}s changes.")
+                       f"{_plural(arg_word, total)} changes.")
     else:
         out.overall = "Saying yes to everything keeps the rules exactly as they are today."
 

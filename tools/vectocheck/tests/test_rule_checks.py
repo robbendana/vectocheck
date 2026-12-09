@@ -158,5 +158,147 @@ class VacuousRules(unittest.TestCase):
             self.assertEqual(json.loads(buf.getvalue())["vacuous"], ["ensures share 1"])
 
 
+class EnsuresFalsifier(unittest.TestCase):
+    def test_catches_benchmark_frontier_ensures_bug_quickly(self):
+        import time
+        from vectocheck.project import Files
+        task_dir = FORGE.parents[1] / "benchmark" / "tasks" / "vectobots-connector-approval"
+        ref = task_dir / "reference"
+        bugs = {b["id"]: b for b in json.loads((task_dir / "bugs.json").read_text(encoding="utf-8"))}
+        bug = bugs["ensures-broken-off-examples"]
+        ref_air = (ref / "app.air").read_text(encoding="utf-8")
+        buggy_air = ref_air.replace(bug["find"], bug["replace"], 1)
+        self.assertNotEqual(buggy_air, ref_air)
+        files = Files(
+            buggy_air,
+            (ref / "vectocheck.json").read_text(encoding="utf-8"),
+            (ref / "examples.json").read_text(encoding="utf-8"),
+        )
+        t0 = time.perf_counter()
+        rep = validate(files)
+        elapsed = time.perf_counter() - t0
+        self.assertFalse(rep.ok)
+        self.assertIn("X_ENSURES_VIOLATED", [p.code for p in rep.problems])
+        self.assertLess(elapsed, 0.5)
+
+    def test_zero_false_positives_on_all_benchmark_references(self):
+        from vectocheck.falsify import falsify_ensures
+        tasks_dir = FORGE.parents[1] / "benchmark" / "tasks"
+        for td in sorted(tasks_dir.iterdir()):
+            ref = td / "reference"
+            if not (ref / "app.air").is_file():
+                continue
+            if (ref / "vectocheck.json").is_file():
+                rep = validate(Project(ref).read())
+                self.assertTrue(rep.ok, f"{td.name}: {[p.render() for p in rep.problems]}")
+            else:
+                checked, prob = check_contract((ref / "app.air").read_text(encoding="utf-8"))
+                self.assertIsNone(prob, td.name)
+                ex_file = ref / "examples.json"
+                ex = json.loads(ex_file.read_text(encoding="utf-8")) if ex_file.is_file() else []
+                self.assertEqual(falsify_ensures(checked, ex), [], td.name)
+
+    def test_catches_broken_pure_ensures_across_types(self):
+        from vectocheck.falsify import falsify_ensures
+        cases = [
+            ("string", '''module t.s version "1"
+fn f(s: String) -> Result[Bool, String]
+  effects []
+  ensures result != Ok(true) or starts_with(s, "safe_")
+{
+  return Ok(contains(s, "_"))
+}
+''', [{"name": "ok", "entry": "f", "args": {"s": "safe_item"}, "expect": {"ok": True}}]),
+            ("int_refinement", '''module t.i version "1"
+type Pos = Int32 where self >= 10
+fn f(n: Pos) -> Result[Int32, String]
+  effects []
+  ensures result != Ok(100)
+{
+  return Ok(n)
+}
+''', [{"name": "ok", "entry": "f", "args": {"n": 10}, "expect": {"ok": 10}}]),
+            ("record", '''module t.r version "1"
+type Box = Record { a: Int32, b: Int32 }
+fn f(x: Box) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(1)
+{
+  return Ok(x.a)
+}
+''', [{"name": "ok", "entry": "f", "args": {"x": {"a": 1, "b": 2}}, "expect": {"ok": 1}}]),
+            ("union", '''module t.u version "1"
+type Mode = Union { Fast, Slow(Int32) }
+fn f(m: Mode) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(1)
+{
+  match m {
+    Fast => { return Ok(1) },
+    Slow(n) => { return Ok(2) }
+  }
+}
+''', [{"name": "ok", "entry": "f", "args": {"m": "Fast"}, "expect": {"ok": 1}}]),
+            ("option", '''module t.o version "1"
+fn f(m: Option[Int32]) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(1)
+{
+  match m {
+    None => { return Ok(1) },
+    Some(v) => { return Ok(2) }
+  }
+}
+''', [{"name": "ok", "entry": "f", "args": {"m": None}, "expect": {"ok": 1}}]),
+            ("list_and_map_and_json", '''module t.c version "1"
+fn f(xs: List[Int32], m: Map[String, Int32], j: Json) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(0)
+{
+  return Ok(len(xs))
+}
+''', [{"name": "ok", "entry": "f", "args": {"xs": [], "m": {"k": 1}, "j": None}, "expect": {"ok": 0}}]),
+        ]
+        for label, src, ex in cases:
+            checked, prob = check_contract(src)
+            self.assertIsNone(prob, label)
+            probs = falsify_ensures(checked, ex)
+            self.assertEqual([p.code for p in probs], ["X_ENSURES_VIOLATED"], label)
+
+    def test_skips_effectful_functions_requires_and_non_ensures_faults(self):
+        from vectocheck.falsify import falsify_ensures
+        src = '''module t.skip version "1"
+cap net.ping : (Int32) -> Result[Int32, String]
+
+fn effectful_rule(x: Int32) -> Result[Int32, String]
+  effects [net.ping]
+  ensures result != Ok(0)
+{
+  let ign = net.ping(x) ?
+  return Ok(0)
+}
+
+fn guarded_requires(x: Int32) -> Result[Int32, String]
+  effects []
+  requires x > 0
+  ensures result != Ok(0)
+{
+  return Ok(x)
+}
+
+fn overflow_fault(x: Int32) -> Result[Int32, String]
+  effects []
+  requires x >= 1
+  ensures result == Ok(1)
+{
+  let y = x + 2147483647
+  return Ok(1)
+}
+'''
+        checked, prob = check_contract(src)
+        self.assertIsNone(prob)
+        self.assertEqual(falsify_ensures(checked, []), [])
+
+
 if __name__ == "__main__":
     unittest.main()

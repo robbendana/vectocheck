@@ -68,7 +68,7 @@ def check(here):
         return False, ["VectoCheck guard: cannot read vectocheck.lock.json (%s). Ask your AI to verify the "
                        "contract with VectoCheck and export the tests again." % e]
     if not isinstance(lock, dict) or lock.get("format") != FORMAT:
-        return False, ["VectoCheck guard: vectocheck.lock.json is not an %s file." % FORMAT]
+        return False, ["VectoCheck guard: vectocheck.lock.json is not a %s file." % FORMAT]
     bad = []
     for name, want in sorted((lock.get("source") or {}).items()):
         p = os.path.join(here, name)
@@ -277,13 +277,14 @@ def lock_text(data: dict) -> str:
 
 def workflow(name: str, project_dir: str, exports: list[dict]) -> str:
     """A GitHub Actions workflow: the guard, then each export's tests. Paths are repo-relative."""
+    safe_name = re.sub(r"[\r\n\x00-\x1f\x7f]+", " ", str(name or "project")).strip() or "project"
     pd = _posix(project_dir).rstrip("/") or "."
     guard = f"{pd}/{GUARD}" if pd != "." else GUARD
     lines = [
-        f"{WORKFLOW_MARK} for '{name}'. Export the tests again to update it; edits are overwritten.",
+        f"{WORKFLOW_MARK} for '{safe_name}'. Export the tests again to update it; edits are overwritten.",
         "# Every push and pull request: the contract still matches what was verified (drift guard), and the",
         "# real code still keeps every promise in the contract (the exported tests).",
-        f"name: vectocheck-{slug(name)}",
+        f"name: vectocheck-{slug(safe_name)}",
         "on:",
         "  push:",
         "  pull_request:",
@@ -313,7 +314,7 @@ def hook(project_dir: str) -> str:
     guard = f"{pd}/{GUARD}" if pd != "." else GUARD
     return ("#!/bin/sh\n"
             f"{HOOK_MARK}: stop a commit whose contract changed without being verified again.\n"
-            "PY=python3; command -v python3 >/dev/null 2>&1 || PY=python\n"
+            "PY=python3; (command -v python3 >/dev/null 2>&1 && python3 -c \"import sys\" >/dev/null 2>&1) || PY=python\n"
             f"\"$PY\" {_q(guard)} || exit 1\n")
 
 
@@ -333,7 +334,7 @@ def install_hook(git_root: Path, project_dir: str) -> str:
                     f"python3 {_q(_posix(project_dir) + '/' + GUARD)} || exit 1")
         if cur == text:
             return "the pre-commit hook is already installed"
-    p.write_text(text, encoding="utf-8")
+    p.write_text(text, encoding="utf-8", newline="\n")
     try:
         p.chmod(0o755)
     except OSError:

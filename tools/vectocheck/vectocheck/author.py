@@ -120,7 +120,7 @@ def author(llm: LLM, project: Project, intent: str, change: str | None = None,
         if on_round:
             on_round(n, rep, "")
         if rep.ok:
-            project.stamp(files)
+            project.stamp(files, rep)
             result.ok = True
             return result
         user = prompts.repair_request(full_intent, files.contract, files.manifest, files.examples,

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from vectocheck_runtime.agent_harness import Err as RtErr
 from vectocheck_runtime.agent_harness import HashChainedAuditLog
@@ -151,28 +152,99 @@ class Runtime:
 
 # ---------------------------------------------------------------- local service
 MAX_BODY = 1_000_000
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
+def _parse_host(raw: str) -> str:
+    raw = raw.strip()
+    if not raw or any(c.isspace() for c in raw) or "@" in raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end <= 1:
+            return ""
+        host, rest = raw[1:end], raw[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        return host.lower()
+    if ":" in raw:
+        parts = raw.split(":")
+        if len(parts) != 2 or not parts[1].isdigit():
+            return ""
+        return parts[0].lower()
+    return raw.lower()
+
+
+def _same_origin(origin: str, host_hdr: str) -> bool:
+    try:
+        u = urlparse(origin.strip())
+    except ValueError:
+        return False
+    if (u.scheme not in ("http", "https") or not u.netloc or u.username is not None
+            or u.password is not None or "@" in u.netloc or u.path not in ("", "/") or u.query or u.fragment):
+        return False
+    return bool(host_hdr) and u.netloc.lower() == host_hdr.lower() and _parse_host(u.netloc) in LOOPBACK
 
 
 def make_server(rt: Runtime, host: str = "127.0.0.1", port: int = 8765) -> HTTPServer:
-    if host not in ("127.0.0.1", "localhost", "::1"):
+    if host not in LOOPBACK:
         raise ValueError("vectocheck serve only listens on this computer (127.0.0.1)")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vectocheck"
+        timeout = 30
 
         def log_message(self, fmt, *args):  # quiet by default
             pass
 
+        def _drain_small_post_body(self) -> None:
+            if getattr(self, "command", "") != "POST" or getattr(self, "_body_read", False):
+                return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if 0 < n <= 65_536:
+                self._body_read = True
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    pass
+            elif n != 0:
+                self.close_connection = True
+
         def _send(self, code: int, body: dict) -> None:
-            data = json.dumps(body, indent=2).encode("utf-8")
+            if code >= 400:
+                self._drain_small_post_body()
+            data = json.dumps(body, indent=2, allow_nan=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(data)
 
+        def _guard(self) -> bool:
+            host_hdr = (self.headers.get("Host") or "").strip()
+            if _parse_host(host_hdr) not in LOOPBACK:
+                self._send(403, {"error": "host not allowed"})
+                return False
+            origin = self.headers.get("Origin")
+            if origin is not None and not _same_origin(origin, host_hdr):
+                self._send(403, {"error": "origin not allowed"})
+                return False
+            return True
+
         def do_GET(self):
+            if not self._guard():
+                return
             if self.path != "/":
                 return self._send(404, {"error": "not found"})
             eps = {}
@@ -184,20 +256,29 @@ def make_server(rt: Runtime, host: str = "127.0.0.1", port: int = 8765) -> HTTPS
                              "entrypoints": eps})
 
         def do_POST(self):
+            if not self._guard():
+                return
             if not self.path.startswith("/call/"):
                 return self._send(404, {"error": "not found"})
             # Browsers send cross-site form posts as text/plain; requiring JSON blocks that.
-            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
                 return self._send(415, {"error": "Content-Type must be application/json"})
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return self._send(411, {"error": "Content-Length required"})
             try:
-                n = int(self.headers.get("Content-Length", "0"))
+                n = int(raw_len)
             except ValueError:
-                n = -1
-            if n < 0 or n > MAX_BODY:
+                return self._send(400, {"error": "invalid Content-Length"})
+            if n < 0:
+                return self._send(400, {"error": "invalid Content-Length"})
+            if n > MAX_BODY:
                 return self._send(413, {"error": "body too large"})
+            self._body_read = True
             try:
-                args = json.loads(self.rfile.read(n) or b"{}")
-            except json.JSONDecodeError:
+                raw = self.rfile.read(n) or b"{}"
+                args = json.loads(raw.decode("utf-8"), parse_constant=_no_nan)
+            except (ValueError, UnicodeDecodeError, RecursionError):
                 return self._send(400, {"error": "body must be JSON"})
             out = rt.call(self.path[len("/call/"):], args)
             self._send(200 if out.ok else 422, out.as_dict())

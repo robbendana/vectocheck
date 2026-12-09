@@ -14,6 +14,7 @@ The replay rules are documented in testvectors.py and must stay identical across
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 
@@ -21,6 +22,15 @@ LANGS = ("python", "typescript", "go", "rust")
 ALIASES = {"py": "python", "ts": "typescript", "js": "typescript", "golang": "go", "rs": "rust"}
 CALL_MODES = ("observed", "declared")   # observed: exact calls the contract made; declared: only expect_calls
 ERROR_MODES = ("text", "any")           # text: err_contains must match; any: any err passes an err_contains case
+GO_KEYWORDS = frozenset({
+    "break", "default", "func", "interface", "select", "case", "defer", "go", "map", "struct",
+    "chan", "else", "goto", "package", "switch", "const", "fallthrough", "if", "range", "type",
+    "continue", "for", "import", "return", "var",
+})
+
+
+def valid_go_package(pkg: str) -> bool:
+    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", pkg)) and pkg != "_" and pkg not in GO_KEYWORDS
 
 
 @dataclass
@@ -515,6 +525,10 @@ def _rs_val(x) -> str:
         return f"Value::Bool({'true' if x else 'false'})"
     if isinstance(x, int):
         return f"Value::Int({x})"
+    if isinstance(x, float):
+        if not math.isfinite(x):
+            raise ValueError("cannot render non-finite float as a Rust value")
+        return f"Value::Float({x!r}_f64)"
     if isinstance(x, str):
         return f"Value::Str({_rs_str(x)}.to_string())"
     if isinstance(x, list):
@@ -586,6 +600,7 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    Float(f64),
     Str(String),
     List(Vec<Value>),
     Obj(BTreeMap<String, Value>),
@@ -607,6 +622,13 @@ impl Value {
         if let Value::Obj(m) = self { m.get(key) } else { None }
     }
     pub fn as_i64(&self) -> Option<i64> { if let Value::Int(n) = self { Some(*n) } else { None } }
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Float(f) => Some(*f),
+            Value::Int(n) => Some(*n as f64),
+            _ => None,
+        }
+    }
     pub fn as_str(&self) -> Option<&str> { if let Value::Str(s) = self { Some(s) } else { None } }
     pub fn as_bool(&self) -> Option<bool> { if let Value::Bool(b) = self { Some(*b) } else { None } }
     pub fn to_json(&self) -> String {
@@ -614,6 +636,7 @@ impl Value {
             Value::Null => "null".to_string(),
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
+            Value::Float(f) => if f.is_finite() { f.to_string() } else { "null".to_string() },
             Value::Str(s) => {
                 let mut o = String::from("\"");
                 for ch in s.chars() {
@@ -749,6 +772,6 @@ def render(vectors: dict, lang: str, opts: Options | None = None) -> tuple[dict[
         raise ValueError(f"calls must be one of {CALL_MODES}")
     if opts.errors not in ERROR_MODES:
         raise ValueError(f"errors must be one of {ERROR_MODES}")
-    if opts.go_package is not None and not re.fullmatch(r"[a-z_][a-z0-9_]*", opts.go_package):
-        raise ValueError("go package must be a lower-case Go identifier")
+    if opts.go_package is not None and not valid_go_package(opts.go_package):
+        raise ValueError("go package must be a valid Go identifier (and not a Go keyword)")
     return RENDERERS[lang_of(lang)](vectors, opts)

@@ -27,8 +27,9 @@ def validate_manifest(manifest: Any, module: Any, from_model: bool = False) -> l
     extra = set(manifest) - TOP_KEYS
     if extra:
         out.append(P("M_UNKNOWN_KEY", f"unknown top-level keys {sorted(extra)}; allowed: {sorted(TOP_KEYS)}"))
-    if not isinstance(manifest.get("name"), str) or not manifest.get("name"):
-        out.append(P("M_NAME", "\"name\" must be a non-empty string"))
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name.strip() or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        out.append(P("M_NAME", "\"name\" must be a non-empty single-line string without control characters"))
     eps = manifest.get("entrypoints")
     if not isinstance(eps, list) or not eps or not all(isinstance(e, str) for e in eps):
         out.append(P("M_ENTRYPOINTS", "\"entrypoints\" must be a non-empty list of function names"))

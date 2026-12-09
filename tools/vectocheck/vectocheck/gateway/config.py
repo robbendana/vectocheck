@@ -27,7 +27,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 SERVER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -151,10 +151,23 @@ def load_config(path: Path | str, env: dict[str, str] | None = None, resolve_env
             if not isinstance(url, str):
                 raise ConfigError(f"server {name!r}: `url` must be a string")
             url = x(url)
-            u = urlparse(url)
-            local = u.hostname in ("127.0.0.1", "localhost", "::1")
-            if u.scheme not in ("https", "http") or (u.scheme == "http" and not local) or not u.hostname:
-                raise ConfigError(f"server {name!r}: `url` must be https (plain http only for this computer)")
+            if resolve_env or "${" not in url:
+                try:
+                    u = urlparse(url)
+                except ValueError:
+                    raise ConfigError(f"server {name!r}: invalid `url`") from None
+                local = u.hostname in ("127.0.0.1", "localhost", "::1")
+                if u.scheme not in ("https", "http") or (u.scheme == "http" and not local) or not u.hostname:
+                    raise ConfigError(f"server {name!r}: `url` must be https (plain http only for this computer)")
+                if u.username is not None or u.password is not None or "@" in u.netloc or u.fragment or u.params:
+                    raise ConfigError(f"server {name!r}: `url` must not contain credentials or fragments")
+                if u.scheme == "https":
+                    from .. import air as _air  # noqa: F401  (ensures vectocheck_runtime on sys.path)
+                    from vectocheck_runtime.agent_harness import Err as RtErr, _vet_llm_endpoint
+                    base_url = urlunparse(("https", u.netloc, u.path or "/", "", "", ""))
+                    vet = _vet_llm_endpoint(base_url, allow_private_localhost=False, resolve_dns=resolve_env)
+                    if isinstance(vet, RtErr):
+                        raise ConfigError(f"server {name!r}: unsafe `url` ({vet.error})")
             spec.url = url
             spec.headers = {k: x(v) for k, v in _strmap(s.get("headers"), f"server {name!r} headers").items()}
         servers[name] = spec

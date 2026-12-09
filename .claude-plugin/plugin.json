@@ -1,6 +1,6 @@
 {
   "name": "vectocheck",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "VectoCheck: turn intent into a machine-checked contract before any code is written. Claude drafts the .air contract and examples; the deterministic verifier checks them; hooks keep the contract green.",
   "author": { "name": "robbendana" },
   "homepage": "https://vectocheck.vercel.app",

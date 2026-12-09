@@ -152,11 +152,26 @@ def mutants(source: str, checked: Any) -> list[Mutant]:
     # Only the code a run executes: function bodies and refinement predicates. Mutating a signature
     # or a `requires`/`ensures` header changes the promise, not the logic.
     body_lines: set[int] = set()
-    fn_lines = sorted((f.line, f.body.line) for f in mod.functions.values())
-    all_lines = source.count("\n") + 1
-    for idx, (start, body) in enumerate(fn_lines):
-        end = fn_lines[idx + 1][0] if idx + 1 < len(fn_lines) else all_lines + 1
-        body_lines.update(range(body, end))
+    for f in mod.functions.values():
+        start_line = f.body.line
+        end_line = getattr(f, "end_line", None)
+        if end_line is None:
+            depth = 0
+            started = False
+            for tok in toks:
+                if tok.kind == "eof" or tok.line < start_line:
+                    continue
+                if tok.kind != "string" and tok.text == "{":
+                    depth += 1
+                    started = True
+                elif tok.kind != "string" and tok.text == "}" and started:
+                    depth -= 1
+                    if depth == 0:
+                        end_line = tok.line
+                        break
+        if end_line is None:
+            end_line = start_line
+        body_lines.update(range(start_line, end_line + 1))
     for td in mod.types.values():
         if hasattr(td.definition, "predicate"):
             body_lines.add(td.line)
@@ -187,7 +202,12 @@ def mutants(source: str, checked: Any) -> list[Mutant]:
             end = off + len(t.text)
             text = t.text
             repl = []
-            if text in SWAP and not (text in ("+", "-") and prev is not None and prev.text in ("(", ",", "=", "return")):
+            is_binary_op = prev is not None and (
+                prev.kind in ("int", "string")
+                or (prev.kind == "ident" and prev.text not in ("return", "and", "or", "not", "if", "else", "match", "where", "with"))
+                or prev.text in (")", "]", "}", "?")
+            )
+            if text in SWAP and not (text in ("+", "-") and not is_binary_op):
                 repl.append(SWAP[text])
             if text == "not":
                 repl.append("")

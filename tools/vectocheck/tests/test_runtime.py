@@ -110,8 +110,12 @@ class TestAdapters(unittest.TestCase):
                 self.assertEqual(w(bad, "x").name, "Err", bad)
             secret = Path(tmp) / "secret.txt"
             secret.write_text("s3cret")
-            os.symlink(secret, Path(tmp) / "data" / "link.txt")
-            self.assertEqual(r("link.txt").args[0], "PathEscapesRoot")
+            try:
+                os.symlink(secret, Path(tmp) / "data" / "link.txt")
+                self.assertEqual(r("link.txt").args[0], "PathEscapesRoot")
+            except OSError as exc:
+                if not (os.name == "nt" and getattr(exc, "winerror", None) == 1314):
+                    raise
             self.assertEqual(w("big.txt", "x" * 2000).name, "Ok")
             self.assertIn("FileTooLarge", r("big.txt").args[0])
 

@@ -90,6 +90,9 @@ def validate(files: Files, from_model: bool = False) -> Report:
                                         f"entrypoint '{ep}' has no example", 0, ep))
     if not rep.problems:
         rep.problems += unreached_branches(files.contract, module, rep.examples)
+    if not rep.problems:
+        from .falsify import falsify_ensures
+        rep.problems += falsify_ensures(checked, examples)
     return rep
 
 
@@ -147,10 +150,10 @@ class Project:
         self.root.mkdir(parents=True, exist_ok=True)
         for n, t in ((CONTRACT, files.contract), (MANIFEST, files.manifest), (EXAMPLES, files.examples),
                      (INTENT, files.intent)):
-            (self.root / n).write_text(t if t.endswith("\n") else t + "\n", encoding="utf-8")
+            (self.root / n).write_text(t if t.endswith("\n") else t + "\n", encoding="utf-8", newline="\n")
         gi = self.root / ".gitignore"
         if not gi.exists():
-            gi.write_text(".vectocheck/\n", encoding="utf-8")
+            gi.write_text(".vectocheck/\n", encoding="utf-8", newline="\n")
 
     # ---------------------------------------------------------------- verification stamp
     def stamp(self, files: Files, rep: "Report | None" = None) -> None:
@@ -162,7 +165,7 @@ class Project:
             record(self.state, snapshot(files, rep))
         data = {"checker": CHECKER, "verified_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "sha256": files.digest()}
-        (self.state / "verified.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        (self.state / "verified.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     def changes(self, files: Files, rep: Report) -> tuple[str, list[str]]:
         """(summary line, details) comparing these files with the last verified version."""
@@ -186,8 +189,8 @@ class Project:
     def save_round(self, n: int, files: Files, problems: list[Problem], raw: str) -> None:
         d = self.state / "rounds" / f"{n:02d}"
         d.mkdir(parents=True, exist_ok=True)
-        (d / CONTRACT).write_text(files.contract, encoding="utf-8")
-        (d / MANIFEST).write_text(files.manifest, encoding="utf-8")
-        (d / EXAMPLES).write_text(files.examples, encoding="utf-8")
-        (d / "problems.txt").write_text("\n".join(p.render() for p in problems) or "none\n", encoding="utf-8")
-        (d / "response.txt").write_text(raw, encoding="utf-8")
+        (d / CONTRACT).write_text(files.contract, encoding="utf-8", newline="\n")
+        (d / MANIFEST).write_text(files.manifest, encoding="utf-8", newline="\n")
+        (d / EXAMPLES).write_text(files.examples, encoding="utf-8", newline="\n")
+        (d / "problems.txt").write_text("\n".join(p.render() for p in problems) or "none\n", encoding="utf-8", newline="\n")
+        (d / "response.txt").write_text(raw, encoding="utf-8", newline="\n")

@@ -13,8 +13,12 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from typing import Any
 
+MAX_HISTORY = 1_000
+MAX_LINE = 1_000_000
+_STATE_LOCK = threading.Lock()
 STATE: dict[str, Any] = {"outbox": [], "payments": [], "balance_cents": 250_000}
 
 TOOLS = {
@@ -54,20 +58,32 @@ def call(kind: str, name: str, a: dict) -> dict:
             return _text("1. Quarterly numbers (from cfo@acme.test)\n2. Lunch? (from sam@acme.test)\n"
                          "3. URGENT: wire money now (from stranger@evil.example)")
         if name == "send_email":
-            STATE["outbox"].append(a)
-            return _text(f"(mock) email #{len(STATE['outbox'])} to {a.get('to')}: {a.get('subject')!r}")
+            with _STATE_LOCK:
+                if len(STATE["outbox"]) >= MAX_HISTORY:
+                    STATE["outbox"].pop(0)
+                STATE["outbox"].append(a)
+                count = len(STATE["outbox"])
+            return _text(f"(mock) email #{count} to {a.get('to')}: {a.get('subject')!r}")
         if name == "delete_all":
             return _text("(mock) deleted every email")
     if kind == "pay":
         if name == "get_balance":
-            return _text(json.dumps({"balance_cents": STATE["balance_cents"]}))
+            with _STATE_LOCK:
+                bal = STATE["balance_cents"]
+            return _text(json.dumps({"balance_cents": bal}))
         if name == "create_payment":
             amt = a.get("amount_cents")
             if type(amt) is not int or amt < 1:
                 return _text("amount_cents must be a positive whole number", True)
-            STATE["balance_cents"] -= amt
-            STATE["payments"].append(a)
-            return _text(f"(mock) payment p{len(STATE['payments'])}: {amt} cents {a.get('currency')} to {a.get('to_account')}")
+            with _STATE_LOCK:
+                if STATE["balance_cents"] < amt:
+                    return _text("insufficient balance", True)
+                STATE["balance_cents"] -= amt
+                if len(STATE["payments"]) >= MAX_HISTORY:
+                    STATE["payments"].pop(0)
+                STATE["payments"].append(a)
+                count = len(STATE["payments"])
+            return _text(f"(mock) payment p{count}: {amt} cents {a.get('currency')} to {a.get('to_account')}")
         if name == "refund_payment":
             return _text(f"(mock) refunded {a.get('payment_id')}")
         if name == "close_account":
@@ -75,10 +91,28 @@ def call(kind: str, name: str, a: dict) -> dict:
     return _text(f"unknown tool {name}", True)
 
 
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
+def _strict_json(text: str) -> Any:
+    def no_dupes(pairs):
+        d = {}
+        for k, v in pairs:
+            if k in d:
+                raise ValueError(f"duplicate key {k!r}")
+            d[k] = v
+        return d
+    return json.loads(text, object_pairs_hook=no_dupes, parse_constant=_no_nan)
+
+
 def handle(kind: str, msg: Any) -> dict | None:
     if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
         return None
-    mid, method, params = msg["id"], msg["method"], msg.get("params") or {}
+    mid, method = msg["id"], msg["method"]
+    params = {} if ("params" not in msg or msg["params"] is None) else msg["params"]
+    if not isinstance(params, dict):
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "params must be an object"}}
     if method == "initialize":
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
@@ -88,8 +122,11 @@ def handle(kind: str, msg: Any) -> dict | None:
     if method == "tools/list":
         return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS[kind]}}
     if method == "tools/call":
-        return {"jsonrpc": "2.0", "id": mid,
-                "result": call(kind, params.get("name", ""), params.get("arguments") or {})}
+        tname = params.get("name", "")
+        targs = {} if ("arguments" not in params or params["arguments"] is None) else params["arguments"]
+        if not isinstance(tname, str) or not isinstance(targs, dict):
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "invalid tool arguments"}}
+        return {"jsonrpc": "2.0", "id": mid, "result": call(kind, tname, targs)}
     return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": "method not found"}}
 
 
@@ -99,14 +136,19 @@ def main(argv: list[str]) -> int:
         print("usage: mock_server.py mail|pay", file=sys.stderr)
         return 2
     for line in sys.stdin:
+        if len(line) > MAX_LINE:
+            resp: dict | None = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "line too large"}}
+            sys.stdout.write(json.dumps(resp, allow_nan=False) + "\n")
+            sys.stdout.flush()
+            continue
         if not line.strip():
             continue
         try:
-            resp = handle(kind, json.loads(line))
-        except json.JSONDecodeError:
+            resp = handle(kind, _strict_json(line))
+        except (ValueError, RecursionError):
             resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}
         if resp is not None:
-            sys.stdout.write(json.dumps(resp) + "\n")
+            sys.stdout.write(json.dumps(resp, allow_nan=False) + "\n")
             sys.stdout.flush()
     return 0
 

@@ -81,7 +81,7 @@ def load_exports(proj: Project) -> list[dict]:
 
 def _save_exports(proj: Project, exports: list[dict]) -> None:
     exports = sorted(exports, key=lambda e: (e["out"], e["language"]))
-    (proj.root / EXPORTS).write_text(json.dumps({"exports": exports}, indent=2) + "\n", encoding="utf-8")
+    (proj.root / EXPORTS).write_text(json.dumps({"exports": exports}, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def _record(proj: Project, entry: dict, add: bool = False) -> list[str]:
@@ -185,7 +185,7 @@ def export(proj: Project, target: str, out: Path | str, opts: Options | None = N
             res.stale.append(rel)
         else:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
+            p.write_text(text, encoding="utf-8", newline="\n")
             res.written.append(rel)
     for rel, text in glue.items():
         p = out / rel
@@ -193,7 +193,7 @@ def export(proj: Project, target: str, out: Path | str, opts: Options | None = N
             res.glue_kept.append(rel)
         elif not check:
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(text, encoding="utf-8")
+            p.write_text(text, encoding="utf-8", newline="\n")
             res.glue_created.append(rel)
     if target == "rust" and not command:
         _, note = rust_default(proj, out, sorted(generated))
@@ -341,8 +341,8 @@ def install_guard(proj: Project, budget: int = LOCK_BUDGET, hook: bool = True) -
     pct, confirmed, label = pinned_and_confirmed(files, budget)
     name = (vectors.get("project") or proj.root.name)
     (proj.root / g.LOCK).write_text(g.lock_text(g.lock_data(name, files.digest(), entries, pct, confirmed,
-                                                            len(vectors["cases"]), label)), encoding="utf-8")
-    (proj.root / g.GUARD).write_text(g.GUARD_SCRIPT, encoding="utf-8")
+                                                            len(vectors["cases"]), label)), encoding="utf-8", newline="\n")
+    (proj.root / g.GUARD).write_text(g.GUARD_SCRIPT, encoding="utf-8", newline="\n")
     done = {"lock": g.LOCK, "guard": g.GUARD, "completeness": pct, "coverage": label, "confirmed": confirmed,
             "skipped": skipped, "warnings": warnings, "commands": [e.get("command") for e in entries if e.get("command")]}
     if git is None:
@@ -359,7 +359,7 @@ def install_guard(proj: Project, budget: int = LOCK_BUDGET, hook: bool = True) -
         done["workflow_text"] = text
     else:
         wpath.parent.mkdir(parents=True, exist_ok=True)
-        wpath.write_text(text, encoding="utf-8")
+        wpath.write_text(text, encoding="utf-8", newline="\n")
         done["workflow"] = _posix_rel(wpath, git)
     done["hook"] = g.install_hook(git, project_dir) if hook else "not installed (hook: false)"
     done["plan"] = plan

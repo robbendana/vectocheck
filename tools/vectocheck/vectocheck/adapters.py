@@ -88,7 +88,7 @@ def _root_errors(cfg: dict, from_model: bool) -> list[str]:
     if not isinstance(root, str) or not root.strip() or "\x00" in root:
         return ["root is required: a folder path relative to the project folder"]
     p = Path(root)
-    if p.is_absolute() or ".." in p.parts:
+    if p.is_absolute() or p.root or p.drive or root.startswith(("/", "\\")) or ".." in p.parts:
         if from_model or cfg.get("trusted_outside_project") is not True:
             return ["root must be relative to the project folder and must not contain '..' "
                     "(a person can allow an outside folder by adding \"trusted_outside_project\": true)"]
@@ -230,32 +230,59 @@ def _http_validate(cfg: dict, from_model: bool) -> list[str]:
 
 
 def _http_get(cfg: dict, ctx: AdapterContext):
+    from . import __version__
+
     allow = list(cfg["allow_hosts"])
     limit = cfg.get("max_bytes", DEFAULT_MAX_BYTES)
     timeout = cfg.get("timeout_sec", 20)
-    opener = ctx.opener or urllib.request.build_opener(_NoRedirect())
+    opener = ctx.opener or urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
     def get_text(url: str) -> Variant:
-        parsed = urllib.parse.urlparse(url)
+        if not isinstance(url, str) or "\x00" in url:
+            return Err("InvalidUrl")
+        cleaned = url.strip()
+        if any(ord(c) < 0x21 or ord(c) == 0x7F for c in cleaned) or "\\" in cleaned:
+            return Err("InvalidUrl")
+        try:
+            parsed = urllib.parse.urlparse(cleaned)
+        except ValueError:
+            return Err("InvalidUrl")
         if parsed.scheme != "https" or not parsed.hostname:
             return Err("HttpsRequired")
-        if parsed.username or parsed.password:
+        if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
             return Err("UrlCredentialsForbidden")
+        if parsed.fragment or parsed.params:
+            return Err("UrlFragmentForbidden")
         if not _host_allowed(parsed.hostname, allow):
             return Err(f"HostNotAllowed: {parsed.hostname}")
-        if ctx.opener is None:  # real network: SSRF guard with DNS resolution
-            from vectocheck_runtime.agent_harness import Err as RtErr, validate_llm_endpoint_url
-            chk = validate_llm_endpoint_url(url, allow_private_localhost=False, resolve_dns=True)
+        if ctx.opener is None:  # real network: SSRF guard with DNS resolution & IP pinning
+            from vectocheck_runtime.agent_harness import Err as RtErr, _PinnedHTTPSConnection, _vet_llm_endpoint
+            base_url = urllib.parse.urlunparse(("https", parsed.netloc, parsed.path or "/", "", "", ""))
+            chk = _vet_llm_endpoint(base_url, allow_private_localhost=False, resolve_dns=True)
             if isinstance(chk, RtErr):
                 return Err(f"BlockedUrl: {chk.error}")
-        req = urllib.request.Request(url, headers={"User-Agent": "vectocheck/0.1"}, method="GET")
-        try:
-            with opener.open(req, timeout=timeout) as resp:
+            ep = chk.value
+            target = (parsed.path or "/") + (f"?{parsed.query}" if parsed.query else "")
+            conn = _PinnedHTTPSConnection(ep.host, ep.port, ep.addresses[0], timeout)
+            try:
+                conn.request("GET", target, headers={"User-Agent": f"vectocheck/{__version__}"})
+                resp = conn.getresponse()
+                if resp.status >= 300:
+                    return Err(f"HttpError: {resp.status}")
                 data = resp.read(limit + 1)
-        except urllib.error.HTTPError as e:
-            return Err(f"HttpError: {e.code}")
-        except (urllib.error.URLError, OSError) as e:
-            return Err(f"NetworkError: {getattr(e, 'reason', e)}")
+            except OSError as e:
+                return Err(f"NetworkError: {getattr(e, 'reason', e)}")
+            finally:
+                conn.close()
+        else:
+            req = urllib.request.Request(cleaned, headers={"User-Agent": f"vectocheck/{__version__}"}, method="GET")
+            try:
+                with opener.open(req, timeout=timeout) as resp:
+                    data = resp.read(limit + 1)
+            except urllib.error.HTTPError as e:
+                return Err(f"HttpError: {e.code}")
+            except (urllib.error.URLError, OSError) as e:
+                return Err(f"NetworkError: {getattr(e, 'reason', e)}")
         if len(data) > limit:
             return Err(f"ResponseTooLarge: over {limit} bytes")
         return Ok(data.decode("utf-8", errors="replace"))

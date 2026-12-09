@@ -18,9 +18,25 @@ from .core import Gateway, Session
 from .protocol import err, handle
 
 ELICIT_TIMEOUT = 600.0
+MAX_LINE = 8_000_000
 SCHEMA = {"type": "object", "properties": {"approve": {"type": "boolean", "title": "Approve this call?",
                                                          "description": "Yes sends it; No refuses it."}},
           "required": ["approve"]}
+
+
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
+def _strict_json(text: str) -> Any:
+    def no_dupes(pairs):
+        d = {}
+        for k, v in pairs:
+            if k in d:
+                raise ValueError(f"duplicate key {k!r}")
+            d[k] = v
+        return d
+    return json.loads(text, object_pairs_hook=no_dupes, parse_constant=_no_nan)
 
 
 class StdioTransport:
@@ -37,17 +53,20 @@ class StdioTransport:
 
     def _reader(self) -> None:
         for line in self.stdin:
+            if len(line) > MAX_LINE:
+                self._inbox.put(("parse-error",))
+                continue
             line = line.strip()
             if not line:
                 continue
             try:
-                self._inbox.put(json.loads(line))
-            except json.JSONDecodeError:
+                self._inbox.put(_strict_json(line))
+            except (ValueError, RecursionError):
                 self._inbox.put(("parse-error",))
         self._inbox.put(None)
 
     def _write(self, msg: Any) -> None:
-        self.stdout.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        self.stdout.write(json.dumps(msg, ensure_ascii=False, allow_nan=False) + "\n")
         self.stdout.flush()
 
     def _on_init(self, params: dict) -> None:

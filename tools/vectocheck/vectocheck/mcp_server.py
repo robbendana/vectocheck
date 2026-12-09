@@ -19,7 +19,6 @@ import io
 import json
 import os
 import sys
-import traceback
 from pathlib import Path
 from typing import Any, Callable
 
@@ -237,6 +236,9 @@ def tool_verify(args: dict, budget: int = VERIFY_BUDGET) -> tuple[str, dict]:
     if "project" in args:
         r = _verify_project(_project(args["project"]))
     else:
+        if "manifest" not in args and "examples" in args:
+            raise ToolError("pass `manifest` (vectocheck.json) alongside `contract` and `examples` "
+                            "(to check only the contract, omit `examples`)")
         files = Files(_text(args, "contract"), _text(args, "manifest", False) or "{}",
                       _text(args, "examples", False) or "[]")
         rep = validate(files, from_model=True)
@@ -269,9 +271,18 @@ def tool_save(args: dict) -> tuple[str, dict]:
         proj.stamp(files, rep)
     else:
         proj.clear_stamp()
-    r = _complete(_report(rep, files), rep, files)
+    from . import guard as g
+    gok = None
+    if (proj.root / g.LOCK).is_file():
+        gok, glines = g.check(proj.root)
+    r = _complete(_report(rep, files), rep, files, guard=gok)
     if rep.ok:
         r["changed_since_last_verify"] = proj.changes(files, rep)[0]
+    if gok is not None:
+        r["guard_ok"] = gok
+        r["guard"] = glines
+        if not gok and rep.ok and r.get("complete"):
+            r["next"] = wf.NEXT["guard_failed"]
     r["saved_to"] = str(proj.root)
     return f"Saved to {proj.root}.\n" + _summary_line(r), r
 
@@ -495,7 +506,7 @@ def tool_confirm(args: dict) -> tuple[str, dict]:
             raise ToolError(str(e)) from None
     text, d, new = confirm_core(files, args, values)
     if new is not None:
-        (proj.root / EXAMPLES).write_text(new, encoding="utf-8")
+        (proj.root / EXAMPLES).write_text(new, encoding="utf-8", newline="\n")
         d["examples_file"] = str(proj.root / EXAMPLES)
         text += f"\nSaved to {EXAMPLES}."
     return text, d
@@ -548,11 +559,12 @@ def _replay_modes(args: dict) -> tuple[str, str]:
 def tool_export_tests(args: dict) -> tuple[str, dict]:
     from . import guard as g
     from .export import check_all, export, install_guard
-    from .native_tests import Options
+    from .native_tests import Options, valid_go_package
     from .testvectors import NotVerified
     proj = _project(args.get("project"))
     cmd = args.get("test_command")
-    if cmd is not None and (not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 500 or "\n" in cmd):
+    if cmd is not None and (not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 500
+                            or "\n" in cmd or "\r" in cmd):
         raise ToolError("`test_command` must be one line of shell (at most 500 characters)")
     try:
         if args.get("check") and not args.get("language"):
@@ -574,7 +586,13 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
         lang = args.get("language")
         if not isinstance(lang, str):
             raise ToolError("`language` must be python, typescript, go, rust or json")
-        if args.get("preview") and args.get("guard", True) is not False and not args.get("check"):
+        if args.get("preview") and not args.get("check"):
+            if args.get("guard", True) is False:
+                out_preview = str(_out_dir(proj, args.get("out"))) if args.get("out") else "the target folder"
+                plan = [f"Nothing was written. Would export {lang} tests into {out_preview} without a drift guard."]
+                return wf.with_next("\n".join(plan),
+                                    "call vectocheck_export_tests again without preview to write the tests."), {
+                    "preview": True, "plan": plan}
             from .export import guard_plan
             plan = guard_plan(proj, args.get("hook", True) is not False)
             return wf.with_next("Nothing was written. Here is what the guard will add, in plain words:\n"
@@ -584,6 +602,8 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
                                 "don't want the commit check)."), {"preview": True, "plan": plan}
         calls, errors = _replay_modes(args)
         pkg = args.get("go_package")
+        if pkg is not None and (not isinstance(pkg, str) or not valid_go_package(pkg)):
+            raise ToolError("`go_package` must be a valid Go identifier (and not a Go keyword)")
         r = export(proj, lang, _out_dir(proj, args.get("out")), Options(calls, errors, pkg),
                    check=bool(args.get("check")), command=cmd, add=bool(args.get("add")))
         guarded = None
@@ -595,6 +615,17 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
     except ValueError as e:
         raise ToolError(str(e)) from None
     d = r.as_dict()
+    if args.get("check"):
+        if r.stale:
+            lines = [f"Exported {r.lang} tests in {r.out} are STALE (the contract or examples changed):"]
+            lines += [f"- STALE {f}" for f in r.stale]
+            d["next"] = "call vectocheck_export_tests again without check to regenerate them."
+        else:
+            lines = [f"Exported {r.lang} tests in {r.out} match the verified contract ({r.cases} cases)."]
+            lines += [f"- {f} is current" for f in r.unchanged]
+            lines += [f"- kept the existing glue {f}" for f in r.glue_kept]
+            d["next"] = wf.NEXT["export"]
+        return wf.with_next("\n".join(lines), d["next"]), d
     lines = [f"Exported {r.cases} cases as {r.lang} tests into {r.out}."]
     lines += [f"- wrote {f} (generated; never edit it, export again instead)" for f in r.written]
     lines += [f"- {f} is already current" for f in r.unchanged]
@@ -954,7 +985,8 @@ class Server:
             if isinstance(msg, dict) and ("result" in msg or "error" in msg):
                 return None  # a response to a request we never send; ignore
             return self._err(msg.get("id") if isinstance(msg, dict) else None, -32600, "Invalid Request")
-        method, mid, params = msg["method"], msg.get("id"), msg.get("params") or {}
+        method, mid = msg["method"], msg.get("id")
+        params = {} if ("params" not in msg or msg["params"] is None) else msg["params"]
         is_notification = "id" not in msg
         if not isinstance(params, dict):
             return None if is_notification else self._err(mid, -32602, "params must be an object")
@@ -978,7 +1010,8 @@ class Server:
                     {"name": n, "description": d, "inputSchema": s, "annotations": a}
                     for n, (_, s, d, a) in self.tools.items()]})
             if method == "tools/call":
-                return self._ok(mid, self.call_tool(params.get("name"), params.get("arguments") or {}))
+                call_args = {} if ("arguments" not in params or params["arguments"] is None) else params["arguments"]
+                return self._ok(mid, self.call_tool(params.get("name"), call_args))
             # The workflow as a skill inside the server: playbooks as prompts and as resources.
             if method == "prompts/list":
                 return self._ok(mid, {"prompts": wf.prompts_list()})
@@ -1010,12 +1043,19 @@ class Server:
         except FileNotFoundError as e:
             return {"content": [{"type": "text", "text": f"Missing file: {e}"}], "isError": True}
         except Exception as e:
-            tb = traceback.format_exc(limit=3)
-            return {"content": [{"type": "text", "text": f"VectoCheck failed: {type(e).__name__}: {e}\n{tb}"}],
+            return {"content": [{"type": "text", "text": f"VectoCheck failed: {type(e).__name__}: {e}"}],
                     "isError": True}
         # Some clients show structuredContent instead of the text, so it always carries the text too.
         structured = {"report": text, **json.loads(json.dumps(data, default=str))}
         return {"content": [{"type": "text", "text": text}], "structuredContent": structured}
+
+
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
+def _strict_json(text: str) -> Any:
+    return json.loads(text, parse_constant=_no_nan)
 
 
 def serve_stdio(stdin=None, stdout=None) -> int:
@@ -1023,22 +1063,30 @@ def serve_stdio(stdin=None, stdout=None) -> int:
     stdout = stdout or sys.stdout
     server = Server()
     for line in stdin:
+        if len(line) > 8_000_000:
+            stdout.write(json.dumps(server._err(None, -32600, "Invalid Request"), ensure_ascii=False) + "\n")
+            stdout.flush()
+            continue
         line = line.strip()
         if not line:
             continue
         try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
+            msg = _strict_json(line)
+        except (ValueError, RecursionError):
             resp: Any = server._err(None, -32700, "Parse error")
         else:
             if isinstance(msg, list):  # JSON-RPC batch (older clients)
-                resp = [r for r in (server.handle(m) for m in msg) if r is not None] or None
+                if not msg or len(msg) > 50:
+                    resp = server._err(None, -32600, "Invalid Request")
+                else:
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        resp = [r for r in (server.handle(m) for m in msg) if r is not None] or None
             else:
                 # Keep stray prints from any library off the protocol channel.
                 with contextlib.redirect_stdout(io.StringIO()):
                     resp = server.handle(msg)
         if resp is not None:
-            stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            stdout.write(json.dumps(resp, ensure_ascii=False, allow_nan=False) + "\n")
             stdout.flush()
     return 0
 

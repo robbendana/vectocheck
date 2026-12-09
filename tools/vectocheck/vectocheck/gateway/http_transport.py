@@ -21,6 +21,7 @@ Security:
 """
 from __future__ import annotations
 
+from collections import deque
 import hashlib
 import hmac
 import json
@@ -29,12 +30,15 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+from urllib.parse import urlparse
 
 from .core import Gateway, Session
 from .protocol import err, handle
 
 MAX_BODY = 4_000_000
 MAX_SESSIONS = 1000
+MAX_SESSIONS_PER_OWNER = 64
+MAX_INITS_PER_MIN = 30
 SESSION_IDLE = 3600.0
 MIN_TOKEN = 32
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -70,6 +74,10 @@ def _match(presented: str | None, tokens: list[bytes]) -> bytes | None:
     return found
 
 
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
 def _strict_json(raw: bytes) -> Any:
     def no_dupes(pairs):
         d = {}
@@ -78,24 +86,87 @@ def _strict_json(raw: bytes) -> Any:
                 raise ValueError(f"duplicate key {k!r}")
             d[k] = v
         return d
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes, parse_constant=_no_nan)
+
+
+def _parse_host(raw: str) -> str:
+    raw = raw.strip()
+    if not raw or any(c.isspace() for c in raw) or "@" in raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end <= 1:
+            return ""
+        host, rest = raw[1:end], raw[end + 1:]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        return host.lower()
+    if ":" in raw:
+        parts = raw.split(":")
+        if len(parts) != 2 or not parts[1].isdigit():
+            return ""
+        return parts[0].lower()
+    return raw.lower()
+
+
+def _parse_origin(raw: str) -> tuple[str, str] | None:
+    """Returns (scheme://netloc lowercased, netloc lowercased) or None if invalid."""
+    try:
+        u = urlparse(raw.strip())
+    except ValueError:
+        return None
+    if (u.scheme not in ("http", "https") or not u.netloc or u.username is not None
+            or u.password is not None or "@" in u.netloc or u.path not in ("", "/") or u.query or u.fragment):
+        return None
+    scheme, netloc = u.scheme.lower(), u.netloc.lower()
+    return f"{scheme}://{netloc}", netloc
 
 
 class SessionTable:
-    def __init__(self) -> None:
+    def __init__(self, clock=time.time, mono=time.monotonic) -> None:
         self._s: dict[str, tuple[Session, str]] = {}
+        self._owner_counts: dict[str, tuple[dict[str, int], float]] = {}
+        self._inits: dict[str, deque[float]] = {}
         self._lock = threading.Lock()
+        self._clock = clock
+        self._mono = mono
 
-    def open(self, owner: str) -> Session:
+    def _prune(self, now: float, mnow: float) -> None:
+        for sid, (s, _) in list(self._s.items()):
+            if now - s.last_seen > SESSION_IDLE:
+                del self._s[sid]
+        for ow, (_, last) in list(self._owner_counts.items()):
+            if now - last > SESSION_IDLE and not any(o == ow for _, o in self._s.values()):
+                del self._owner_counts[ow]
+        cut = mnow - 60.0
+        for ow, q in list(self._inits.items()):
+            while q and q[0] < cut:
+                q.popleft()
+            if not q:
+                del self._inits[ow]
+
+    def open(self, owner: str) -> Session | None:
         with self._lock:
-            now = time.time()
-            for sid, (s, _) in list(self._s.items()):
-                if now - s.last_seen > SESSION_IDLE:
-                    del self._s[sid]
-            if len(self._s) >= MAX_SESSIONS:
-                oldest = min(self._s, key=lambda k: self._s[k][0].last_seen)
+            now, mnow = self._clock(), self._mono()
+            self._prune(now, mnow)
+            q = self._inits.setdefault(owner, deque())
+            if len(q) >= MAX_INITS_PER_MIN:
+                return None
+            q.append(mnow)
+            mine = [sid for sid, (_, o) in self._s.items() if o == owner]
+            if len(mine) >= MAX_SESSIONS_PER_OWNER:
+                oldest = min(mine, key=lambda k: self._s[k][0].last_seen)
                 del self._s[oldest]
-            s = Session()
+            if len(self._s) >= MAX_SESSIONS:
+                by_owner: dict[str, list[str]] = {}
+                for sid, (_, o) in self._s.items():
+                    by_owner.setdefault(o, []).append(sid)
+                heaviest = max(by_owner, key=lambda o: len(by_owner[o]))
+                oldest = min(by_owner[heaviest], key=lambda k: self._s[k][0].last_seen)
+                del self._s[oldest]
+            counts, _ = self._owner_counts.get(owner, ({}, now))
+            self._owner_counts[owner] = (counts, now)
+            s = Session(counts=counts, owner=owner, created=now, last_seen=now)
             self._s[s.id] = (s, owner)
             return s
 
@@ -104,9 +175,11 @@ class SessionTable:
             got = self._s.get(sid)
             if got is None or not hmac.compare_digest(got[1], owner):
                 return None
-            if time.time() - got[0].last_seen > SESSION_IDLE:
+            now = self._clock()
+            if now - got[0].last_seen > SESSION_IDLE:
                 del self._s[sid]
                 return None
+            self._owner_counts[owner] = (got[0].counts, now)
             return got[0]
 
     def close(self, sid: str, owner: str) -> bool:
@@ -125,20 +198,29 @@ ADMIN_PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="vi
 body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px;max-width:820px;margin:auto}
 .c{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
 pre{white-space:pre-wrap;word-break:break-word;font-size:13px;color:var(--mut)}button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid var(--line);cursor:pointer;margin-right:8px}
+button:disabled{opacity:.5;cursor:not-allowed}.err{color:var(--no);margin:8px 0;font-size:14px}
 .y{background:var(--ok);color:#fff}.n{background:var(--no);color:#fff}input{font:inherit;padding:6px;width:100%;box-sizing:border-box}
 </style></head><body><h1>Approvals</h1><p>Paste the admin token. It stays in this tab only.</p>
-<input id="t" type="password" placeholder="admin token" autocomplete="off"><div id="list"></div>
+<input id="t" type="password" placeholder="admin token" autocomplete="off"><div id="err" class="err" role="alert"></div><div id="list"></div>
 <script>
-const t=document.getElementById('t'),L=document.getElementById('list'),B=location.pathname.replace(/\/$/,'')+'/approvals';
+const t=document.getElementById('t'),L=document.getElementById('list'),E=document.getElementById('err'),B=location.pathname.replace(/\/$/,'')+'/approvals';
+let timer=setInterval(load,5000);
 function h(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
-async function load(){if(!t.value)return;const r=await fetch(B,{headers:{Authorization:'Bearer '+t.value}});
-if(!r.ok){L.innerHTML='<p>Not authorized.</p>';return}const a=(await r.json()).approvals;
+function stopPoll(){if(timer){clearInterval(timer);timer=null}}
+function startPoll(){if(!timer)timer=setInterval(load,5000)}
+async function load(){if(!t.value)return;try{const r=await fetch(B,{headers:{Authorization:'Bearer '+t.value}});
+if(r.status===401||r.status===403){stopPoll();E.textContent='Not authorized (polling paused; update token to retry).';L.innerHTML='';return}
+if(!r.ok){E.textContent='Failed to load approvals (HTTP '+r.status+').';return}
+E.textContent='';const a=(await r.json()).approvals;
 L.innerHTML=a.length?'':'<p>No approvals yet.</p>';for(const v of a.reverse()){const c=document.createElement('div');c.className='c';
 c.innerHTML='<b>'+h(v.id)+'</b> · '+h(v.status)+' · '+h(v.server+'.'+v.tool)+'<br>'+h(v.reason)+'<pre>'+h(JSON.stringify(v.args,null,2))+'</pre>';
 if(v.status==='pending'){for(const [lab,yes,cl] of [['Approve',true,'y'],['Deny',false,'n']]){const b=document.createElement('button');b.textContent=lab;b.className=cl;
-b.onclick=async()=>{await fetch(B+'/'+encodeURIComponent(v.id),{method:'POST',headers:{Authorization:'Bearer '+t.value,'Content-Type':'application/json'},body:JSON.stringify({approve:yes})});load()};c.appendChild(b)}}
-L.appendChild(c)}}
-t.addEventListener('change',load);setInterval(load,5000);
+b.onclick=async()=>{const btns=c.querySelectorAll('button');btns.forEach(x=>x.disabled=true);E.textContent='';
+try{const pr=await fetch(B+'/'+encodeURIComponent(v.id),{method:'POST',headers:{Authorization:'Bearer '+t.value,'Content-Type':'application/json'},body:JSON.stringify({approve:yes})});
+if(!pr.ok){const d=await pr.json().catch(()=>({}));E.textContent=d.error||('Request failed (HTTP '+pr.status+')');if(pr.status===401||pr.status===403)stopPoll();btns.forEach(x=>x.disabled=false);return}
+await load()}catch(e){E.textContent='Network error sending decision.';btns.forEach(x=>x.disabled=false)}};c.appendChild(b)}}
+L.appendChild(c)}}catch(e){E.textContent='Network error loading approvals.'}}
+t.addEventListener('change',()=>{E.textContent='';if(t.value)startPoll();load()});
 </script></body></html>"""
 
 
@@ -149,20 +231,61 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
         raise AuthConfigError(f"set {TOKENS_ENV} before serving beyond this computer")
     if set(tokens) & set(admin_tokens):
         raise AuthConfigError("client and admin tokens must be different")
-    origins = {o.rstrip("/") for o in allowed_origins}
+    origins = {o.rstrip("/").lower() for o in allowed_origins if o.strip()}
     admin_base = base_path.rsplit("/", 1)[0] + "/admin" if base_path.count("/") > 1 else "/admin"
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vectocheck-gateway"
         protocol_version = "HTTP/1.1"
+        timeout = 30
 
         def log_message(self, fmt, *args):
             pass
 
         # -- helpers
-        def _send(self, code: int, body: Any = None, headers: dict | None = None, ctype: str = "application/json"):
+        def _origin_ok(self, origin: str) -> bool:
+            parsed = _parse_origin(origin)
+            if parsed is None:
+                return False
+            norm_origin, o_netloc = parsed
+            host_hdr = (self.headers.get("Host") or "").strip()
+            same_origin = bool(host_hdr) and o_netloc == host_hdr.lower() and (
+                not loopback_only or _parse_host(o_netloc) in LOOPBACK)
+            return norm_origin in origins or same_origin
+
+        def _cors_headers(self) -> dict[str, str]:
+            out: dict[str, str] = {}
+            if origins:
+                out["Vary"] = "Origin"
+            origin = self.headers.get("Origin")
+            if origin is not None and self._origin_ok(origin):
+                out["Access-Control-Allow-Origin"] = origin.strip().rstrip("/")
+                out["Access-Control-Expose-Headers"] = "Mcp-Session-Id"
+                out["Vary"] = "Origin"
+            return out
+
+        def _drain_small_post_body(self) -> None:
+            if getattr(self, "command", "") != "POST" or getattr(self, "_body_read", False):
+                return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if 0 < n <= 65_536:
+                self._body_read = True
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    pass
+            elif n != 0:
+                self.close_connection = True
+
+        def _send(self, code: int, body: Any = None, headers: dict | None = None, ctype: str = "application/json",
+                  cors: bool = True):
+            if code >= 400:
+                self._drain_small_post_body()
             data = b"" if body is None else (body.encode("utf-8") if isinstance(body, str) else
-                                            json.dumps(body, ensure_ascii=False).encode("utf-8"))
+                                            json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8"))
             self.send_response(code)
             if data:
                 self.send_header("Content-Type", ctype)
@@ -171,9 +294,13 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             self.send_header("Cache-Control", "no-store")
             if ctype.startswith("text/html"):
                 self.send_header("Content-Security-Policy",
-                                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'")
+                                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                                 "connect-src 'self'; frame-ancestors 'none'")
                 self.send_header("X-Frame-Options", "DENY")
-            for k, v in (headers or {}).items():
+            hdrs = {**(self._cors_headers() if cors else {}), **(headers or {})}
+            if self.close_connection:
+                hdrs.setdefault("Connection", "close")
+            for k, v in hdrs.items():
                 self.send_header(k, v)
             self.end_headers()
             if data:
@@ -186,16 +313,15 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
 
         def _guard(self) -> bool:
             """Origin and Host checks. Sends the refusal and returns False when they fail."""
-            origin = self.headers.get("Origin")
-            same_origin = origin is not None and origin.split("://", 1)[-1].rstrip("/") == (self.headers.get("Host") or "")
-            if origin is not None and origin.rstrip("/") not in origins and not same_origin:
-                self._send(403, {"error": "origin not allowed"})
-                return False
             if loopback_only:
-                host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+                host = _parse_host(self.headers.get("Host") or "")
                 if host not in LOOPBACK:
-                    self._send(403, {"error": "host not allowed"})
+                    self._send(403, {"error": "host not allowed"}, cors=False)
                     return False
+            origin = self.headers.get("Origin")
+            if origin is not None and not self._origin_ok(origin):
+                self._send(403, {"error": "origin not allowed"}, cors=False)
+                return False
             return True
 
         def _client(self) -> str | None:
@@ -217,23 +343,43 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             return "admin:" + hashlib.sha256(t).hexdigest()[:12]
 
         def _body(self) -> Any:
-            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
                 self._send(415, {"error": "Content-Type must be application/json"})
                 return ...
-            try:
-                n = int(self.headers.get("Content-Length", ""))
-            except ValueError:
-                n = -1
-            if n < 0 or n > MAX_BODY:
-                self._send(413, {"error": "body missing or too large"})
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                self._send(411, {"error": "Content-Length required"})
                 return ...
             try:
+                n = int(raw_len)
+            except ValueError:
+                n = -1
+            if n < 0:
+                self._send(400, {"error": "invalid Content-Length"})
+                return ...
+            if n > MAX_BODY:
+                self._send(413, {"error": "body too large"})
+                return ...
+            self._body_read = True
+            try:
                 return _strict_json(self.rfile.read(n))
-            except (ValueError, UnicodeDecodeError):
+            except (ValueError, UnicodeDecodeError, RecursionError):
                 self._send(400, err(None, -32700, "Parse error"))
                 return ...
 
         # -- verbs
+        def do_OPTIONS(self):
+            if not self._guard():
+                return
+            hdrs = {"Allow": "GET, POST, DELETE, OPTIONS"}
+            if self.headers.get("Origin") is not None:
+                hdrs.update({
+                    "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+                    "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version",
+                    "Access-Control-Max-Age": "86400",
+                })
+            self._send(204, None, hdrs)
+
         def do_GET(self):
             if not self._guard():
                 return
@@ -241,7 +387,7 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             if p == "/healthz":
                 return self._send(200, {"ok": True, "gateway": gw.cfg.name, "policy_sha256": gw.policy.sha256})
             if p == base_path:
-                return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE"})
+                return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE, OPTIONS"})
             if p == admin_base and admin_tokens:
                 return self._send(200, ADMIN_PAGE, ctype="text/html; charset=utf-8")
             if p == admin_base + "/approvals":
@@ -281,9 +427,17 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             is_init = any(isinstance(m, dict) and m.get("method") == "initialize" for m in batch)
             headers = {}
             if is_init:
-                if len(batch) != 1:
-                    return self._send(400, err(None, -32600, "initialize must be sent alone"))
+                if (len(batch) != 1 or not isinstance(batch[0], dict) or "id" not in batch[0]
+                        or batch[0].get("jsonrpc") != "2.0"):
+                    mid = batch[0].get("id") if len(batch) == 1 and isinstance(batch[0], dict) else None
+                    return self._send(400, err(mid, -32600, "initialize must be a single request with an id"))
+                p0 = {} if ("params" not in batch[0] or batch[0]["params"] is None) else batch[0]["params"]
+                if not isinstance(p0, dict):
+                    return self._send(400, err(batch[0].get("id"), -32602, "params must be an object"))
                 session = sessions.open(owner)
+                if session is None:
+                    return self._send(429, err(batch[0].get("id"), -32000, "too many initialize requests"),
+                                      {"Retry-After": "60"})
                 headers["Mcp-Session-Id"] = session.id
             else:
                 sid = self.headers.get("Mcp-Session-Id")

@@ -21,10 +21,13 @@ that says how to add the connector. Standard library only.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -122,14 +125,24 @@ def _scratch(files: Files):
 
 def _scrub(value: Any, root: Path) -> Any:
     """Remove the scratch folder's path from everything sent back."""
-    needles = sorted({str(root), str(root.resolve())}, key=len, reverse=True)
+    raw_needles = {str(root), str(root.resolve()), root.as_posix(), root.resolve().as_posix()}
+    needles = sorted({x for x in raw_needles if x}, key=len, reverse=True)
+
     def s(x: str) -> str:
         for n in needles:
-            x = x.replace(n + "/", "").replace(n, "your project")
+            x = x.replace(n + "/", "").replace(n + "\\", "").replace(n, "your project")
         return x
-    if isinstance(value, str):
-        return s(value)
-    return json.loads(s(json.dumps(value, default=str, ensure_ascii=False)))
+
+    def walk(v: Any) -> Any:
+        if isinstance(v, str):
+            return s(v)
+        if isinstance(v, list):
+            return [walk(item) for item in v]
+        if isinstance(v, dict):
+            return {s(str(k)): walk(val) for k, val in v.items()}
+        return v
+
+    return walk(json.loads(json.dumps(value, default=str, ensure_ascii=False)))
 
 
 def _on_folder(files: Files, fn: Callable[[dict], tuple[str, dict]], extra: dict) -> tuple[str, dict]:
@@ -239,11 +252,21 @@ def _repo_path(args: dict, key: str, default: str) -> str:
     return v
 
 
+def tool_triage(args: dict) -> tuple[str, dict]:
+    _text(args, "change")
+    files = args.get("files", [])
+    if not isinstance(files, list) or not all(isinstance(f, str) for f in files) or len(files) > 500:
+        raise ToolError("`files` must be a list of file paths or names (at most 500)")
+    if sum(len(f) for f in files) > MAX_TEXT:
+        raise ToolError(f"`files` is too large for the hosted connector (max {MAX_TEXT} characters).")
+    return local.tool_triage(args)
+
+
 def tool_export_tests(args: dict) -> tuple[str, dict]:
     import posixpath
     from . import guard as g
     from .export import export, pinned_and_confirmed
-    from .native_tests import Options, lang_of
+    from .native_tests import Options, lang_of, valid_go_package
     from .testvectors import NotVerified
     files = _files(args)
     lang = args.get("language")
@@ -251,10 +274,11 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
         raise ToolError("`language` must be python, typescript, go, rust or json")
     calls, errors = local._replay_modes(args)
     pkg = args.get("go_package")
-    if pkg is not None and not isinstance(pkg, str):
-        raise ToolError("`go_package` must be a string")
+    if pkg is not None and (not isinstance(pkg, str) or not valid_go_package(pkg)):
+        raise ToolError("`go_package` must be a valid Go identifier (and not a Go keyword)")
     cmd = args.get("test_command")
-    if cmd is not None and (not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 500 or "\n" in cmd):
+    if cmd is not None and (not isinstance(cmd, str) or not cmd.strip() or len(cmd) > 500
+                            or "\n" in cmd or "\r" in cmd):
         raise ToolError("`test_command` must be one line of shell (at most 500 characters)")
     try:
         target = "json" if lang.lower() == "json" else lang_of(lang)
@@ -269,7 +293,7 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
     project_path = _repo_path(args, "project_path", "vectocheck")
     tests_path = _repo_path(args, "tests_path", posixpath.join(project_path, "tests", target))
     # Other languages already in the lock are exported again too, so one lock covers them all.
-    jobs = [(target, tests_path, calls, errors, pkg, cmd)]
+    jobs = [(target, tests_path, calls, errors, pkg if target == "go" else None, cmd)]
     prev = args.get("lock")
     if prev is not None:
         if not isinstance(prev, str) or len(prev) > MAX_TEXT:
@@ -279,23 +303,32 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
         except (json.JSONDecodeError, RecursionError):
             raise ToolError("`lock` is not valid JSON; leave it out to start a fresh lock") from None
         for e in (old.get("exports") or [])[:8] if isinstance(old, dict) else []:
-            if not isinstance(e, dict) or e.get("language") == target:
+            if not isinstance(e, dict):
                 continue
             try:
                 ol = "json" if e.get("language") == "json" else lang_of(str(e.get("language")))
             except ValueError:
                 continue
+            if ol == target:
+                continue
             od = _repo_path({"d": e.get("repo_dir", "")}, "d", "vectocheck/tests")
-            oc = e.get("command") if isinstance(e.get("command"), str) and "\n" not in e["command"] else None
-            jobs.append((ol, od, e.get("calls", "observed"), e.get("errors", "text"), e.get("go_package"), oc))
+            ec = e.get("calls")
+            ocalls = ec if ec in ("observed", "declared") else "observed"
+            ee = e.get("errors")
+            oerrors = ee if ee in ("text", "any") else "text"
+            epkg = e.get("go_package")
+            opkg = epkg if (ol == "go" and isinstance(epkg, str) and valid_go_package(epkg)) else None
+            ecmd = e.get("command")
+            oc = ecmd if (isinstance(ecmd, str) and ecmd.strip() and len(ecmd) <= 500
+                          and "\n" not in ecmd and "\r" not in ecmd) else None
+            jobs.append((ol, od, ocalls, oerrors, opkg, oc))
     entries, generated_all, glue_all, cases, notes = [], {}, {}, 0, []
     with _scratch(files) as proj:
         for i, (jl, jdir, jc, je, jp, jcmd) in enumerate(jobs):
+            eff_pkg = jp or ("main" if jl == "go" else None)
             out = proj.root / f"exported{i}"
             try:
-                r = export(proj, jl, out, Options(jc if jc in ("observed", "declared") else "observed",
-                                                  je if je in ("text", "any") else "text",
-                                                  jp or ("main" if jl == "go" else None)), record=False)
+                r = export(proj, jl, out, Options(jc, je, eff_pkg), record=False)
             except (NotVerified, ValueError) as e:
                 raise ToolError(_scrub(str(e), proj.root)) from None
             gen = {rel: (out / rel).read_text(encoding="utf-8") for rel in r.written + r.unchanged}
@@ -305,14 +338,21 @@ def tool_export_tests(args: dict) -> tuple[str, dict]:
                 glue_all = {posixpath.join(jdir, k): v for k, v in glue.items()}
                 cases = r.cases
             default = None
-            if jl == "rust" and i == 0:
-                default, note = g.rust_command(jdir, sorted(gen), crate, bin_name, has_lib=not bin_name)
+            if jl == "rust" and i == 0 and not jcmd:
+                cand, note = g.rust_command(jdir, sorted(gen), crate, bin_name, has_lib=not bin_name)
                 if note:
                     notes.append(note)
+                eff_crate = (crate or g._crate_of(jdir)) or "."
+                rel_parts = [p for p in g.posixpath_rel(jdir, eff_crate).split("/") if p not in ("", ".")]
+                if rel_parts == ["tests"] or (rel_parts and rel_parts[0] == "src"):
+                    default = cand
             entries.append(g.entry(jl, posixpath.relpath(jdir, project_path), jdir, gen, jc, je,
-                                   jp or ("main" if jl == "go" else None), jcmd, default))
+                                   eff_pkg, jcmd, default))
         pct, confirmed, label = pinned_and_confirmed(files, VERIFY_BUDGET)
-        name = json.loads(files.manifest).get("name", "project") if files.manifest.strip() else "project"
+        raw_manifest = json.loads(files.manifest) if files.manifest.strip() else {}
+        raw_name = raw_manifest.get("name") if isinstance(raw_manifest, dict) else None
+        name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() and not any(
+            ord(c) < 32 or ord(c) == 127 for c in raw_name) else "project"
     lock = g.lock_text(g.lock_data(str(name), files.digest(), entries, pct, confirmed, cases, label))
     pj = (lambda f: f if project_path == "." else posixpath.join(project_path, f))
     guard_files = {pj(g.LOCK): lock, pj(g.GUARD): g.GUARD_SCRIPT,
@@ -370,6 +410,15 @@ def tool_scan(args: dict) -> tuple[str, dict]:
     if "path" in args:
         raise ToolError("This hosted connector has no folders, so `path` is not accepted. Pass the code as `files` "
                         "([{path, text}]) or `code`, or describe it in `description`.")
+    _text(args, "description", required=False)
+    _text(args, "code", required=False)
+    files_arg = args.get("files")
+    if files_arg is not None:
+        if not (isinstance(files_arg, list) and all(isinstance(f, dict) and isinstance(f.get("text"), str) for f in files_arg)):
+            raise ToolError("`files` must be a list of {path, text}")
+        if sum(len(f["text"]) for f in files_arg) > MAX_TEXT:
+            raise ToolError(f"`files` is too large for the hosted connector (max {MAX_TEXT} characters). "
+                            "Use the local plugin for bigger projects.")
     return local.tool_scan(args)
 
 
@@ -381,7 +430,7 @@ def _with_files(extra: dict, required: list[str] | None = None) -> dict:
 _RO = {"readOnlyHint": True, "openWorldHint": False}
 _L = local.TOOLS
 TOOLS: dict[str, tuple[Callable[[dict], tuple[str, dict]], dict, str, dict]] = {
-    "vectocheck_triage": (local.tool_triage, _L["vectocheck_triage"][1], _L["vectocheck_triage"][2], _RO),
+    "vectocheck_triage": (tool_triage, _L["vectocheck_triage"][1], _L["vectocheck_triage"][2], _RO),
     "vectocheck_scan": (tool_scan, {
         "type": "object", "properties": {k: v for k, v in _L["vectocheck_scan"][1]["properties"].items() if k != "path"},
     }, _L["vectocheck_scan"][2], _RO),
@@ -440,11 +489,64 @@ TOOLS: dict[str, tuple[Callable[[dict], tuple[str, dict]], dict, str, dict]] = {
 }
 
 
+class _ThreadStdout:
+    """Thread-local stdout router so concurrent HTTP threads don't hijack process-global sys.stdout."""
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+        self._tls = threading.local()
+
+    def write(self, s: str) -> int:
+        buf = getattr(self._tls, "buf", None)
+        return buf.write(s) if buf is not None else self._real.write(s)
+
+    def flush(self) -> None:
+        buf = getattr(self._tls, "buf", None)
+        if buf is not None:
+            buf.flush()
+        else:
+            self._real.flush()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+_STDOUT_LOCK = threading.Lock()
+_STDOUT_REFS = 0
+_STDOUT_ORIG: Any = None
+_STDOUT_PROXY: _ThreadStdout | None = None
+
+
+@contextlib.contextmanager
+def _capture_stdout():
+    global _STDOUT_REFS, _STDOUT_ORIG, _STDOUT_PROXY
+    with _STDOUT_LOCK:
+        if _STDOUT_REFS == 0:
+            _STDOUT_ORIG = sys.stdout
+            _STDOUT_PROXY = _ThreadStdout(_STDOUT_ORIG)
+            sys.stdout = _STDOUT_PROXY
+        proxy = _STDOUT_PROXY
+        _STDOUT_REFS += 1
+    assert proxy is not None
+    proxy._tls.buf = io.StringIO()
+    try:
+        yield
+    finally:
+        proxy._tls.buf = None
+        with _STDOUT_LOCK:
+            _STDOUT_REFS -= 1
+            if _STDOUT_REFS == 0:
+                if sys.stdout is proxy:
+                    sys.stdout = _STDOUT_ORIG
+                _STDOUT_PROXY = None
+                _STDOUT_ORIG = None
+
+
 def _safe(fn: Callable[[dict], tuple[str, dict]]) -> Callable[[dict], tuple[str, dict]]:
     """Never send a stack trace (or a server path) to a public caller."""
     def run(args: dict) -> tuple[str, dict]:
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with _capture_stdout():
                 return fn(args)
         except ToolError:
             raise
@@ -474,22 +576,37 @@ class RateLimit:
         self._all: deque = deque()
         self._lock = threading.Lock()
 
-    def allow(self, who: str) -> bool:
+    def allow(self, who: str, cost: int = 1) -> bool:
+        if cost < 1:
+            cost = 1
         with self._lock:
             now = self.clock()
             cut = now - 60.0
             while self._all and self._all[0] < cut:
                 self._all.popleft()
-            q = self._calls.setdefault(who, deque())
-            while q and q[0] < cut:
-                q.popleft()
-            if len(self._calls) > 10_000:  # forget idle callers
-                for k in [k for k, v in self._calls.items() if not v and k != who]:
-                    del self._calls[k]
-            if len(q) >= self.per_caller or len(self._all) >= self.total:
+            q = self._calls.get(who)
+            if q is not None:
+                while q and q[0] < cut:
+                    q.popleft()
+            if len(self._calls) > 10_000:  # evict expired callers cleanly
+                for k, v in list(self._calls.items()):
+                    while v and v[0] < cut:
+                        v.popleft()
+                    if not v and k != who:
+                        del self._calls[k]
+                if len(self._calls) > 10_000:
+                    victims = sorted((k for k in self._calls if k != who),
+                                     key=lambda k: self._calls[k][-1] if self._calls[k] else -1.0)
+                    for k in victims[: len(self._calls) - 10_000]:
+                        del self._calls[k]
+            cur = len(q) if q is not None else 0
+            if cur + cost > self.per_caller or len(self._all) + cost > self.total:
                 return False
-            q.append(now)
-            self._all.append(now)
+            if q is None:
+                q = deque()
+                self._calls[who] = q
+            q.extend([now] * cost)
+            self._all.extend([now] * cost)
             return True
 
 
@@ -504,7 +621,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   --ink:#FAFAFA;--mut:#A1A1AA;
   --line:rgba(255,255,255,.11);--line2:rgba(255,255,255,.22);
   --btn:#FAFAFA;--btn-ink:#09090B;--btn-hov:#E4E4E7;
-  --allow:#34D399;--ask:#FBBF24;--block:#F87171;
+  --allow:#10B981;--ask:#F59E0B;--block:#EF4444;
   --r-lg:12px;--r-md:8px;--r-btn:7px;
 }
 *{box-sizing:border-box}
@@ -615,12 +732,12 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display
 <line x1="275" y1="267" x2="324" y2="296" stroke="#EF4444" stroke-width="10" stroke-linecap="round"/>
 <circle cx="330" cy="300" r="9" fill="#0B0F17" stroke="#EF4444" stroke-width="6"/>
 </g></svg>
-<div class="brand-t"><strong>VectoCheck</strong><span>Safety Gate · Hosted MCP</span></div>
+<div class="brand-t"><strong>VectoCheck</strong><span>Rule Checker · MCP Gateway</span></div>
 </a>
 <nav class="nav-links" aria-label="Primary">
-<a href="#connect">Quick Link</a>
+<a href="#connect">Track 1: Hosted MCP</a>
 <a href="#clients">Tool Setup</a>
-<a href="#gateway">MCP Gateway</a>
+<a href="#gateway">Track 2: Safety Gateway</a>
 <a class="btn btn--primary" href="https://github.com/robbendana/vectocheck">GitHub Repo &rarr;</a>
 </nav>
 </div></header>
@@ -631,19 +748,19 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display
 <div class="hero-grid">
 <div class="hero-copy">
 <div>
-<h1>Put an Allow, Ask, or Block safety gate in front of any AI agent.</h1>
-<p class="lead">Plain reminders inside a chat thread fade as conversations grow. VectoCheck checks clear rules before any tool call runs, without accounts or stored data.</p>
+<h1>Check business rules before you ship, and guard live AI calls.</h1>
+<p class="lead">Plain chat reminders wear out as threads grow. Connect this hosted URL (Track 1) to scan repos, check edge cases, and export unit tests, or run the local MCP gateway (Track 2) for an Allow / Ask / Block firewall on live tool calls.</p>
 </div>
 <div class="hero-facts">
-<span><strong>Stateless</strong> hosted endpoint</span>
-<span><strong>Read-only</strong> rule verification</span>
-<span><strong>Zero sign-in</strong> required</span>
+<span><strong>Track 1 (this URL)</strong> build-time code &amp; rule checks</span>
+<span><strong>Zero sign-in</strong> nothing stored</span>
+<span><strong>Track 2 (local)</strong> live Allow / Ask / Block proxy</span>
 </div>
 </div>
 <aside class="connect-panel" id="connect">
-<div class="panel-head"><h2>Hosted MCP Connector</h2><span class="meta-note">Streamable HTTP</span></div>
+<div class="panel-head"><h2>Build-Time MCP Connector (Track 1)</h2><span class="meta-note">Streamable HTTP</span></div>
 <div>
-<p class="field-lbl">Paste this URL into your coding tool:</p>
+<p class="field-lbl">Paste this URL into your coding tool (audits code &amp; rules; does not intercept live emails or payments):</p>
 <div class="url-bar"><code class="live-url" id="u">__URL__</code><button class="btn btn--primary" type="button" data-copy="u">Copy URL</button></div>
 </div>
 <div>
@@ -653,19 +770,19 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display
 </aside>
 </div>
 
-<div class="flow-strip" aria-label="How VectoCheck works">
+<div class="flow-strip" aria-label="Two ways to use VectoCheck">
 <div class="flow-col">
-<div class="flow-step">01 &middot; INPUT</div>
-<h3>AI Agent Request</h3>
-<p>Your coding or workflow agent prepares to send an email, touch a file, or move money.</p>
+<div class="flow-step">01 &middot; TRACK 1 (THIS URL)</div>
+<h3>Check Your Code &amp; Rules</h3>
+<p>Ask your AI to scan a repo, draft .air rules, ask plain-English edge-case questions, and export tests.</p>
 </div>
 <div class="flow-col">
-<div class="flow-step">02 &middot; CHECK</div>
-<h3>VectoCheck Gate</h3>
-<p>Deterministic contract rules evaluate the action before any side effect runs.</p>
+<div class="flow-step">02 &middot; TRACK 2 (LOCAL GATEWAY)</div>
+<h3>Guard Live Agent Calls</h3>
+<p>Run <code>vectocheck gateway</code> locally in front of mail, payment, or DB servers with a hash-chained log.</p>
 </div>
 <div class="flow-col">
-<div class="flow-step">03 &middot; VERDICT</div>
+<div class="flow-step">03 &middot; GATEWAY VERDICTS</div>
 <div class="verdicts">
 <div><span class="v-lbl v-allow">ALLOW</span><span>Runs automatically</span></div>
 <div><span class="v-lbl v-ask">ASK HUMAN</span><span>Pauses for approval</span></div>
@@ -677,8 +794,8 @@ footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;display
 
 <section class="band-alt" id="clients"><div class="wrap">
 <div class="sec-head">
-<h2>Connect Any Coding Tool in Seconds</h2>
-<p>Point your coding harness to <code class="live-url">__URL__</code> using the exact config below.</p>
+<h2>Connect Track 1 to Any Coding Tool in Seconds</h2>
+<p>Point your coding harness to <code class="live-url">__URL__</code> using the exact config below, then ask it to scan your repo or check a rule.</p>
 </div>
 <div class="setup-grid">
 <article class="card">
@@ -735,18 +852,18 @@ url = "__URL__"</code></pre><button class="btn btn--secondary" type="button" dat
 
 <section class="band-main" id="gateway"><div class="wrap">
 <div class="sec-head">
-<h2>Where to Get the MCP Gateway &amp; Tools</h2>
-<p>Use the zero-install hosted connector above, or run the live safety proxy locally in front of real servers.</p>
+<h2>Two Modes: Hosted Rule Checker vs. Live Gateway</h2>
+<p>Use Track 1 above at build time with zero setup, or run Track 2 locally to intercept real MCP server calls.</p>
 </div>
 <div class="two-col">
 <article class="card">
-<div class="card-top"><h3>Hosted Read-Only Tools</h3><span class="meta-note live-url">__URL__</span></div>
-<p>12 stateless checking tools available immediately with no local setup and nothing stored:</p>
+<div class="card-top"><h3>Track 1 &middot; Hosted Build-Time Tools</h3><span class="meta-note live-url">__URL__</span></div>
+<p>12 stateless tools for scanning code, testing edge cases, and exporting unit tests (never intercepts live calls):</p>
 <div class="tool-list">triage &middot; scan &middot; guide &middot; verify &middot; explain &middot; test &middot; mutate &middot; corpus &middot; confirm &middot; export_tests &middot; adapters &middot; report</div>
 </article>
 <article class="card">
-<div class="card-top"><h3>Full MCP Safety Gateway</h3><span class="meta-note">Local CLI or /mcp</span></div>
-<p>Checks real MCP tool calls (email, payments, databases, GitHub) against verified policies before running. Requires Python 3.11+ with zero external packages:</p>
+<div class="card-top"><h3>Track 2 &middot; Live MCP Safety Gateway</h3><span class="meta-note">Local CLI or /mcp</span></div>
+<p>Checks real MCP tool calls (email, payments, databases, GitHub) against verified Allow / Ask / Block policies before running. Requires Python 3.11+ with zero external packages:</p>
 <div class="code-box"><pre><code id="gw-cmd">bin/vectocheck gateway run tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json</code></pre><button class="btn btn--secondary" type="button" data-copy="gw-cmd">Copy</button></div>
 </article>
 </div>
@@ -773,16 +890,33 @@ else{el.textContent=el.textContent.split(cur).join(live);}
 document.querySelectorAll('[data-copy]').forEach(function(btn){
 btn.addEventListener('click',function(){
 var t=document.getElementById(btn.getAttribute('data-copy'));
-if(!t||!navigator.clipboard)return;
-navigator.clipboard.writeText(t.textContent).then(function(){
-var old=btn.textContent;btn.textContent='Copied';btn.classList.add('ok');
-setTimeout(function(){btn.textContent=old;btn.classList.remove('ok');},1400);
-});
+if(!t)return;
+function done(){
+if(!btn.dataset.lbl)btn.dataset.lbl=btn.textContent;
+clearTimeout(btn._tm);
+btn.textContent='Copied';btn.classList.add('ok');
+btn._tm=setTimeout(function(){btn.textContent=btn.dataset.lbl;btn.classList.remove('ok');},1400);
+}
+function fallback(txt){
+var ta=document.createElement('textarea');ta.value=txt;ta.setAttribute('readonly','');
+ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);
+ta.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}
+document.body.removeChild(ta);if(ok)done();
+}
+var txt=t.textContent;
+if(navigator.clipboard&&navigator.clipboard.writeText){
+navigator.clipboard.writeText(txt).then(done).catch(function(){fallback(txt);});
+}else{fallback(txt);}
 });
 });
 })();
 </script>
 </body></html>"""
+
+_SCRIPT_BODY = (re.search(r"<script>(.*?)</script>", PAGE, re.S) or type("", (), {"group": lambda *a: ""})()).group(1)
+_SCRIPT_HASH = base64.b64encode(hashlib.sha256(_SCRIPT_BODY.encode("utf-8")).digest()).decode("ascii")
+_CSP = (f"default-src 'none'; script-src 'sha256-{_SCRIPT_HASH}'; style-src 'unsafe-inline'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 CORS = {
     "Access-Control-Allow-Origin": "*",
@@ -792,30 +926,63 @@ CORS = {
 }
 
 
+def _host_scheme(headers: Any) -> str:
+    xfp = (headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if xfp in ("http", "https"):
+        return xfp
+    host = (headers.get("Host") or "").strip().lower()
+    if host.startswith(("127.0.0.1", "localhost", "[::1]")):
+        return "http"
+    return "https"
+
+
 def make_handler(limiter: RateLimit | None = None, public_url: str = ""):
     limiter = limiter or RateLimit()
+    base_public = public_url.rstrip("/")
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "vectocheck-hosted"
         protocol_version = "HTTP/1.1"
+        timeout = 30
 
         def log_message(self, fmt, *args):
             pass
 
+        def _drain_small_post_body(self) -> None:
+            if getattr(self, "command", "") != "POST" or getattr(self, "_body_read", False):
+                return
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                n = -1
+            if 0 < n <= 65_536:
+                self._body_read = True
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    pass
+            elif n != 0:
+                self.close_connection = True
+
         def _send(self, code: int, body: Any = None, headers: dict | None = None, ctype: str = "application/json"):
+            if code >= 400:
+                self._drain_small_post_body()
             data = b"" if body is None else (body.encode("utf-8") if isinstance(body, str) else
-                                            json.dumps(body, ensure_ascii=False).encode("utf-8"))
+                                            json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8"))
             self.send_response(code)
             if data:
                 self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
-            for k, v in {**CORS, **(headers or {})}.items():
+            self.send_header("Referrer-Policy", "no-referrer")
+            hdrs = {**CORS, **(headers or {})}
+            if self.close_connection:
+                hdrs.setdefault("Connection", "close")
+            for k, v in hdrs.items():
                 self.send_header(k, v)
             if ctype.startswith("text/html"):
-                self.send_header("Content-Security-Policy",
-                                 "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+                self.send_header("Content-Security-Policy", _CSP)
                 self.send_header("X-Frame-Options", "DENY")
             self.end_headers()
             if data:
@@ -845,7 +1012,8 @@ def make_handler(limiter: RateLimit | None = None, public_url: str = ""):
                 return self._send(404, {"error": "not found"})
             if "text/event-stream" in (self.headers.get("Accept") or ""):
                 return self._send(405, {"error": "this server does not open an SSE stream"}, {"Allow": "POST"})
-            url = public_url or f"https://{self.headers.get('Host') or 'this-server'}{'' if p == '/' else p}"
+            scheme = _host_scheme(self.headers)
+            url = base_public or f"{scheme}://{self.headers.get('Host') or 'this-server'}{'' if p == '/' else p}"
             page = PAGE.replace("__URL__", _html(url)).replace("__VERSION__", __version__)
             self._send(200, page, ctype="text/html; charset=utf-8")
 
@@ -855,17 +1023,24 @@ def make_handler(limiter: RateLimit | None = None, public_url: str = ""):
         def do_POST(self):
             if self._path() not in PATHS:
                 return self._send(404, {"error": "not found"})
-            if not limiter.allow(self._who()):
+            who = self._who()
+            if not limiter.allow(who):
                 return self._send(429, local.Server._err(None, -32000, "Too many requests; wait a minute and retry."),
                                   {"Retry-After": "60"})
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
                 return self._send(415, {"error": "Content-Type must be application/json"})
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return self._send(411, {"error": "Content-Length required"})
             try:
-                n = int(self.headers.get("Content-Length", ""))
+                n = int(raw_len)
             except ValueError:
                 n = -1
-            if n < 0 or n > MAX_BODY:
-                return self._send(413, {"error": f"body missing or larger than {MAX_BODY} bytes"})
+            if n < 0:
+                return self._send(400, {"error": "invalid Content-Length"})
+            if n > MAX_BODY:
+                return self._send(413, {"error": f"body larger than {MAX_BODY} bytes"})
+            self._body_read = True
             try:
                 msg = _strict_json(self.rfile.read(n))
             except (ValueError, UnicodeDecodeError, RecursionError):
@@ -873,6 +1048,9 @@ def make_handler(limiter: RateLimit | None = None, public_url: str = ""):
             batch = msg if isinstance(msg, list) else [msg]
             if not batch or len(batch) > MAX_BATCH:
                 return self._send(400, local.Server._err(None, -32600, "Invalid Request"))
+            if len(batch) > 1 and not limiter.allow(who, cost=len(batch) - 1):
+                return self._send(429, local.Server._err(None, -32000, "Too many requests; wait a minute and retry."),
+                                  {"Retry-After": "60"})
             srv = server()
             out = [r for r in (srv.handle(m) for m in batch) if r is not None]
             if not out:
@@ -886,6 +1064,10 @@ def _html(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
+def _no_nan(tok: str) -> Any:
+    raise ValueError(f"non-finite JSON number {tok!r}")
+
+
 def _strict_json(raw: bytes) -> Any:
     def no_dupes(pairs):
         d = {}
@@ -894,7 +1076,7 @@ def _strict_json(raw: bytes) -> Any:
                 raise ValueError(f"duplicate key {k!r}")
             d[k] = v
         return d
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes)
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes, parse_constant=_no_nan)
 
 
 def serve(host: str = "127.0.0.1", port: int = 8788) -> ThreadingHTTPServer:

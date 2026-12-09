@@ -1,6 +1,6 @@
 # VectoCheck: from plain-English intent to verified, running software
 
-VectoCheck is the layer on top of VectoCheck that turns what you *mean* into a program you can trust.
+The `vectocheck` CLI and MCP toolchain turn what you *mean* into a verified contract (and runnable software) you can trust.
 
 You describe the software in your own words. Claude, a probabilistic model, makes its best guess at
 what you meant. VectoCheck then pins that guess down so it can't be fuzzy: every guess becomes a
@@ -19,9 +19,9 @@ the checker and every example agree, then runs that exact verified program.
 ## Try it
 
 You need Python 3.11+. There's nothing to install: `bin/vectocheck` runs the CLI straight from this
-checkout. Put `bin/` on your PATH, or call it by its full path. Only `new` and `change` (and the
-`llm.complete` adapter) need a Claude API key in `ANTHROPIC_API_KEY`; inside Claude Code, use the
-MCP server instead and no key is needed (see the repository README).
+checkout on macOS/Linux (on Windows PowerShell, set `PYTHONPATH` to `verifiers/python;runtimes/python;tools/vectocheck` and run `python -m vectocheck ...`). Put `bin/` on your PATH, or call it by its full path. Only `new` and `change` (and the
+`llm.complete` adapter) need a Claude API key in `ANTHROPIC_API_KEY`; inside Claude Code, Codex, or Antigravity, use the
+MCP server instead and no key is needed (see the repository README and `docs/SETUP.md`).
 
 ```bash
 export PATH="$PWD/bin:$PATH"
@@ -70,49 +70,55 @@ somewhere, run `check`, then `run`.
 | [`tool_review`](examples/tool_review) | By hand, to exercise v0.4 (words, Json input, tables, properties) | the mutation check showed the "write word asks" property was toothless: every name in it started with a write word, so the write-word list was never tested after a read verb. 26 survivors became 1 (an equivalent mutant) after rewriting the properties |
 | [`connector_args`](examples/connector_args) | By hand, from the second VectoBots field report (0.4.0) | the worked example for rules that read a tool call's JSON arguments: guests, `sendUpdates` / `notificationLevel`, `calendarId`, SQL text. Shared word lists are named constants, 97 cases fit in 7 entries, and a one-row-per-word table lets the mutation check catch any word dropped from a list (76 of 76 mutants caught) |
 | [`launch_rsvp`](examples/launch_rsvp) | `vectocheck new` (1 round), then `vectocheck change` to add plus-ones (2 rounds) | the revised contract named a parameter `guests`, the same as the `guests.*` capabilities; the checker rejected it (`E_CAP_NAMESPACE_SHADOWING`) |
+| [`invoice_total`](examples/invoice_total), [`signup_form`](examples/signup_form), [`order_lifecycle`](examples/order_lifecycle), [`refund_limit`](examples/refund_limit) | Four unrelated non-approval domains built for the generality audit | verified, mutated to 100%, confirmed, and tested across native stacks (`invoice_total` includes Python/TypeScript/Go/Rust/conformance parity) |
+| [`gateway_demo`](examples/gateway_demo) | Track 2 runtime MCP proxy demo (mock mail and pay servers) | enforces Allow / Ask / Block rules on live tool arguments, session caps, and secret leaks |
 
-## Inside Claude Code: no API key
+## Inside Claude Code, ChatGPT, Codex, or Antigravity: no API key
 
-The MCP server (`vectocheck mcp`, stdio, standard library only) lets the AI you're already using do the
-drafting while VectoCheck does the checking. Install the Claude Code plugin from the repository README,
-or add just the server with `claude mcp add vectocheck --scope user -- /path/to/vectocheck/bin/vectocheck mcp`.
+The MCP server (`vectocheck mcp` locally over stdio, or hosted stateless at `https://vectocheck.vercel.app`) lets the AI you're already using do the
+drafting while VectoCheck does the checking. Install the Claude Code plugin from `docs/SETUP.md`,
+point Codex/Antigravity at `vectocheck mcp`, or connect the hosted Track 1 URL (`https://vectocheck.vercel.app`) for the 12 pure checking tools without installing anything locally.
 
-| Tool | What it does |
-| :--- | :--- |
-| `vectocheck_triage` | First call on every task: from a sentence (and file names) it picks skip, light or full checking, with a line to tell the person. Deterministic and instant |
-| `vectocheck_guide` | Language reference, rules, adapter catalog, file formats and a worked example for the drafting model |
-| `vectocheck_verify` | Checks a project folder (or inline contract text): error code, line, the code around it, and a plain-English fix. Stamps a verified folder |
-| `vectocheck_save` | Writes and verifies a project in one call, for hosts that can't write files |
-| `vectocheck_explain` | The plain-English report: allowed actions, promised behaviours, assumptions |
-| `vectocheck_test` | Runs the examples, PASS/FAIL each |
-| `vectocheck_run` | Runs an entrypoint for real through the vetted adapters. Approvals are always denied (nobody at a terminal) |
-| `vectocheck_audit` | Verifies the hash-chained audit log and returns the latest events |
-| `vectocheck_adapters` | The adapter catalog |
-| `vectocheck_export_tests` | Turns the verified examples into the host app's native tests (Python, TypeScript, Go, Rust) or the neutral JSON vectors; `check` reports stale exports |
-| `vectocheck_conform` | Replays every example against the real program over stdin/stdout and reports PASS/FAIL |
-| `vectocheck_report` | The AI files a field report: what it tried, what worked, what the language couldn't express, bugs, wish list. Saved locally; filed as a GitHub issue when you set a token (see below) |
+| Tool | Hosted | What it does |
+| :--- | :--- | :--- |
+| `vectocheck_triage` | Yes | First call on every change: from a sentence (and file names) picks skip, light, or full checking, with one plain line to show the user |
+| `vectocheck_scan` | Yes | Scans existing code (or a plain description) for rule-shaped logic (limits, formulas, permissions, stages, actions), reports coverage share, and optionally builds a shareable HTML/Markdown report (`report: true`) |
+| `vectocheck_guide` | Yes | Language reference, rules, adapter catalog, file formats, and a worked example for the drafting model |
+| `vectocheck_verify` | Yes | Checks a project folder (or inline contract texts): exact error code, line, source context, and a plain-English fix; measures mutation completeness and stamps verified folders |
+| `vectocheck_explain` | Yes | Plain-English report: allowed actions, promised behaviours, assumptions, and opening confirmation questions |
+| `vectocheck_test` | Yes | Runs the examples against mocked capabilities, PASS/FAIL each |
+| `vectocheck_mutate` | Yes | Makes small changes to the contract and lists surviving mutants and vacuous rules |
+| `vectocheck_corpus` | Yes | Runs one function over a full real list (tool names, product codes, statuses) and groups outcomes |
+| `vectocheck_confirm` | Yes | Asks at most five A-or-B questions in everyday words (*"Is this what you meant?"*) and turns answers into permanent examples |
+| `vectocheck_export_tests` | Yes | Turns verified examples into standard-library native tests (Python, TypeScript, Go, Rust, or JSON) plus the drift guard (lock, `vectocheck_guard.py`, CI workflow, pre-commit hook) |
+| `vectocheck_adapters` | Yes | Lists the vetted capability adapters |
+| `vectocheck_report` | Yes | Produces a structured field report (`vectocheck-field-report/1`); saved locally or returned as a one-click GitHub issue link |
+| `vectocheck_save` | Local only | Writes and verifies a project in a local folder (for hosts that cannot write files directly) |
+| `vectocheck_run` | Local only | Runs an entrypoint for real through vetted adapters (approvals denied because no human is at a terminal) |
+| `vectocheck_audit` | Local only | Verifies the local `.vectocheck/audit.jsonl` hash chain and returns recent events |
+| `vectocheck_conform` | Local only | Replays every example against a real shipping binary over stdin/stdout and reports PASS/FAIL/LABEL |
+| `vectocheck_doctor` | Local only | One-line install check: version, Python, verifier/runtime load, plugin pin, and hook status |
 
 **The workflow ships with the server** (`vectocheck/workflow.py`), so no one has to tell the AI which
-checks to run. `vectocheck_triage` comes first and scales the effort to the risk (skip, light or
-full). Verified is not done: once a project verifies, `vectocheck_verify` runs the mutation
+checks to run. `vectocheck_triage` comes first (or `vectocheck_scan` on existing code) and scales effort to risk (`SKIP`, `LIGHT`, or `FULL`). Verified is not done: once a project verifies, `vectocheck_verify` runs the mutation
 and rule checks itself and reports completeness (the share of mutants caught plus rules seen failing)
 with the gaps left. Every tool answer ends with a `Next:` line, and the structured result carries
-`next`, `complete`, `completeness` and a `checklist` of the definition of done. The server
-instructions state that definition, and three playbooks (build, harden, review-code) are served as
-MCP prompts and as resources (`vectocheck://playbook/<name>`). `vectocheck skills` writes the same
-playbooks as SKILL.md files under `skills/` (`--check` fails when they drift; CI runs it).
+`next`, `complete`, `completeness`, and a `checklist` of the definition of done. The server
+instructions state that definition, and **4 playbooks** (`scan`, `build`, `harden`, `review-code`) are served as
+4 MCP prompts and 4 MCP resources (`vectocheck://playbook/<name>`). `vectocheck skills` writes the
+playbooks as `SKILL.md` files under `skills/` (`--check` fails when they drift; CI runs it).
 
-`Server.handle()` is transport-free, so the same core can sit behind a remote transport later. Set
-`VECTOCHECK_ROOT` to confine every project path to one folder for any shared deployment.
+`Server.handle()` is transport-free, which is how both local stdio (`mcp_server.py`) and the stateless hosted connector (`hosted.py`) share the same checking core. Set
+`VECTOCHECK_ROOT` to confine every project path to one folder for any shared local deployment.
 
 ## What's in a project
 
 | File | What it is | Who writes it |
 | :--- | :--- | :--- |
-| `app.air` | The program: types, logic, capabilities, `requires` and `ensures` | Claude, checked by the verifier |
-| `vectocheck.json` | What each capability may touch: which folder, which hosts, how many calls | Claude, checked by forge |
-| `examples.json` | Behaviours in plain English, each run against the contract with mocked capabilities | Claude, run by forge |
-| `INTENT.md` | What you asked for, every change you asked for, and Claude's assumptions | VectoCheck |
+| `app.air` | The program: types, logic, capabilities, `requires` and `ensures` | Model, checked by the VectoCheck verifier |
+| `vectocheck.json` | What each capability may touch: which folder, which hosts, how many calls | Model, checked by VectoCheck |
+| `examples.json` | Behaviours in plain English, each run against the contract with mocked capabilities | Model, run by VectoCheck |
+| `INTENT.md` | What you asked for, every change you asked for, and model assumptions | VectoCheck |
 | `.vectocheck/` | Verification stamp, hash-chained `audit.jsonl`, saved data, every drafting round | VectoCheck |
 
 ## Many cases at once, real-world lists, and how strong the examples are
@@ -319,10 +325,10 @@ with the AI and host that said it. That roll-up is the to-do list for the next v
 
 ## The benchmark every version must beat
 
-`vectocheck bench` scores this version of VectoCheck on real tasks: Rob's VectoBots connector
+`vectocheck bench` scores this version of VectoCheck across 11 real tasks (546 checks total; 544 passing on `v0.5.0`, with 2 open frontier checks targeted for `v0.6.0`): Rob's VectoBots connector
 approval rules with 88 held-out real tool names, the expense approver as the spec for hand-written
 Python (test export and conformance against planted bugs), the gateway against real bypass
-attempts, and the tip splitter. Every case also runs on the Rust, WebAssembly and ctypes engines.
+attempts, `vectocheck scan` across unrelated domains, and general app tasks (tip splitter, invoice math, signup form, order lifecycle, refund limit). Every case also runs on the Rust, WebAssembly, native ctypes, and Python engines.
 CI fails if the score differs from `benchmark/BASELINE.json`, and a new version is only recorded if
 it solves at least one check the last version left open. `vectocheck bench score <task> <folder>`
 scores a project any AI drafted from the task's `INTENT.md`. Details: [`benchmark/README.md`](../../benchmark/README.md).

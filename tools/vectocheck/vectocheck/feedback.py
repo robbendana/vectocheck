@@ -285,8 +285,8 @@ def save(data: dict, folder: Path | None = None) -> tuple[Path, Path]:
     folder.mkdir(parents=True, exist_ok=True)
     base = folder / data["id"]           # id is generated here, never taken from the caller
     j, m = base.with_suffix(".json"), base.with_suffix(".md")
-    j.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    m.write_text(to_markdown(data), encoding="utf-8")
+    j.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    m.write_text(to_markdown(data), encoding="utf-8", newline="\n")
     return j, m
 
 

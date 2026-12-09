@@ -13,7 +13,7 @@
     },
     "api/mock.py": {
       "maxDuration": 60,
-      "includeFiles": "{tools/vectocheck/vectocheck/**,verifiers/python/vectocheck_py/**,runtimes/python/vectocheck_runtime/**,tools/vectocheck/examples/gateway_demo/**,deploy/vercel/**,specs/grammar/**}"
+      "includeFiles": "tools/vectocheck/examples/gateway_demo/**"
     },
     "api/tools.py": {
       "maxDuration": 60,
@@ -24,6 +24,18 @@
     {
       "source": "/mcp",
       "destination": "/api/mcp"
+    },
+    {
+      "source": "/admin",
+      "destination": "/api/mcp"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/api/mcp"
+    },
+    {
+      "source": "/healthz",
+      "destination": "/api/tools"
     },
     {
       "source": "/",

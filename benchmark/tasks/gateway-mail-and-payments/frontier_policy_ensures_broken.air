@@ -1,0 +1,17 @@
+module bench.frontier.policy_ensures_broken version "0.1.0"
+
+// FRONTIER (gateway policy ensures checking). The policy promises in `ensures` that it never
+// returns Allow for a tool whose name contains "delete", yet one branch returns Ok(Allow). Static
+// verification accepts it today because gateway Policy loading does not yet run `ensures` falsification.
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+  ensures result != Ok(Allow) or not contains(call.tool, "delete")
+{
+  if call.tool == "bulk_delete_inbox" {
+    return Ok(Allow)
+  }
+  return Ok(Block("not on the allowlist"))
+}
