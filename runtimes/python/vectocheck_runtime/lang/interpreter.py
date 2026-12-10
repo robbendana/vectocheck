@@ -210,11 +210,15 @@ class Interpreter:
         post_env["result"] = result
         for idx, e in enumerate(fn.ensures):
             if self._bool(self._eval(e, post_env, None), "ensures") is not True:
+                self._observe_false_postcondition(fn, idx + 1)
                 err_val = Err(f"EnsuresViolated: {fn.name} clause {idx + 1}")
                 if self._conforms(err_val, fn.ret, 0):
                     return err_val
                 raise Fault(err_val.args[0])
         return result
+
+    def _observe_false_postcondition(self, fn: FnDecl, clause: int) -> None:
+        """Internal observer for offline replay; ordinary execution has no observer."""
 
     def _block(self, b: Block, env: dict[str, Any], fn: FnDecl) -> None:
         self._enter()
