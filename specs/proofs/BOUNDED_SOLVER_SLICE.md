@@ -31,3 +31,42 @@ Run the reference acceptance tests from the repository root:
 
 The checker is a Python-only review slice. It does not turn the prior gateway
 benchmark into a passing result or claim Python/Rust proof parity.
+
+## Standalone certificate checker (D-01 prototype)
+
+The Python module `vectocheck.proof_certificate` checks a hand-authored map
+of proof hints against AIR source, without asking the solver to search again.
+It uses the existing AIR parser and static checker. Each key identifies a
+checker-derived route, return statement, and zero-based postcondition index.
+A hint can split on a source comparison, show why the branch doesn't apply,
+show that the postcondition holds, or cite a contradictory set of bounds.
+Bounds come from AIR, not from the hint. Both sides of a split must close.
+For example, a delivery quote that only qualifies at a fee of 500 or more can
+be checked against the eligibility and fee checks in the original source.
+
+The prototype supports direct Int32 comparisons and Boolean expressions,
+Int32/Bool fields on record inputs, result construction with Ok/Err, and
+equality over the supported values, including literal strings. A true
+integer equality can supply either of its two directed bounds. Standalone
+disequality splits, implicit Int32-bound citations, numeric arithmetic,
+parsed negative literals, named union construction, refinements, and
+pattern matching are outside this certificate slice. A branch with no
+returns can be collapsed only if both arms are checked as supported
+continuations with block-local bindings. A conservatively declined proof
+may still be within the existing solver's wider coverage.
+
+`Certified` means the supplied evidence closed all obligations under the
+stated semantics for eligible inputs. It does not prove that the eligible
+domain is nonempty, and does not certify interpreter fuel/depth limits.
+`Rejected` means the submitted proof is incomplete or invalid, not that
+a counterexample was found. `Inconclusive` means the checker could not
+finish within its supported fragment or limits. There is no fallback
+to the solver's verdict in this API. Its work budget covers obligation
+generation and proof validation; source length and nesting have separate
+hard caps. It consumes in-process Python data, not a serialized certificate
+format. No solver-generated certificates, CLI, Rust, or policy deployment
+are included in this prototype.
+
+Run the delivery example and proof acceptance checks:
+
+    PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_proof_certificate.py -v
