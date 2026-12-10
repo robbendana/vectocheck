@@ -5,7 +5,7 @@ import random
 import unittest
 
 from vectocheck.air import Interpreter, REPO_ROOT, check_contract
-from vectocheck.solver import _Replay, _Solver, Slot, _le, check_function
+from vectocheck.solver import Ctor, Slot, Unknown, _Replay, _Solver, _eq, _le, check_function
 
 HEADER = '''module bench.solver version "0.1.0"
 type Action = Union { Accept, Decline(String) }
@@ -33,6 +33,33 @@ class SolverTests(unittest.TestCase):
         fixed = source.replace('call.tool == "bulk_delete_inbox"', 'call.tool == "list_inbox" or call.tool == "get_balance"')
         report = check_function(self.parse(fixed), "decide")
         self.assertEqual((report.verdict, report.eligibility), ("Verified", "witnessed"))
+
+    def test_aggregate_replay_defaults_are_not_proof_facts(self):
+        checked = self.parse(HEADER + """
+type Extras = Record { note: Option[String], items: List[Int32], labels: Map[String, String] }
+fn f(note: Option[String], extras: Extras) -> Result[Int32, String] effects []
+  ensures result == Ok(1)
+{ return Ok(1) }
+""")
+        fn = checked.module.functions["f"]
+        solver = _Solver(checked, 100)
+        env = {}
+        for p in fn.params:
+            path = (p.name,)
+            env[p.name] = solver.symbolic(solver.domain(p.type, path), path)
+
+        cases = [(("note",), env["note"], "Option")]
+        for name, kind in (("note", "Option"), ("items", "List"), ("labels", "Map")):
+            cases.append((("extras", name), env["extras"].get(name), kind))
+        for path, value, kind in cases:
+            with self.subTest(path=path):
+                self.assertEqual(value, Slot(path, kind))
+        with self.assertRaises(Unknown):
+            _eq(env["note"], Ctor("None"))
+
+        args = [solver.concrete(env[p.name], {}) for p in fn.params]
+        self.assertEqual(Interpreter(checked, {}).call("f", args).name, "Ok")
+        self.assertEqual(check_function(checked, "f").verdict, "Verified")
 
     def test_unsupported_transform(self):
         self.verdict('''

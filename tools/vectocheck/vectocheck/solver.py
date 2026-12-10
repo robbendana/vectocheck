@@ -25,6 +25,17 @@ class Ctor:
     args: tuple = ()
 
 
+# Seeds are concrete replay defaults, never facts about opaque inputs.
+_REPLAY_DEFAULTS = {
+    "String": "",
+    "Int32": 0,
+    "Bool": False,
+    "Map": FrozenMap.make({}),
+    "List": (),
+    "Option": Ctor("None"),
+}
+
+
 @dataclass(frozen=True)
 class Atom:
     kind: str
@@ -126,21 +137,15 @@ class _Solver:
         if depth > 24:
             raise Unknown("value shape exceeds proof scope")
         n = t.name
-        if n in ("String", "Int32", "Bool"):
+        if n in _REPLAY_DEFAULTS:
             if collect:
                 self.slots[path] = Slot(path, n)
-            return {"String": "", "Int32": 0, "Bool": False}[n]
-        if n in ("Unit", "Map", "List", "Option"):
-            if not collect:
+            else:
                 for item in t.args:
                     self.domain(item, (), False, seen, depth + 1)
-            if n == "Unit":
-                return UNIT
-            if n == "Map":
-                return FrozenMap.make({})
-            if n == "List":
-                return ()
-            return Ctor("None")
+            return _REPLAY_DEFAULTS[n]
+        if n == "Unit":
+            return UNIT
         if n == "Result" and not collect:
             for item in t.args:
                 self.domain(item, (), False, seen, depth + 1)
@@ -333,7 +338,7 @@ class _Solver:
 
     def concrete(self, value, model):
         if isinstance(value, Slot):
-            return model.get(value, {"Int32": 0, "String": "", "Bool": False}[value.kind])
+            return self.concrete(model.get(value, _REPLAY_DEFAULTS[value.kind]), model)
         if isinstance(value, Record):
             return Record.make(value.type_name, {k: self.concrete(v, model) for k, v in value.fields})
         if isinstance(value, Ctor):

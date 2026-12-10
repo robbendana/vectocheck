@@ -6,6 +6,9 @@ interpreter replay. No gateway, CLI, policy loading, or language grammar changes
 Supported expressions include direct Int32 comparisons, Boolean composition,
 literal string facts, scalar record fields and constructor equality. Unsupported
 evaluation, budget exhaustion and unknown input eligibility are inconclusive.
+Option, List and Map inputs, including record fields, remain opaque to the
+proof model. Their empty values can be used as concrete replay inputs only;
+proofs depending on their contents stay inconclusive.
 No proof of runtime fuel or depth is implied. Type refinements, arithmetic
 expressions, helper calls and pattern matching are outside this slice.
 
