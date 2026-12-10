@@ -17,8 +17,8 @@ limited to the named enum block arms described below.
 Each eligible path partitions control flow with guards. Integer comparisons are
 encoded as x−y≤c with explicit Int32 domains; a negative cycle proves a
 conjunction inconsistent. The solver uses exact Python integer arithmetic.
-Strings are proved inconsistent only by literal contradiction or by positive
-containment implying a forbidden substring. Candidate string search is not a
+Strings are proved inconsistent only by exact literal contradictions, as
+described under shipping-label checks. Candidate string search is not a
 proof of inconsistency. Every checked return evaluates before binding result.
 
 Verified requires coverage and contradiction of every eligible path's negated
@@ -98,3 +98,26 @@ breaks its 1500 promise and supplies an interpreter-replayed counterexample.
 The independent checker rejects evidence that omits a tier.
 
     PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_tier_verification.py -v
+
+## Shipping-label checks (D-03)
+
+The offline Python solver and certificate checker use AIR's existing
+`starts_with`, `ends_with`, `contains`, and string equality with a literal
+(the three calls take the symbolic string first). No language or runtime
+semantics changed. The syntax and eligibility rules for proof results remain
+those above.
+
+`Close("str_conflict", (ref1, ref2))` requires two active string atoms on
+the same input field. It checks the small, shared set of exact literal
+implications without using the solver's witness search. For instance, a label
+starting with `"cold-"` necessarily contains `"cold"`, but containing
+`"cold"` does not imply that the label starts with `"cold-"`. An exact
+literal can be evaluated against another predicate; incompatible prefixes or
+suffixes can close a branch on their own. Prefix and suffix can overlap:
+`"aba"` starts with `"ab"` and ends with `"ba"`.
+
+The solver's bounded string candidates can produce a replayable counterexample.
+Failure to find a candidate is not proof. Symbolic needles, string transformations,
+and string-length arithmetic are outside this slice.
+
+    PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_label_verification.py -v

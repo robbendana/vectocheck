@@ -9,6 +9,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from ._finite_tier import OutsideTierScope, select_tier_arm, tier_partitions
+from ._literal_text import PREDICATES, STRING_ATOMS, contradicts, holds
 from .air import INT32_MAX, INT32_MIN, check_contract
 from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, MatchExpr, Name, RecordDef, Return, Unary, UnionDef
 from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
@@ -28,7 +29,8 @@ class Split:
 @dataclass(frozen=True)
 class Close:
     kind: str
-    # (AST address, "comparison" | "eq_le" | "eq_ge")
+    # neg_cycle: (AST address, "comparison" | "eq_le" | "eq_ge");
+    # str_conflict: the two AST addresses of active string predicates.
     edges: tuple = ()
 
 
@@ -48,6 +50,11 @@ class _Reject(Exception):
 
 @dataclass(frozen=True)
 class _Int:
+    path: tuple
+
+
+@dataclass(frozen=True)
+class _Str:
     path: tuple
 
 
@@ -98,8 +105,8 @@ class _Checker:
             return _Int(path) if param else None
         if t.name == "Bool":
             return self.atom(("input", *path), ("bool",)) if param else None
-        if t.name == "String" and not param:
-            return None
+        if t.name == "String":
+            return _Str(path) if param else None
         if t.name == "Result" and not param:
             for i, part in enumerate(t.args):
                 self.ty(part, (*path, i), depth=depth + 1)
@@ -136,6 +143,10 @@ class _Checker:
             return a == b
         if all(type(v) is int or isinstance(v, _Int) for v in (a, b)):
             return self.atom(ref, ("eq", a, b, 0))
+        if isinstance(b, _Str) and type(a) is str:
+            a, b = b, a
+        if isinstance(a, _Str) and type(b) is str:
+            return self.atom(ref, ("equal", a, b))
         a, b = self.boolean(a), self.boolean(b)
         if type(a) is bool:
             return b if a else _Bool("not", b)
@@ -192,6 +203,15 @@ class _Checker:
             n = e.callee.ident
             if n in ("Ok", "Err") and n not in self.module.functions and len(e.args) == 1:
                 return _Ctor(n, (self.expr(e.args[0], env, (*ref, "arg")),))
+            if (n in PREDICATES and n not in env and n not in self.module.functions
+                    and n not in self.module.caps and len(e.args) == 2):
+                a = self.expr(e.args[0], env, (*ref, "arg", 0))
+                b = self.expr(e.args[1], env, (*ref, "arg", 1))
+                if type(b) is str:
+                    if type(a) is str:
+                        return holds(n, a, b)
+                    if isinstance(a, _Str):
+                        return True if not b else self.atom(ref, (n, a, b))
         raise _Unknown("unsupported expression: " + getattr(e, "op", type(e).__name__))
 
     def walk(self, block, env, path, incoming):
@@ -267,7 +287,7 @@ class _Checker:
                 return False
             ref, direction = cite
             info = self.atoms.get(ref)
-            if info is None or ref not in choices or info[0] == "bool":
+            if info is None or ref not in choices or info[0] not in ("eq", "le"):
                 return False
             op, a, b, k = info
             if op == "eq":
@@ -290,6 +310,23 @@ class _Checker:
             bound += k
         return bound < 0 and not any(balance.values())
 
+    def text_conflict(self, refs, choices):
+        if len(refs) != 2:
+            return False
+        facts = []
+        slots = []
+        for ref in refs:
+            if type(ref) is not tuple or not self.key(ref) or ref not in choices:
+                return False
+            info = self.atoms.get(ref)
+            if info is None or info[0] not in STRING_ATOMS:
+                return False
+            op, slot, literal = info
+            slots.append(slot)
+            facts.append((op, literal, choices[ref]))
+        self.step(1 + sum(len(fact[1]) for fact in facts) // 256)
+        return slots[0] == slots[1] and contradicts(*facts)
+
     def hint(self, node, assumptions, claim, choices, depth=0):
         self.step()
         if depth >= _MAX_DEPTH:
@@ -308,6 +345,8 @@ class _Checker:
         if len(node.edges) > self.budget:
             raise _Unknown("certificate work budget exhausted")
         if node.kind == "neg_cycle" and self.cycle(node.edges, choices):
+            return
+        if node.kind == "str_conflict" and self.text_conflict(node.edges, choices):
             return
         if not node.edges:
             if node.kind == "off_spine" and any(self.truth(x, choices) is False for x in assumptions):

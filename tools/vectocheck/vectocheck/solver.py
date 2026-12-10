@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import chain
 
 from ._finite_tier import OutsideTierScope, select_tier_arm, tier_partitions
+from ._literal_text import PREDICATES, contradicts, holds
 from .air import FrozenMap, Interpreter, Record, UNIT, INT32_MIN, INT32_MAX
 from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
 from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, MatchExpr, Name, RecordDef, Return, Unary, UnionDef
@@ -129,10 +130,10 @@ class _Solver:
         self.slots = {}
         self.tier_path, self.variants, self.tag = None, (), None
 
-    def step(self):
-        if self.budget <= 0:
+    def step(self, count=1):
+        if self.budget < count:
             raise Unknown("solver work budget exhausted")
-        self.budget -= 1
+        self.budget -= count
 
     def domain(self, t, path, collect=True, seen=frozenset(), depth=0):
         self.step()
@@ -216,10 +217,12 @@ class _Solver:
             if n not in env and n not in self.module.functions and n not in self.module.caps:
                 if n in ("Ok", "Err", "Some") or n in self.checked.ctors:
                     return Ctor(n, tuple(self.expr(x, env) for x in e.args))
-                if n == "contains" and len(e.args) == 2:
+                if n in PREDICATES and len(e.args) == 2:
                     a, b = (self.expr(x, env) for x in e.args)
                     if _kind(a) == "String" and type(b) is str:
-                        return b in a if type(a) is str else Atom("contains", a, b)
+                        if type(a) is str:
+                            return holds(n, a, b)
+                        return True if not b else Atom(n, a, b)
             raise Unknown("unsupported call: " + n)
         raise Unknown("unsupported expression: " + (e.op if isinstance(e, (Unary, Binary)) else type(e).__name__))
 
@@ -281,35 +284,27 @@ class _Solver:
         values.update({s: d[s] - d[None] for s in ints})
         unknown = False
         for s, facts in words.items():
-            eq = {p for op, p, yes in facts if op == "equal" and yes}
-            pos = [p for op, p, yes in facts if op == "contains" and yes]
-            neg = [p for op, p, yes in facts if op == "contains" and not yes]
-
             def matches(candidate):
-                self.step()
-                return all(((candidate == p) if op == "equal" else (p in candidate)) == yes
-                           for op, p, yes in facts)
+                for op, literal, expected in facts:
+                    self.step(1 + (len(candidate) + len(literal)) // 256)
+                    if holds(op, candidate, literal) != expected:
+                        return False
+                return True
 
-            if len(eq) > 1:
-                return "empty", {}
-            if eq:
-                lit = next(iter(eq))
-                if not matches(lit):
+            eq = next((p for op, p, yes in facts if op == "equal" and yes), None)
+            if eq is not None:
+                if not matches(eq):
                     return "empty", {}
-                values[s] = lit
+                values[s] = eq
                 continue
-            for n in neg:
-                self.step()
-                if not n:
-                    return "empty", {}
-                for p in pos:
-                    self.step()
-                    if n in p:
+            for i, first in enumerate(facts):
+                for j in range(i):
+                    second = facts[j]
+                    self.step(1 + (len(first[1]) + len(second[1])) // 256)
+                    if contradicts(first, second):
                         return "empty", {}
-            # Candidate generation can witness satisfiability, never disprove it.
-            joined = ("".join(pos),) if sum(map(len, pos)) <= MAX_STRING_CHARS else ()
-            candidates = ("", "a", "0", *pos, *joined)
-            found = next((c for c in candidates if len(c) <= MAX_STRING_CHARS and matches(c)), None)
+            found = next((c for c in self.text_candidates(facts)
+                          if len(c) <= MAX_STRING_CHARS and matches(c)), None)
             if found is None:
                 unknown = True
             else:
@@ -321,14 +316,37 @@ class _Solver:
             left = values.get(atom.left, atom.left)
             if atom.kind == "le":
                 right, limit = atom.right
-                holds = left - values.get(right, right) <= limit
+                actual = left - values.get(right, right) <= limit
             elif atom.kind in ("equal", "bool"):
-                holds = left == atom.right
+                actual = left == atom.right
             else:
-                holds = atom.right in left
-            if holds != required:
+                actual = holds(atom.kind, left, atom.right)
+            if actual != required:
                 return "unknown", {}
         return "witness", values
+
+    def text_candidates(self, facts):
+        # A candidate can witness satisfiability. Running out is never a proof.
+        yield from ("", "a", "0")
+        prefix = max((p for op, p, yes in facts if op == "starts_with" and yes),
+                     key=len, default="")
+        suffix = max((p for op, p, yes in facts if op == "ends_with" and yes),
+                     key=len, default="")
+        parts = [p for op, p, yes in facts if yes]
+        yield from parts
+        for k in range(min(len(prefix), len(suffix), 64), -1, -1):
+            self.step()
+            if prefix[len(prefix) - k:] == suffix[:k]:
+                yield prefix + suffix[k:]
+        middle = list(dict.fromkeys(p for op, p, yes in facts if op == "contains" and yes))
+        size = sum(map(len, middle)) + len(prefix) + len(suffix)
+        if size > MAX_STRING_CHARS:
+            return
+        yield prefix + "".join(middle) + suffix
+        if size + len(middle) + 1 <= MAX_STRING_CHARS:
+            for sep in ("x", "_", "0", " "):
+                self.step()
+                yield sep.join((prefix, *middle, suffix))
 
     def solve(self, f):
         unknown = False
