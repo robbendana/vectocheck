@@ -11,7 +11,8 @@ Option, List and Map inputs, including record fields, remain opaque to the
 proof model. Their empty values can be used as concrete replay inputs only;
 proofs depending on their contents stay inconclusive.
 No proof of runtime fuel or depth is implied. Type refinements, arithmetic
-expressions, helper calls and pattern matching are outside this slice.
+expressions and helper calls are outside this slice. Pattern matching is
+limited to the named enum block arms described below.
 
 Each eligible path partitions control flow with guards. Integer comparisons are
 encoded as x−y≤c with explicit Int32 domains; a negative cycle proves a
@@ -50,8 +51,8 @@ Int32/Bool fields on record inputs, result construction with Ok/Err, and
 equality over the supported values, including literal strings. A true
 integer equality can supply either of its two directed bounds. Standalone
 disequality splits, implicit Int32-bound citations, numeric arithmetic beyond
-unary minus on integer literals, named union construction, refinements, and
-pattern matching are outside this certificate slice. A branch with no
+unary minus on integer literals, payload union construction, refinements, and
+pattern matching beyond the named enum block arms below are outside this slice. A branch with no
 returns can be collapsed only if both arms are checked as supported
 continuations with block-local bindings. A conservatively declined proof
 may still be within the existing solver's wider coverage.
@@ -71,3 +72,29 @@ are included in this prototype.
 Run the delivery example and proof acceptance checks:
 
     PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_proof_certificate.py -v
+
+## Named delivery tiers (D-02 first slice)
+
+The offline solver and certificate checker can partition on one declared
+nullary union input (a direct parameter or a record field), with one to eight
+variants. They enumerate the variants from AIR's type declaration, not from
+the branches in the function. They bind the same variant in the entry
+checks, function body, and postconditions. A matching statement must use
+explicit nullary constructors and block arms. Wildcards, match expressions
+as values, payload variants, and multiple enum inputs are outside this slice.
+The same work budget applies to all partitions combined.
+
+For an enum input the certificate is a map from every declared variant name
+to that variant's existing route/return/clause proof map. Source addresses
+inside a block arm use the match statement position, then `"arm"`, the
+zero-based arm index, and the statement index. Atom references only resolve
+inside their own variant's map. Without an enum input, the existing proof
+map format is unchanged. The math and proof hint vocabulary are unchanged.
+This remains an offline Python prototype; gateway behavior is unchanged.
+
+The acceptance test uses Standard and Express delivery quotes. A fee of
+800 qualifies for Standard but not Express. An Express rule allowing 1499
+breaks its 1500 promise and supplies an interpreter-replayed counterexample.
+The independent checker rejects evidence that omits a tier.
+
+    PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_tier_verification.py -v

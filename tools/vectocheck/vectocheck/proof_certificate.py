@@ -8,8 +8,9 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
+from ._finite_tier import OutsideTierScope, select_tier_arm, tier_partitions
 from .air import INT32_MAX, INT32_MIN, check_contract
-from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, Name, RecordDef, Return, Unary
+from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, MatchExpr, Name, RecordDef, Return, Unary, UnionDef
 from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
 
 _MAX_STEPS = 20_000
@@ -104,6 +105,8 @@ class _Checker:
                 self.ty(part, (*path, i), depth=depth + 1)
             return None
         decl = self.module.types.get(t.name)
+        if param and path == self.tier_path and decl is not None and isinstance(decl.definition, UnionDef):
+            return _Ctor(self.tag, ())
         if param and decl is not None and isinstance(decl.definition, RecordDef):
             return {k: self.ty(ft, (*path, k), param=True, depth=depth + 1)
                     for k, ft in decl.definition.fields}
@@ -149,8 +152,11 @@ class _Checker:
             if (type(v) is bool or (type(v) is int and INT32_MIN <= v <= INT32_MAX)
                     or (type(v) is str and len(v) <= MAX_STRING_CHARS)):
                 return v
-        elif isinstance(e, Name) and e.ident in env:
-            return env[e.ident]
+        elif isinstance(e, Name):
+            if e.ident in env:
+                return env[e.ident]
+            if e.ident in self.variants and e.ident not in self.module.consts:
+                return _Ctor(e.ident, ())
         elif isinstance(e, Field):
             obj = self.expr(e.obj, env, (*ref, "obj"))
             if type(obj) is dict and e.name in obj:
@@ -226,6 +232,12 @@ class _Checker:
                 if len(self.obligations) != before or y != yes or n != no:
                     routes = y + n
                 # Both branches completed without a return or escaping binding.
+            elif isinstance(s, MatchExpr) and self.tier_path is not None:
+                tag = self.expr(s.scrutinee, env, (*pos, "match"))
+                if not isinstance(tag, _Ctor) or tag.args or tag.name not in self.variants:
+                    raise _Unknown("unsupported match value")
+                index, arm = select_tier_arm(s, tag.name, self.variants, self.step)
+                routes = self.walk(arm, env, (*pos, "arm", index), routes)
             else:
                 raise _Unknown("unsupported statement: " + type(s).__name__)
         return routes
@@ -308,8 +320,25 @@ class _Checker:
         self.fn = self.module.functions.get(name)
         if self.fn is None or self.fn.effects or not self.fn.ensures:
             raise _Unknown("expected a pure function with postconditions")
-        self.entry = {p.name: self.ty(p.type, (p.name,), param=True) for p in self.fn.params}
+        self.tier_path, self.variants = tier_partitions(self.module, self.fn.params, self.step)
         self.ty(self.fn.ret, (), param=False)
+        if self.tier_path is None:
+            self.tag = None
+            self.verify_partition(certificate)
+            return
+        if type(certificate) is not dict:
+            raise _Reject("expected a proof map indexed by declared enum variants")
+        self.step(len(certificate))
+        if any(type(k) is not str or k not in self.variants for k in certificate):
+            raise _Reject("unexpected enum variant proof")
+        for self.tag in self.variants:
+            self.verify_partition(certificate.get(self.tag, {}))
+
+    def verify_partition(self, certificate):
+        # A source address in one variant cannot borrow a fact from another.
+        self.atoms.clear()
+        self.obligations.clear()
+        self.entry = {p.name: self.ty(p.type, (p.name,), param=True) for p in self.fn.params}
         self.requires = tuple(self.boolean(self.expr(e, self.entry, ("requires", i)))
                               for i, e in enumerate(self.fn.requires))
         if self.walk(self.fn.body, self.entry, ("body",), [((), ())]) or not self.obligations:
@@ -339,7 +368,7 @@ def verify_certificate(source: str, function: str, certificate: dict, *, budget:
         _Checker(checked, budget).verify(function, certificate)
     except _Reject as e:
         return CertificateResult("Rejected", str(e))
-    except _Unknown as e:
+    except (_Unknown, OutsideTierScope) as e:
         return CertificateResult("Inconclusive", str(e))
     except RecursionError:
         return CertificateResult("Inconclusive", "certificate evaluation nesting limit")

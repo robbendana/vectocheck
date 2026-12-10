@@ -4,9 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import chain
 
+from ._finite_tier import OutsideTierScope, select_tier_arm, tier_partitions
 from .air import FrozenMap, Interpreter, Record, UNIT, INT32_MIN, INT32_MAX
 from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
-from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, Name, RecordDef, Return, Unary, UnionDef
+from vectocheck_py.parser import Binary, Call, Field, If, Let, Lit, MatchExpr, Name, RecordDef, Return, Unary, UnionDef
 
 
 class Unknown(Exception):
@@ -126,6 +127,7 @@ class _Solver:
     def __init__(self, checked, budget):
         self.checked, self.module, self.budget = checked, checked.module, budget
         self.slots = {}
+        self.tier_path, self.variants, self.tag = None, (), None
 
     def step(self):
         if self.budget <= 0:
@@ -157,6 +159,8 @@ class _Solver:
         if isinstance(d, RecordDef):
             return Record.make(n, {k: self.domain(ft, (*path, k), collect, seen | {n}, depth + 1)
                                    for k, ft in d.fields})
+        if collect and path == self.tier_path and isinstance(d, UnionDef):
+            return Ctor(self.tag)
         if isinstance(d, UnionDef) and not collect:
             for _, fields in d.variants:
                 for ft in fields:
@@ -380,6 +384,21 @@ class _Solver:
                     if guard is False:
                         return
                     continue
+                if isinstance(s, MatchExpr) and self.tier_path is not None:
+                    tag = self.expr(s.scrutinee, env)
+                    if not isinstance(tag, Ctor) or tag.args or tag.name not in self.variants:
+                        raise Unknown("unsupported match value")
+                    _, block = select_tier_arm(s, tag.name, self.variants, self.step)
+                    fall = False
+                    for kind, outcome, value in self.paths(block.stmts, env, guard):
+                        if kind == "fall":
+                            fall = _or(fall, outcome)
+                        else:
+                            yield kind, outcome, value
+                    guard = fall
+                    if guard is False:
+                        return
+                    continue
                 raise Unknown("unsupported statement: " + type(s).__name__)
             except Unknown as exc:
                 yield "unknown", guard, str(exc)
@@ -404,10 +423,32 @@ def check_function(checked, name: str, *, budget: int = 50_000) -> Report:
     fn = checked.module.functions.get(name)
     if fn is None or fn.effects or not fn.ensures or checked.module.caps:
         return Report("Inconclusive", reason="requires a capability-free function with postconditions")
+    solver = _Solver(checked, budget)
+    try:
+        solver.tier_path, solver.variants = tier_partitions(solver.module, fn.params, solver.step)
+        solver.domain(fn.ret, (), False)
+        eligible = "proved_empty"
+        unresolved = None
+        for solver.tag in solver.variants:
+            solver.slots.clear()
+            report = _check_partition(solver, fn, name)
+            if report.verdict == "Refuted":
+                return report
+            if report.verdict == "Inconclusive":
+                unresolved = unresolved or report.reason
+            if report.eligibility == "witnessed":
+                eligible = "witnessed"
+        if unresolved:
+            return Report("Inconclusive", "witnessed" if eligible == "witnessed" else "unknown",
+                          reason=unresolved)
+        return Report("Verified", eligible)
+    except (Unknown, OutsideTierScope, RecursionError) as exc:
+        return Report("Inconclusive", reason=str(exc) or "solver recursion limit")
+
+
+def _check_partition(solver, fn, name):
     eligible = "unknown"
     try:
-        solver = _Solver(checked, budget)
-        solver.domain(fn.ret, (), False)
         seed = {p.name: solver.domain(p.type, (p.name,)) for p in fn.params}
         env = {p: solver.symbolic(v, (p,)) for p, v in seed.items()}
         entry = True
@@ -437,7 +478,7 @@ def check_function(checked, name: str, *, budget: int = 50_000) -> Report:
                     continue
                 if status == "witness":
                     args = tuple(solver.concrete(env[p.name], model) for p in fn.params)
-                    replay = _Replay(checked)
+                    replay = _Replay(solver.checked)
                     replay.call(name, list(args))
                     if replay.clause is not None:
                         return Report("Refuted", "witnessed", args, replay.clause)
@@ -445,5 +486,5 @@ def check_function(checked, name: str, *, budget: int = 50_000) -> Report:
                 # Following clauses are only evaluated after this clause succeeds.
                 break
         return Report("Inconclusive", eligible, reason=reason) if reason else Report("Verified", eligible)
-    except (Unknown, RecursionError) as exc:
+    except (Unknown, OutsideTierScope, RecursionError) as exc:
         return Report("Inconclusive", eligible, reason=str(exc) or "solver recursion limit")
