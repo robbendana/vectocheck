@@ -14,6 +14,7 @@ from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
 
 _MAX_STEPS = 20_000
 _MAX_DEPTH = 48
+_MAX_ROUTE = 48
 
 
 @dataclass(frozen=True)
@@ -93,9 +94,9 @@ class _Checker:
         if depth >= 16:
             raise _Unknown("unsupported type depth")
         if t.name == "Int32":
-            return _Int(path)
+            return _Int(path) if param else None
         if t.name == "Bool":
-            return self.atom(("input", *path), ("bool",))
+            return self.atom(("input", *path), ("bool",)) if param else None
         if t.name == "String" and not param:
             return None
         if t.name == "Result" and not param:
@@ -156,6 +157,10 @@ class _Checker:
                 return obj[e.name]
         elif isinstance(e, Unary) and e.op == "not":
             return _Bool("not", self.boolean(self.expr(e.operand, env, (*ref, "arg"))))
+        elif (isinstance(e, Unary) and e.op == "-" and isinstance(e.operand, Lit)
+              and type(e.operand.value) is int and 0 <= e.operand.value <= INT32_MAX):
+            self.step()  # literal operand
+            return -e.operand.value
         elif isinstance(e, Binary):
             a = self.expr(e.left, env, (*ref, "l"))
             # Only total expressions in the supported subset; a literal
@@ -211,6 +216,8 @@ class _Checker:
                 return []
             elif isinstance(s, If):
                 g = self.boolean(self.expr(s.cond, env, (*pos, "if")))
+                if any(len(route) >= _MAX_ROUTE for route, _ in routes):
+                    raise _Unknown("route length outside certificate scope")
                 yes = [(r + ((pos, True),), f + (g,)) for r, f in routes]
                 no = [(r + ((pos, False),), f + (_Bool("not", g),)) for r, f in routes]
                 before = len(self.obligations)

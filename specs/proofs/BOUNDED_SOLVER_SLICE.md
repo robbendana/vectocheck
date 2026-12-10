@@ -4,7 +4,8 @@ documented subset. It observes the target's root postcondition during ordinary
 interpreter replay. No gateway, CLI, policy loading, or language grammar changes.
 
 Supported expressions include direct Int32 comparisons, Boolean composition,
-literal string facts, scalar record fields and constructor equality. Unsupported
+literal string facts, scalar record fields, constructor equality and unary minus
+on integer literals accepted by the AIR lexer. Unsupported
 evaluation, budget exhaustion and unknown input eligibility are inconclusive.
 Option, List and Map inputs, including record fields, remain opaque to the
 proof model. Their empty values can be used as concrete replay inputs only;
@@ -48,8 +49,8 @@ The prototype supports direct Int32 comparisons and Boolean expressions,
 Int32/Bool fields on record inputs, result construction with Ok/Err, and
 equality over the supported values, including literal strings. A true
 integer equality can supply either of its two directed bounds. Standalone
-disequality splits, implicit Int32-bound citations, numeric arithmetic,
-parsed negative literals, named union construction, refinements, and
+disequality splits, implicit Int32-bound citations, numeric arithmetic beyond
+unary minus on integer literals, named union construction, refinements, and
 pattern matching are outside this certificate slice. A branch with no
 returns can be collapsed only if both arms are checked as supported
 continuations with block-local bindings. A conservatively declined proof
@@ -62,8 +63,8 @@ domain is nonempty, and does not certify interpreter fuel/depth limits.
 a counterexample was found. `Inconclusive` means the checker could not
 finish within its supported fragment or limits. There is no fallback
 to the solver's verdict in this API. Its work budget covers obligation
-generation and proof validation; source length and nesting have separate
-hard caps. It consumes in-process Python data, not a serialized certificate
+generation and proof validation; source length, nesting, and the number of
+branch decisions in an individual route have separate hard caps. It consumes in-process Python data, not a serialized certificate
 format. No solver-generated certificates, CLI, Rust, or policy deployment
 are included in this prototype.
 

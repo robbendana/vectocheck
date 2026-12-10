@@ -187,6 +187,10 @@ class _Solver:
                     raise Unknown("unknown field") from None
         if isinstance(e, Unary) and e.op == "not":
             return _not(_bool(self.expr(e.operand, env)))
+        if (isinstance(e, Unary) and e.op == "-" and isinstance(e.operand, Lit)
+                and type(e.operand.value) is int and 0 <= e.operand.value <= INT32_MAX):
+            self.step()  # literal operand
+            return -e.operand.value
         if isinstance(e, Binary):
             a = self.expr(e.left, env)
             if e.op in ("and", "or"):

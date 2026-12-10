@@ -78,6 +78,17 @@ fn f(x: Input) -> Result[Action, String] effects []
         report = self.verdict(s.replace("OP", "<="), "Refuted")
         self.assertEqual(report.witness[0].get("count"), 5)
 
+    def test_negative_literal_threshold(self):
+        source = """
+fn f(temperature: Int32) -> Result[Bool, String] effects []
+  ensures result != Ok(true) or temperature >= -10
+{ if temperature COMPARISON -10 { return Ok(true) } return Ok(false) }
+"""
+        self.verdict(source.replace("COMPARISON", ">="), "Verified")
+        report = self.verdict(source.replace("COMPARISON", "<"), "Refuted")
+        self.assertLess(report.witness[0], -10)
+        self.verdict(source.replace("COMPARISON -10", ">= -temperature"), "Inconclusive")
+
     def test_negative_cycle_and_fallthrough(self):
         self.verdict('''
 fn f(a: Int32, b: Int32, c: Int32) -> Result[Action, String] effects []

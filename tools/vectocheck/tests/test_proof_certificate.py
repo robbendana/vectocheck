@@ -67,6 +67,31 @@ class CertificateTests(unittest.TestCase):
         self.assertEqual(limited.verdict, "Inconclusive")
         self.assertIn("budget", limited.reason)
 
+    def test_return_type_does_not_supply_an_input(self):
+        proof = {**PROOF, EARLY: Split(("input", 0), Close("tautology"), Close("tautology"))}
+        self.assertEqual(verify_certificate(QUOTE, "quote", proof).verdict, "Rejected")
+
+    def test_long_route_is_outside_scope(self):
+        body = " ".join(f"if n < {i} {{ return Ok(true) }}" for i in range(53))
+        source = (
+            'module demo.routes version "0.1.0" '
+            'fn quote(n: Int32) -> Result[Bool, String] effects [] ensures true '
+            '{ ' + body + ' return Ok(false) }'
+        )
+        report = verify_certificate(source, "quote", {})
+        self.assertEqual((report.verdict, report.reason),
+                         ("Inconclusive", "route length outside certificate scope"))
+
+    def test_negative_temperature_threshold(self):
+        source = QUOTE.replace("fee", "temperature").replace("500", "-10")
+        report = verify_certificate(source, "quote", PROOF)
+        self.assertEqual(report.verdict, "Certified", report.reason)
+        air, problem = check_contract(source)
+        self.assertIsNone(problem)
+        for temperature, expected in ((-11, False), (-10, True), (-9, True)):
+            quote = Record.make("Quote", {"weight": 1, "temperature": temperature})
+            self.assertEqual(Interpreter(air, {}).call("quote", [quote]).args, (expected,))
+
     def test_equality_citation_chooses_direction(self):
         source = """module demo.equal version "0.1.0"
 fn quote(x: Int32, y: Int32) -> Result[Bool, String] effects []
