@@ -45,6 +45,9 @@ EXPECTED = {
     "record_quote_two_inputs": ("Verified", "witnessed", None),
     "record_quote_two_inputs_wrong": ("Refuted", "witnessed", 1),
     "record_quote_wrong": ("Refuted", "witnessed", 1),
+    "enum_match_ordered": ("Verified", "witnessed", None),
+    "enum_match_fault": ("Inconclusive", "witnessed", None),
+    "enum_match_wrong": ("Refuted", "witnessed", 2),
     "enum_input_echo": ("Verified", "witnessed", None),
     "enum_input_quote": ("Verified", "witnessed", None),
     "enum_input_quote_wrong": ("Refuted", "witnessed", 1),
@@ -97,6 +100,18 @@ BOUNDARY = {
     "record_quote_two_inputs_wrong": (
         ((Record.make("Quote", {"amount": 7, "wantsFee": True}),
           Record.make("Quote", {"amount": 9, "wantsFee": False})), ("failed_promise", 1)),
+    ),
+    "enum_match_ordered": (
+        ((Variant("Express", ()), MAX), ("ok", 50)),
+        ((Variant("Economy", ()), 7), ("ok", 8)),
+    ),
+    "enum_match_fault": (
+        ((Variant("Express", ()), MAX), ("fault", "Int32 overflow")),
+        ((Variant("Economy", ()), 7), ("ok", 8)),
+    ),
+    "enum_match_wrong": (
+        ((Variant("Express", ()), MAX), ("ok", 50)),
+        ((Variant("Economy", ()), 7), ("failed_promise", 2)),
     ),
     "enum_input_echo": (
         ((True, Variant("Express", ())), ("ok", Variant("Express", ()))),

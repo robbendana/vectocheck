@@ -1,0 +1,15 @@
+module demo.match_quote version "0.1.0"
+type Tier = Union { Standard, Express, Economy }
+fn quote(tier: Tier, amount: Int32) -> Result[Int32, String] effects []
+  requires tier == Express or amount < 2147483647
+  ensures tier != Express or result == Ok(50)
+  ensures tier == Express or result == Ok(amount + 1)
+{
+  match tier {
+    Express => { let shadowed = 1 },
+    Express => { return Ok(50) },
+    Standard => { let standard = 1 },
+    Economy => { let economy = 2 }
+  }
+  return Ok(amount + 1)
+}

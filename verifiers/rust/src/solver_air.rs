@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use crate::{
-    parse_module, solver::{solve, Bound, Outcome}, verify_air_source, Expr, LitVal, Stmt, TypeDecl, TypeDef,
+    parse_module, solver::{solve, Bound, Outcome}, verify_air_source, ArmBody, Block, Expr, LitVal, MatchExpr, Pattern, Stmt, TypeDecl, TypeDef,
     runtime::{Bindings, Engine, Value as RuntimeValue, DEFAULT_FUEL}, TypeRef,
 };
 
@@ -662,10 +662,85 @@ impl<'a> Body<'a> {
                     }
                     return if unresolved { Verdict::Inconclusive } else { Verdict::Verified };
                 }
+                Stmt::Match(m) => {
+                    return self.match_routes(adapter, m, &env, depth, stack, tail);
+                }
                 _ => return Verdict::Inconclusive,
             }
             statements = tail;
         }
+    }
+
+    // Enumerate the bounded declared domain, not the arms. This makes every
+    // reachable tag account for exactly its first matching arm.
+    fn match_routes(
+        &self, adapter: &mut Adapter, m: &'a MatchExpr, env: &Env, depth: usize,
+        mut stack: Vec<Frame<'a>>, tail: &'a [Stmt],
+    ) -> Verdict {
+        if depth >= 64 {
+            return Verdict::Inconclusive;
+        }
+        let Some(Value::Choice(ty, scrutinee)) = adapter.value(&m.scrutinee, env) else {
+            return Verdict::Inconclusive;
+        };
+        let mut choices: Vec<_> = adapter.choices.values().filter_map(|(id, ordinal)| {
+            (*id == ty).then_some(*ordinal)
+        }).collect();
+        if choices.is_empty() {
+            return Verdict::Inconclusive;
+        }
+        choices.sort_unstable();
+        stack.push((tail, env.clone()));
+        let mut unresolved = false;
+        for ordinal in choices {
+            let number = Term::literal(ordinal);
+            let (Some(lo), Some(hi)) = (number.le(scrutinee, 0), scrutinee.le(number, 0)) else {
+                return Verdict::Inconclusive;
+            };
+            match adapter.reachable(&[lo, hi]) {
+                Outcome::Contradiction => continue,
+                Outcome::Inconclusive => { unresolved = true; continue; }
+                Outcome::Feasible(_) => {}
+            }
+            let Some(block) = Self::first_match(adapter, m, ty, ordinal) else {
+                unresolved = true;
+                continue;
+            };
+            let mark = adapter.assumptions.len();
+            adapter.assumptions.extend([lo, hi]);
+            let verdict = self.walk(adapter, &block.stmts, env.clone(), stack.clone(), depth + 1);
+            adapter.assumptions.truncate(mark);
+            match verdict {
+                Verdict::Refuted { .. } => return verdict,
+                Verdict::Inconclusive => unresolved = true,
+                Verdict::Verified => {}
+            }
+        }
+        if unresolved { Verdict::Inconclusive } else { Verdict::Verified }
+    }
+
+    fn first_match(
+        adapter: &mut Adapter, m: &'a MatchExpr, ty: usize, ordinal: i64,
+    ) -> Option<&'a Block> {
+        for arm in &m.arms {
+            adapter.step()?;
+            let matches = match &arm.pattern {
+                Pattern::Wild => true,
+                Pattern::Ctor { name, args, .. } if args.is_empty() => {
+                    let (expected_type, expected_value) = *adapter.choices.get(name)?;
+                    if expected_type != ty { return None; }
+                    expected_value == ordinal
+                }
+                _ => return None,
+            };
+            if matches {
+                return match &arm.body {
+                    ArmBody::Block(block) => Some(block),
+                    ArmBody::Expr(_) => None,
+                };
+            }
+        }
+        None
     }
 
     fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Verdict {
@@ -872,6 +947,7 @@ fn quote({params}) -> Result[Int32, String] effects []
             "bool_quote_opt_in", "bool_quote_disabled", "bool_quote_wrong",
             "bool_quote_equality", "record_quote", "record_quote_wrong",
             "record_quote_two_inputs", "record_quote_two_inputs_wrong",
+            "enum_match_ordered", "enum_match_fault", "enum_match_wrong",
             "enum_input_echo", "enum_input_quote", "enum_input_quote_wrong", "enum_quote", "enum_quote_wrong", "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
@@ -891,6 +967,20 @@ fn quote({params}) -> Result[Int32, String] effects []
             // These are fixed fixture names; the only payload is scalar test data.
             println!(r#"AIR_PARITY ["{name}","{verdict}","{eligibility}",{clause},{witness}]"#);
         }
+    }
+
+    #[test]
+    fn wildcard_only_receives_remaining_declared_choices() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/enum_match_ordered.air")
+            .replace("Economy =>", "_ =>");
+        assert_eq!(check(&source, "quote", 50_000).verdict, Verdict::Verified);
+        let wrong = source.replace("_ => { let economy = 2 }", "_ => { return Ok(amount) }");
+        let Verdict::Refuted { clause, witness } = check(&wrong, "quote", 50_000).verdict else {
+            panic!("wrong wildcard fee must refute");
+        };
+        assert_eq!(witness[0], 2);
+        assert_eq!(clause, 2);
+        assert_eq!(replay(&wrong, "quote", &witness), Some(clause));
     }
 
     #[test]
