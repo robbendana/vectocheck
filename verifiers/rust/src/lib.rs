@@ -2837,9 +2837,9 @@ pub mod json;
 pub mod runtime;
 mod sha256;
 
-#[cfg(test)]
 mod solver;
 #[cfg(test)]
 mod solver_air;
-#[cfg(test)]
 mod solver_evidence;
+
+pub use solver_evidence::{CheckedInt32Return, Int32ReturnProof};

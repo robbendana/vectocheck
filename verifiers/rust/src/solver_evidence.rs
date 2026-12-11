@@ -1,4 +1,4 @@
-//! Test-only arithmetic evidence experiment. Expected obligations and bounds
+//! Experimental offline arithmetic proof checking. Expected obligations and bounds
 //! belong to the checker and cover only explicitly supported AIR paths.
 
 use std::collections::BTreeMap;
@@ -372,6 +372,7 @@ fn check_air_implication(
     check_transcript(&expected, hints, budget)
 }
 
+#[cfg(test)]
 const SIMPLE_AIR: &str = r#"
 module demo.quote version "0.1.0"
 fn quote(amount: Int32) -> Result[Int32, String] effects []
@@ -413,6 +414,7 @@ fn concrete_quote_confirms_the_changed_promise_can_fail() {
     }
 }
 
+#[cfg(test)]
 const TWO_RETURN_AIR: &str = r#"
 module demo.quote version "0.1.0"
 fn quote(amount: Int32) -> Result[Int32, String] effects []
@@ -450,7 +452,7 @@ fn detects_swapped_returns_at_positive_amount() {
     assert_eq!(runner.root_false_postcondition(), Some(1));
 }
 
-// An offline test artifact owns the exact bytes and entry name. Its contents
+// An offline proof artifact owns the exact bytes and entry name. Its contents
 // are untrusted until checked against the candidate independently. There is
 // no wire format, signature, or claim of applicability to a live policy.
 const SNAPSHOT_FORMAT: u8 = 1;
@@ -508,10 +510,54 @@ impl AirProofArtifact {
         }
         check_air_implication(&self.source, &self.entry, &self.hints, budget)
             .ok_or(SnapshotError::UnprovedImplication)?;
-        // The interpreter test consumes this same immutable snapshot rather
+        // The offline caller can consume this same immutable snapshot rather
         // than loading whatever happens to be at a candidate path later.
         Ok(CheckedAirSnapshot { source: &self.source, entry: &self.entry })
     }
+}
+
+// Bound the public API independently of the internal test harness.
+const OFFLINE_PROOF_BUDGET: usize = 1_000_000;
+
+/// An in-memory proof for the experimental offline Int32 return subset.
+///
+/// This concerns the declared ensures clauses on inputs admitted by the
+/// requires clauses. It does not prove that an admitted input exists, check
+/// intent outside the source, or authorize a policy for live use.
+pub struct Int32ReturnProof(AirProofArtifact);
+
+/// The exact bytes and entry point whose implication was checked.
+pub struct CheckedInt32Return<'a>(CheckedAirSnapshot<'a>);
+
+impl Int32ReturnProof {
+    /// Try to construct evidence for a pure, single-function AIR program.
+    ///
+    /// The supported subset uses Int32 arguments, direct comparisons, at most
+    /// one numeric branch, and direct Ok returns or two bounded arithmetic
+    /// steps per return. None means no proof was constructed; it does not
+    /// distinguish an unsupported rule from a false claim or a work limit.
+    pub fn try_prove(source: &str, entry: &str) -> Option<Self> {
+        let mut budget = OFFLINE_PROOF_BUDGET;
+        AirProofArtifact::produce(source, entry, &mut budget).map(Self)
+    }
+
+    /// Independently check the evidence against the exact candidate.
+    ///
+    /// A successful result borrows the proof's immutable source and entry,
+    /// not the caller's candidate or a filesystem path.
+    pub fn check<'a>(&'a self, source: &str, entry: &str) -> Option<CheckedInt32Return<'a>> {
+        let mut budget = OFFLINE_PROOF_BUDGET;
+        self.0.check(source, entry, &mut budget)
+            .ok().map(CheckedInt32Return)
+    }
+}
+
+impl CheckedInt32Return<'_> {
+    /// The byte-exact checked AIR source, suitable for offline interpretation.
+    pub fn source(&self) -> &str { self.0.source }
+
+    /// The entry name checked in this source.
+    pub fn entry(&self) -> &str { self.0.entry }
 }
 
 #[test]
@@ -549,6 +595,7 @@ fn source_matching_and_evidence_validation_are_separate_requirements() {
     assert_eq!(relabeled.check(&different_rule, "quote", &mut 8192), Err(SnapshotError::UnprovedImplication));
 }
 
+#[cfg(test)]
 const BOUNDED_QUOTE: &str = r#"
 module demo.quote version "0.1.0"
 fn quote(amount: Int32) -> Result[Int32, String] effects []
@@ -621,6 +668,7 @@ fn range_evidence_does_not_replace_proof_of_the_fee() {
     assert!(manifest.produce(&mut 8192).is_none());
 }
 
+#[cfg(test)]
 const EQUALITY_QUOTE: &str = r#"
 module demo.quote version "0.1.0"
 fn quote(amount: Int32) -> Result[Int32, String] effects []
