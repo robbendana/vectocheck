@@ -1,0 +1,478 @@
+"""End-to-end local tests for Track 2 proof-required gateway activation, reload, rollback, and observability."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from vectocheck import cli
+from vectocheck.gateway.config import ConfigError, load_config
+from vectocheck.gateway.core import Gateway, Session
+from vectocheck.gateway.http_transport import make_handler
+from vectocheck.gateway.policy import PolicyActivationError, load_verified_policy
+from vectocheck.policy_verifier import verify_policy_source
+from vectocheck.proof_bundle import PROOF_ENGINE_VERSION
+from vectocheck_runtime.agent_harness import HashChainedAuditLog
+
+HERE = Path(__file__).resolve().parents[1]
+REPO_ROOT = HERE.parents[1]
+ACCEPTANCE = REPO_ROOT / "tests" / "acceptance" / "v0_7"
+DEMO = HERE / "examples" / "gateway_demo"
+sys.path.insert(0, str(DEMO))
+import mock_server  # noqa: E402
+
+TOKEN = "c" * 40
+ADMIN = "a" * 40
+
+
+class FakePayClient:
+    def __init__(self):
+        self.tools = [dict(t) for t in mock_server.TOOLS["pay"]]
+        self.calls = []
+
+    def list_tools(self):
+        return self.tools
+
+    def call_tool(self, name, args):
+        self.calls.append((name, args))
+        return mock_server.call("pay", name, args)
+
+    def close(self):
+        pass
+
+
+def _make_fake_connect(clients: dict[str, FakePayClient]):
+    def _connect(spec):
+        clients.setdefault(spec.name, FakePayClient())
+        return clients[spec.name]
+    return _connect
+
+
+def _read_acc(name: str) -> str:
+    return (ACCEPTANCE / name).read_text(encoding="utf-8")
+
+
+def _prove_to(src: str, proof_path: Path) -> dict:
+    res = verify_policy_source(src, "decide")
+    assert res.verdict == "Verified" and res.activation_eligible and res.proof_bundle is not None, res
+    proof_path.write_text(json.dumps(res.proof_bundle, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return res.proof_bundle
+
+
+def _run_cli(*argv: str) -> tuple[int, str, str]:
+    out = io.StringIO()
+    err = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cli.main(list(argv))
+    return rc, out.getvalue(), err.getvalue()
+
+
+class GatewayProofActivationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.clients: dict[str, FakePayClient] = {}
+        self.connect_fn = _make_fake_connect(self.clients)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _setup_dir(self, name: str = "gw", *, proof_required: bool = True, approval: str = "queue", **extra) -> tuple[Path, Path]:
+        d = self.tmp / name
+        d.mkdir(parents=True, exist_ok=True)
+        pol_a = d / "policy_a.air"
+        pol_a.write_text(_read_acc("gateway_refund_policy_a.air"), encoding="utf-8", newline="\n")
+        proof_a = d / "policy_a.proof.json"
+        _prove_to(pol_a.read_text(encoding="utf-8"), proof_a)
+
+        cfg = {
+            "name": "refund-gateway",
+            "policy": "policy_a.air",
+            "proof_required": proof_required,
+            "proof": "policy_a.proof.json",
+            "approval": approval,
+            "state_dir": ".state",
+            "servers": {
+                "pay": {"command": ["python", "unused.py"]},
+            },
+        }
+        cfg.update(extra)
+        cfg_path = d / "vectocheck-gateway.json"
+        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8", newline="\n")
+        return d, cfg_path
+
+    def test_locked_case_3_policy_a_activation_and_human_approval_flow(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+
+        self.assertTrue(gw.policy.proof_info["proof_required"])
+        self.assertEqual(gw.policy.proof_info["proof_status"], "verified")
+        self.assertEqual(gw.policy.version, "1.0.0")
+
+        s = Session()
+        # 49,999 is allowed immediately
+        r_low = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 49999})
+        self.assertFalse(r_low.get("isError"), r_low)
+        self.assertEqual(len(self.clients["pay"].calls), 1)
+
+        # 50,000 asks for human approval; verifier never executes the action itself
+        r_high = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 50000})
+        self.assertTrue(r_high["isError"])
+        self.assertEqual(r_high["structuredContent"]["verdict"], "pending")
+        self.assertEqual(len(self.clients["pay"].calls), 1)
+        aid = r_high["structuredContent"]["approval_id"]
+
+        gw.decide_approval(aid, True, "operator")
+        r_retry = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 50000})
+        self.assertFalse(r_retry.get("isError"), r_retry)
+        self.assertEqual(len(self.clients["pay"].calls), 2)
+
+        events = gw.audit_log.events()
+        self.assertEqual(events[0]["event"], "GatewayStarted")
+        self.assertTrue(events[0]["proof_required"])
+        self.assertEqual(events[0]["proof_status"], "verified")
+        self.assertEqual(events[0]["policy_version"], "1.0.0")
+        res = HashChainedAuditLog.verify_and_load_jsonl(gw.cfg.state_dir / "audit.jsonl")
+        self.assertTrue(hasattr(res, "value"), res)
+
+    def test_locked_case_4_and_5_stale_reload_declined_then_fresh_proof_activates(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+        s = Session()
+
+        # Hold a pending approval at 50,000 before reload tests
+        held = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 50000})
+        aid = held["structuredContent"]["approval_id"]
+
+        # Candidate B with Policy A's stale proof must fail reload and leave Policy A active
+        pol_b = d / "policy_b.air"
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8", newline="\n")
+        stale_res = gw.reload_policy(pol_b, d / "policy_a.proof.json", actor="op-1")
+        self.assertFalse(stale_res.ok)
+        self.assertEqual(stale_res.reason_code, "SOURCE_MISMATCH")
+        self.assertEqual(gw.policy.version, "1.0.0")
+        self.assertEqual(stale_res.active_policy_version, "1.0.0")
+
+        # 40,000 still gets Policy A's Allow outcome; pending approval for 50,000 still intact
+        r_40k = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 40000})
+        self.assertFalse(r_40k.get("isError"), r_40k)
+        self.assertEqual(len(self.clients["pay"].calls), 1)
+        self.assertEqual(gw.approvals.all()[0]["id"], aid)
+
+        # Cold start with Policy B + A's proof (no prior active policy) must activate nothing
+        cold_dir = self.tmp / "cold_stale"
+        cold_dir.mkdir()
+        (cold_dir / "policy.air").write_text(pol_b.read_text(encoding="utf-8"), encoding="utf-8")
+        (cold_dir / "proof.json").write_text((d / "policy_a.proof.json").read_text(encoding="utf-8"), encoding="utf-8")
+        cold_cfg = cold_dir / "vectocheck-gateway.json"
+        cold_cfg.write_text(json.dumps({
+            "name": "cold-stale",
+            "policy": "policy.air",
+            "proof_required": True,
+            "proof": "proof.json",
+            "state_dir": ".state",
+            "servers": {"pay": {"command": ["python", "unused.py"]}},
+        }), encoding="utf-8")
+        with self.assertRaises(PolicyActivationError) as cm:
+            Gateway(load_config(cold_cfg), connect_fn=self.connect_fn)
+        self.assertEqual(cm.exception.reason_code, "SOURCE_MISMATCH")
+        cold_events = HashChainedAuditLog.verify_and_load_jsonl(cold_dir / ".state" / "audit.jsonl").value
+        self.assertEqual(cold_events[0]["event"], "PolicyActivationRejected")
+        self.assertEqual(cold_events[0]["reason_code"], "SOURCE_MISMATCH")
+
+        # Locked Case 5: fresh proof for Candidate B activates v2.0.0; 40,000 now asks
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+        ok_res = gw.reload_policy(pol_b, proof_b, actor="op-1")
+        self.assertTrue(ok_res.ok, ok_res)
+        self.assertEqual(ok_res.reason_code, "POLICY_ACTIVATED")
+        self.assertEqual(ok_res.previous_policy_version, "1.0.0")
+        self.assertEqual(ok_res.active_policy_version, "2.0.0")
+        self.assertNotEqual(ok_res.previous_policy_sha256, ok_res.active_policy_sha256)
+
+        # 29,999 still allowed; 40,000 now asks for human approval
+        self.assertFalse(gw.call_tool(s, "pay__refund_payment", {"amount_cents": 29999}).get("isError"))
+        r_40k_b = gw.call_tool(s, "pay__refund_payment", {"amount_cents": 40000})
+        self.assertTrue(r_40k_b["isError"])
+        self.assertEqual(r_40k_b["structuredContent"]["verdict"], "pending")
+        aid_b = r_40k_b["structuredContent"]["approval_id"]
+        gw.decide_approval(aid_b, True, "operator")
+        self.assertFalse(gw.call_tool(s, "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
+        # Audit log records PolicyReloadRejected and PolicyReloaded cleanly
+        events = HashChainedAuditLog.verify_and_load_jsonl(gw.cfg.state_dir / "audit.jsonl").value
+        names = [e["event"] for e in events]
+        self.assertIn("PolicyReloadRejected", names)
+        self.assertIn("PolicyReloaded", names)
+        reloaded = next(e for e in events if e["event"] == "PolicyReloaded")
+        self.assertEqual(reloaded["previous_policy_version"], "1.0.0")
+        self.assertEqual(reloaded["policy_version"], "2.0.0")
+
+    def test_immutable_snapshot_and_restart_failure_modes(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+
+        # Editing the file on disk AFTER startup does NOT mutate the active runtime policy
+        (d / "policy_a.air").write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        r_40k = gw.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+        self.assertFalse(r_40k.get("isError"), r_40k)
+
+        # Restarting with the modified disk file + old proof refuses to start
+        with self.assertRaises(PolicyActivationError) as cm:
+            Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(cm.exception.reason_code, "SOURCE_MISMATCH")
+
+    def test_refuses_missing_malformed_vacuous_unsupported_refuted_and_version_mismatch(self):
+        d = self.tmp / "bad_cases"
+        d.mkdir()
+        pol_a_src = _read_acc("gateway_refund_policy_a.air")
+        pol_a = d / "pol.air"
+        pol_a.write_text(pol_a_src, encoding="utf-8")
+        proof_a = d / "pol.proof.json"
+        _prove_to(pol_a_src, proof_a)
+
+        # 1. Missing proof path in config
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(pol_a, proof_required=True, proof_path=None)
+        self.assertEqual(cm.exception.reason_code, "PROOF_MISSING")
+
+        # 2. Missing proof file on disk
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(pol_a, proof_required=True, proof_path=d / "missing.json")
+        self.assertEqual(cm.exception.reason_code, "PROOF_MISSING")
+
+        # 3. Malformed JSON proof
+        mal = d / "malformed.json"
+        mal.write_text("{not valid json", encoding="utf-8")
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(pol_a, proof_required=True, proof_path=mal)
+        self.assertEqual(cm.exception.reason_code, "PROOF_MALFORMED")
+
+        # 4. Version mismatch
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(pol_a, proof_required=True, proof_path=proof_a, expected_engine_version="0.8.0")
+        self.assertEqual(cm.exception.reason_code, "VERSION_MISMATCH")
+
+        # 5. Vacuous gateway policy (proved_empty) must be rejected by proof-required activation
+        vac_pol = d / "vac.air"
+        vac_src = """module demo.vac_gw version "1.0.0"
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
+  requires call.calls_so_far > 10
+  requires call.calls_so_far < 5
+  ensures result == Ok(Allow)
+{ return Ok(Block("never")) }
+"""
+        vac_pol.write_text(vac_src, encoding="utf-8")
+        vac_res = verify_policy_source(vac_src, "decide")
+        self.assertEqual(vac_res.verdict, "Verified")
+        self.assertFalse(vac_res.activation_eligible)
+        vac_proof = d / "vac.proof.json"
+        vac_proof.write_text(json.dumps(vac_res.proof_bundle), encoding="utf-8")
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(vac_pol, proof_required=True, proof_path=vac_proof)
+        self.assertEqual(cm.exception.reason_code, "VACUOUS_POLICY")
+
+        # 6. Refuted frontier policy has no proof and cannot activate
+        frontier = REPO_ROOT / "benchmark" / "tasks" / "gateway-mail-and-payments" / "frontier_policy_ensures_broken.air"
+        self.assertEqual(verify_policy_source(frontier.read_text(encoding="utf-8"), "decide").verdict, "Refuted")
+        with self.assertRaises(PolicyActivationError) as cm:
+            load_verified_policy(frontier, proof_required=True, proof_path=proof_a)
+        self.assertEqual(cm.exception.reason_code, "SOURCE_MISMATCH")
+
+    def test_concurrent_calls_during_reload_and_operator_rollback(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+        gw.list_tools()
+
+        pol_b = d / "policy_b.air"
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+
+        errors: list[Exception] = []
+        outcomes: list[tuple[str, bool]] = []
+        stop = threading.Event()
+
+        def worker():
+            while not stop.is_set():
+                try:
+                    res = gw.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+                    is_err = bool(res.get("isError"))
+                    verdict = (res.get("structuredContent") or {}).get("verdict", "allow" if not is_err else "err")
+                    outcomes.append((verdict, is_err))
+                except Exception as exc:  # pragma: no cover
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+
+        # Interleave a failed reload (stale proof) and valid reload A -> B -> rollback A
+        bad = gw.reload_policy(pol_b, d / "policy_a.proof.json", actor="op")
+        self.assertFalse(bad.ok)
+        ok_b = gw.reload_policy(pol_b, proof_b, actor="op")
+        self.assertTrue(ok_b.ok)
+
+        # Operator rollback back to A
+        rb = gw.reload_policy(d / "policy_a.air", d / "policy_a.proof.json", actor="op-rollback")
+        self.assertTrue(rb.ok)
+        self.assertEqual(gw.policy.version, "1.0.0")
+
+        stop.set()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+        self.assertTrue(outcomes)
+        for verdict, _ in outcomes:
+            self.assertIn(verdict, ("allow", "pending"))
+
+        # Simulate audit failure on reload (fail closed, keeps active policy unchanged)
+        ok_b2 = gw.reload_policy(pol_b, proof_b, actor="op")
+        self.assertTrue(ok_b2.ok)
+        orig_audit = gw.audit
+        gw.audit = lambda ev: False
+        fail_audit = gw.reload_policy(d / "policy_a.air", d / "policy_a.proof.json", actor="op")
+        self.assertFalse(fail_audit.ok)
+        self.assertEqual(fail_audit.reason_code, "AUDIT_WRITE_FAILED")
+        self.assertEqual(gw.policy.version, "2.0.0")
+        gw.audit = orig_audit
+
+        # Operator rollback back to A restores 40,000 -> allow
+        rb2 = gw.reload_policy(d / "policy_a.air", d / "policy_a.proof.json", actor="op-rollback")
+        self.assertTrue(rb2.ok)
+        self.assertFalse(gw.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
+    def test_http_admin_reload_healthz_and_auth_guards(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+        pol_b = d / "policy_b.air"
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+
+        handler = make_handler(gw, [TOKEN.encode()], [ADMIN.encode()], True, [])
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def req(method, path, body=None, token=ADMIN):
+            hdrs = {"Content-Type": "application/json"}
+            if token:
+                hdrs["Authorization"] = f"Bearer {token}"
+            data = json.dumps(body).encode() if body is not None else None
+            r = urllib.request.Request(base + path, data=data, headers=hdrs, method=method)
+            try:
+                with urllib.request.urlopen(r, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read())
+
+        st, hz = req("GET", "/healthz", token=None)
+        self.assertEqual(st, 200)
+        self.assertEqual(hz["policy_version"], "1.0.0")
+        self.assertTrue(hz["proof_required"])
+        self.assertEqual(hz["proof_status"], "verified")
+
+        # Client token cannot reload admin endpoint
+        st, _ = req("POST", "/admin/reload", {}, token=TOKEN)
+        self.assertEqual(st, 401)
+
+        # Path traversal rejected with 400
+        st, _ = req("POST", "/admin/reload", {"policy": "../escape.air"}, token=ADMIN)
+        self.assertEqual(st, 400)
+
+        # Stale proof reload fails with 409 and keeps Policy A active
+        st, body = req("POST", "/admin/reload", {"policy": "policy_b.air", "proof": "policy_a.proof.json"}, token=ADMIN)
+        self.assertEqual(st, 409)
+        self.assertEqual(body["reason_code"], "SOURCE_MISMATCH")
+        self.assertEqual(req("GET", "/healthz", token=None)[1]["policy_version"], "1.0.0")
+
+        # Fresh proof reload succeeds with 200 and updates /healthz
+        st, body = req("POST", "/admin/reload", {"policy": "policy_b.air", "proof": "policy_b.proof.json"}, token=ADMIN)
+        self.assertEqual(st, 200)
+        self.assertEqual(body["active_policy_version"], "2.0.0")
+        self.assertEqual(req("GET", "/healthz", token=None)[1]["policy_version"], "2.0.0")
+
+    def test_zero_solving_on_ordinary_calls_and_backward_compat_mode(self):
+        d, cfg_path = self._setup_dir()
+        gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+        gw.list_tools()
+
+        with mock.patch("vectocheck.policy_verifier.verify_policy_source", side_effect=AssertionError("must not solve")), \
+             mock.patch("vectocheck.proof_bundle.verify_proof_bundle", side_effect=AssertionError("must not verify")):
+            sess = Session()
+            for i in range(100):
+                res = gw.call_tool(sess, "pay__get_balance", {"i": i})
+                self.assertFalse(res.get("isError"))
+
+        # proof_required=False continues to work without a proof file (existing demo compatibility)
+        d2, cfg_off = self._setup_dir("compat", proof_required=False, proof=None)
+        gw_off = Gateway(load_config(cfg_off), connect_fn=self.connect_fn)
+        self.addCleanup(gw_off.close)
+        self.assertFalse(gw_off.policy.proof_info["proof_required"])
+        self.assertEqual(gw_off.policy.proof_info["proof_status"], "not_required")
+        self.assertFalse(gw_off.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
+    def test_gateway_cli_prove_and_check_and_config_validation(self):
+        d = self.tmp / "cli_gw"
+        d.mkdir()
+        (d / "policy.air").write_text(_read_acc("gateway_refund_policy_a.air"), encoding="utf-8")
+        cfg_path = d / "vectocheck-gateway.json"
+        cfg_path.write_text(json.dumps({
+            "name": "cli-gw",
+            "policy": "policy.air",
+            "proof_required": True,
+            "proof": "policy.proof.json",
+            "servers": {"pay": {"command": ["python", "unused.py"]}},
+        }), encoding="utf-8")
+
+        # Check fails before proof is generated
+        rc_fail, _, err_fail = _run_cli("gateway", "check", str(cfg_path))
+        self.assertEqual(rc_fail, 2)
+        self.assertIn("not found", err_fail)
+
+        # gateway prove writes proof bundle
+        rc_p, out_p, err_p = _run_cli("gateway", "prove", str(cfg_path), "--json")
+        self.assertEqual(rc_p, 0, err_p)
+        pdata = json.loads(out_p)
+        self.assertTrue(pdata["ok"])
+        self.assertTrue((d / "policy.proof.json").is_file())
+
+        # Now gateway check passes
+        rc_ok, out_ok, _ = _run_cli("gateway", "check", str(cfg_path))
+        self.assertEqual(rc_ok, 0)
+        self.assertIn("proof verified:", out_ok)
+
+        # Invalid proof_required / proof_entry values fail config validation
+        for bad in ({"proof_required": "yes"}, {"proof_entry": "other"}, {"proof": 123}):
+            bad_cfg = d / f"bad_{next(iter(bad))}.json"
+            bad_cfg.write_text(json.dumps({
+                "policy": "policy.air",
+                "servers": {"pay": {"command": ["python", "unused.py"]}},
+                **bad,
+            }), encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(bad_cfg)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
+from ..proof_bundle import PROOF_ENGINE_VERSION
+
 SERVER_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}\Z")
 VAR_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 APPROVAL_MODES = ("auto", "elicit", "queue", "deny")
@@ -79,6 +81,10 @@ class GatewayConfig:
     state_dir: Path
     servers: dict[str, ServerSpec]
     allowed_origins: list[str]
+    proof_required: bool = False
+    proof_path: Path | None = None
+    proof_engine_version: str = PROOF_ENGINE_VERSION
+    proof_entry: str = "decide"
 
 
 def _strmap(v: Any, what: str) -> dict[str, str]:
@@ -100,7 +106,7 @@ def load_config(path: Path | str, env: dict[str, str] | None = None, resolve_env
     if not isinstance(raw, dict):
         raise ConfigError("the gateway config must be a JSON object")
     known = {"name", "policy", "policy_sha256", "examples", "approval", "approval_ttl_seconds", "state_dir",
-             "servers", "allowed_origins", "$comment"}
+             "servers", "allowed_origins", "proof_required", "proof", "proof_engine_version", "proof_entry", "$comment"}
     unknown = set(raw) - known
     if unknown:
         raise ConfigError(f"unknown config keys: {sorted(unknown)}")
@@ -180,10 +186,26 @@ def load_config(path: Path | str, env: dict[str, str] | None = None, resolve_env
     state = raw.get("state_dir", ".vectocheck-gateway")
     if not isinstance(state, str):
         raise ConfigError("`state_dir` must be a path")
+    proof_required = raw.get("proof_required", False)
+    if type(proof_required) is not bool:
+        raise ConfigError("`proof_required` must be a boolean")
+    proof_raw = raw.get("proof")
+    if proof_raw is not None and (not isinstance(proof_raw, str) or not proof_raw.strip()):
+        raise ConfigError("`proof` must be a non-empty path to a proof bundle JSON file")
+    proof_engine_version = raw.get("proof_engine_version", PROOF_ENGINE_VERSION)
+    if not isinstance(proof_engine_version, str) or not proof_engine_version.strip():
+        raise ConfigError("`proof_engine_version` must be a non-empty string")
+    proof_entry = raw.get("proof_entry", "decide")
+    if proof_entry != "decide":
+        raise ConfigError("`proof_entry` must be 'decide'")
     state_env = (env if env is not None else os.environ).get("VECTOCHECK_GATEWAY_STATE")
     return GatewayConfig(
         path=p, name=str(raw.get("name") or p.stem), policy_path=(base / raw["policy"]).resolve(),
         policy_sha256=sha, examples_path=(base / examples).resolve() if examples else None,
         approval=approval, approval_ttl=ttl,
         state_dir=Path(state_env).resolve() if state_env else (base / state).resolve(),
-        servers=servers, allowed_origins=list(origins))
+        servers=servers, allowed_origins=list(origins),
+        proof_required=proof_required,
+        proof_path=(base / proof_raw).resolve() if proof_raw else None,
+        proof_engine_version=proof_engine_version,
+        proof_entry=proof_entry)

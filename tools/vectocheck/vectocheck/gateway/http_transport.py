@@ -26,9 +26,11 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -385,7 +387,16 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                 return
             p = self._path()
             if p == "/healthz":
-                return self._send(200, {"ok": True, "gateway": gw.cfg.name, "policy_sha256": gw.policy.sha256})
+                with gw._lock:
+                    pol = gw.policy
+                return self._send(200, {
+                    "ok": True,
+                    "gateway": gw.cfg.name,
+                    "policy_sha256": pol.sha256,
+                    "policy_version": pol.version,
+                    "proof_required": gw.cfg.proof_required,
+                    "proof_status": pol.proof_info.get("proof_status"),
+                })
             if p == base_path:
                 return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE, OPTIONS"})
             if p == admin_base and admin_tokens:
@@ -411,6 +422,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             if not self._guard():
                 return
             p = self._path()
+            if p == admin_base + "/reload":
+                return self._post_reload()
             if p.startswith(admin_base + "/approvals/"):
                 return self._post_approval(p[len(admin_base + "/approvals/"):])
             if p != base_path:
@@ -450,6 +463,45 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             if not out:
                 return self._send(202, None, headers)
             self._send(200, out if isinstance(msg, list) else out[0], headers)
+
+        def _post_reload(self):
+            by = self._admin()
+            if by is None:
+                return
+            body = self._body()
+            if body is ...:
+                return
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "reload body must be a JSON object"})
+            unknown = set(body) - {"policy", "proof", "policy_sha256"}
+            if unknown:
+                return self._send(400, {"error": f"unknown reload keys: {sorted(unknown)}"})
+            base_dir = gw.cfg.path.parent.resolve()
+
+            def resolve_local(raw: Any, field: str) -> Path | None | object:
+                if raw is None:
+                    return None
+                if not isinstance(raw, str) or not raw.strip() or Path(raw).is_absolute():
+                    return ...
+                cand = (base_dir / raw).resolve()
+                if cand != base_dir and base_dir not in cand.parents:
+                    return ...
+                return cand
+
+            pol_path = resolve_local(body.get("policy"), "policy")
+            proof_path = resolve_local(body.get("proof"), "proof")
+            if pol_path is ... or proof_path is ...:
+                return self._send(400, {"error": "policy and proof paths must stay inside the gateway config directory"})
+            sha = body.get("policy_sha256")
+            if sha is not None and (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha)):
+                return self._send(400, {"error": "policy_sha256 must be 64 lowercase hex characters"})
+            res = gw.reload_policy(
+                policy_path=pol_path,
+                proof_path=proof_path,
+                policy_sha256=sha,
+                actor=by,
+            )
+            self._send(200 if res.ok else 409, res.as_dict())
 
         def _post_approval(self, aid: str):
             by = self._admin()

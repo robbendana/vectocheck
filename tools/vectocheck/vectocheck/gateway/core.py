@@ -27,7 +27,13 @@ from vectocheck_runtime.agent_harness import Err as RtErr  # noqa: E402
 from vectocheck_runtime.agent_harness import HashChainedAuditLog  # noqa: E402
 from .config import SEP, GatewayConfig
 from .downstream import DownstreamError, connect
-from .policy import Decision, Policy, PolicyError, call_fingerprint, load_policy
+from .policy import (
+    Decision,
+    Policy,
+    PolicyError,
+    call_fingerprint,
+    load_verified_policy,
+)
 
 TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\Z")
 PINS_FILE = "vectocheck-gateway.pins.json"
@@ -206,29 +212,89 @@ class ApprovalStore:
 AskHuman = Callable[[str, dict], "bool | None"]
 
 
+@dataclass(frozen=True)
+class ReloadResult:
+    ok: bool
+    reason_code: str
+    reason: str
+    active_policy: str
+    active_policy_version: str
+    active_policy_sha256: str
+    previous_policy_version: str
+    previous_policy_sha256: str
+    proof_required: bool
+    proof_status: str
+    proof_scope: str | None = None
+    proof_engine_version: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "reason_code": self.reason_code,
+            "reason": self.reason,
+            "active_policy": self.active_policy,
+            "active_policy_version": self.active_policy_version,
+            "active_policy_sha256": self.active_policy_sha256,
+            "previous_policy_version": self.previous_policy_version,
+            "previous_policy_sha256": self.previous_policy_sha256,
+            "proof_required": self.proof_required,
+            "proof_status": self.proof_status,
+            "proof_scope": self.proof_scope,
+            "proof_engine_version": self.proof_engine_version,
+        }
+
+
 class Gateway:
     def __init__(self, cfg: GatewayConfig, connect_fn: Callable = connect, audit_key: bytes | None = None):
         self.cfg = cfg
-        self.policy: Policy = load_policy(cfg.policy_path)
-        if cfg.policy_sha256 and cfg.policy_sha256 != self.policy.sha256:
-            raise PolicyError(f"{cfg.policy_path.name} changed: its SHA-256 is {self.policy.sha256}, but the config "
-                              f"pins {cfg.policy_sha256}. Review the change, then update policy_sha256.")
+        self._lock = threading.RLock()
+        self._reload_lock = threading.Lock()
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         if audit_key is None:
             key_hex = os.environ.get(AUDIT_KEY_ENV, "").strip()
             audit_key = bytes.fromhex(key_hex) if key_hex else None
         self.audit_log = HashChainedAuditLog(cfg.state_dir / "audit.jsonl", hmac_key=audit_key)
+        try:
+            self.policy: Policy = load_verified_policy(
+                cfg.policy_path,
+                proof_required=cfg.proof_required,
+                proof_path=cfg.proof_path,
+                expected_engine_version=cfg.proof_engine_version,
+                entry=cfg.proof_entry,
+                policy_sha256=cfg.policy_sha256,
+            )
+        except PolicyError as exc:
+            rcode = getattr(exc, "reason_code", "POLICY_INVALID")
+            self.audit({
+                "event": "PolicyActivationRejected",
+                "gateway": cfg.name,
+                "policy_file": cfg.policy_path.name,
+                "proof_required": cfg.proof_required,
+                "reason_code": rcode,
+                "reason": _clip(str(exc)),
+            })
+            raise
         self.approvals = ApprovalStore(cfg.state_dir, cfg.approval_ttl)
         self._connect = connect_fn
         self._clients: dict[str, Any] = {}
-        self._lock = threading.RLock()
         self._catalog: dict[str, tuple[str, str, dict]] = {}
         self._last_scan: float = 0.0
         self.pins = self._load_pins()
-        if not self.audit({"event": "GatewayStarted", "gateway": cfg.name, "policy": self.policy.module_name,
-                           "policy_version": self.policy.version, "policy_sha256": self.policy.sha256,
-                           "servers": sorted(cfg.servers), "approval": cfg.approval,
-                           "pinned": self.pins is not None}):
+        if not self.audit({
+            "event": "GatewayStarted",
+            "gateway": cfg.name,
+            "policy": self.policy.module_name,
+            "policy_version": self.policy.version,
+            "policy_sha256": self.policy.sha256,
+            "proof_required": cfg.proof_required,
+            "proof_status": self.policy.proof_info.get("proof_status"),
+            "proof_scope": self.policy.proof_info.get("proof_scope"),
+            "proof_engine_version": self.policy.proof_info.get("proof_engine_version"),
+            "obligation_count": self.policy.proof_info.get("obligation_count", 0),
+            "servers": sorted(cfg.servers),
+            "approval": cfg.approval,
+            "pinned": self.pins is not None,
+        }):
             raise RuntimeError("could not write the audit log; refusing to start")
 
     # -- audit
@@ -358,16 +424,18 @@ class Gateway:
             return text_result(f"Blocked: {name[:80]!r} is not a tool this gateway exposes.")
         with self._lock:
             server, tool, _ = self._catalog[name]
+            active_policy = self.policy
         key = f"{server}{SEP}{tool}"
         fp = call_fingerprint(server, tool, args)
         if not isinstance(args, dict):
             decision = Decision("block", "BadArguments: tool arguments must be a JSON object")
         else:
-            decision = self.policy.decide(server, tool, args, session.counts.get(key, 0))
+            decision = active_policy.decide(server, tool, args, session.counts.get(key, 0))
         if not self.audit({"event": "Decision", "session": session.id, "server": server, "tool": tool,
                            "fingerprint": fp, "args": _clip(args), "calls_so_far": session.counts.get(key, 0),
                            "verdict": decision.verdict, "reason": _clip(decision.reason),
-                           "policy_sha256": self.policy.sha256}):
+                           "policy_sha256": active_policy.sha256,
+                           "policy_version": active_policy.version}):
             return text_result("Blocked: the audit log could not be written, so nothing was forwarded.")
         if decision.verdict == "block":
             return text_result(f"Blocked by the VectoCheck policy: {decision.reason}",
@@ -449,7 +517,109 @@ class Gateway:
             return text_result("The call ran, but the audit log could not be written; treat this session as failed.")
         return res
 
-    # -- admin
+    # -- admin & policy reload
+    def reload_policy(
+        self,
+        policy_path: Path | str | None = None,
+        proof_path: Path | str | None = None,
+        *,
+        policy_sha256: str | None = None,
+        expected_engine_version: str | None = None,
+        actor: str = "operator",
+    ) -> ReloadResult:
+        """Atomically validate and swap the active policy, keeping the previous approved policy on any failure."""
+        with self._reload_lock:
+            with self._lock:
+                prev = self.policy
+            target_policy = Path(policy_path) if policy_path is not None else self.cfg.policy_path
+            target_proof = Path(proof_path) if proof_path is not None else self.cfg.proof_path
+            target_engine = expected_engine_version or self.cfg.proof_engine_version
+            try:
+                new_pol = load_verified_policy(
+                    target_policy,
+                    proof_required=self.cfg.proof_required,
+                    proof_path=target_proof,
+                    expected_engine_version=target_engine,
+                    entry=self.cfg.proof_entry,
+                    policy_sha256=policy_sha256,
+                )
+            except PolicyError as exc:
+                rcode = getattr(exc, "reason_code", "POLICY_INVALID")
+                self.audit({
+                    "event": "PolicyReloadRejected",
+                    "gateway": self.cfg.name,
+                    "actor": actor,
+                    "previous_policy": prev.module_name,
+                    "previous_policy_version": prev.version,
+                    "previous_policy_sha256": prev.sha256,
+                    "candidate_file": target_policy.name,
+                    "proof_required": self.cfg.proof_required,
+                    "reason_code": rcode,
+                    "reason": _clip(str(exc)),
+                })
+                return ReloadResult(
+                    ok=False,
+                    reason_code=rcode,
+                    reason=str(exc),
+                    active_policy=prev.module_name,
+                    active_policy_version=prev.version,
+                    active_policy_sha256=prev.sha256,
+                    previous_policy_version=prev.version,
+                    previous_policy_sha256=prev.sha256,
+                    proof_required=self.cfg.proof_required,
+                    proof_status=str(prev.proof_info.get("proof_status") or ""),
+                    proof_scope=prev.proof_info.get("proof_scope"),
+                    proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                )
+
+            if not self.audit({
+                "event": "PolicyReloaded",
+                "gateway": self.cfg.name,
+                "actor": actor,
+                "previous_policy": prev.module_name,
+                "previous_policy_version": prev.version,
+                "previous_policy_sha256": prev.sha256,
+                "policy": new_pol.module_name,
+                "policy_version": new_pol.version,
+                "policy_sha256": new_pol.sha256,
+                "proof_required": self.cfg.proof_required,
+                "proof_status": new_pol.proof_info.get("proof_status"),
+                "proof_scope": new_pol.proof_info.get("proof_scope"),
+                "proof_engine_version": new_pol.proof_info.get("proof_engine_version"),
+                "obligation_count": new_pol.proof_info.get("obligation_count", 0),
+            }):
+                return ReloadResult(
+                    ok=False,
+                    reason_code="AUDIT_WRITE_FAILED",
+                    reason="could not write PolicyReloaded audit record; active policy unchanged",
+                    active_policy=prev.module_name,
+                    active_policy_version=prev.version,
+                    active_policy_sha256=prev.sha256,
+                    previous_policy_version=prev.version,
+                    previous_policy_sha256=prev.sha256,
+                    proof_required=self.cfg.proof_required,
+                    proof_status=str(prev.proof_info.get("proof_status") or ""),
+                    proof_scope=prev.proof_info.get("proof_scope"),
+                    proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                )
+
+            with self._lock:
+                self.policy = new_pol
+            return ReloadResult(
+                ok=True,
+                reason_code="POLICY_ACTIVATED",
+                reason=f"activated {new_pol.module_name} v{new_pol.version}",
+                active_policy=new_pol.module_name,
+                active_policy_version=new_pol.version,
+                active_policy_sha256=new_pol.sha256,
+                previous_policy_version=prev.version,
+                previous_policy_sha256=prev.sha256,
+                proof_required=self.cfg.proof_required,
+                proof_status=str(new_pol.proof_info.get("proof_status") or ""),
+                proof_scope=new_pol.proof_info.get("proof_scope"),
+                proof_engine_version=new_pol.proof_info.get("proof_engine_version"),
+            )
+
     def decide_approval(self, aid: str, approve: bool, by: str) -> dict:
         v = self.approvals.decide(aid, approve, by)
         if not self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
