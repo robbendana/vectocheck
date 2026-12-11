@@ -126,7 +126,7 @@ Measured on `Windows-11-10.0.26300-SP0`, `AMD64`, `12` CPUs, Python `3.12.10` (`
 
 | Metric | Recorded Scope | Observed Result | Source |
 | :--- | :--- | :--- | :--- |
-| Full benchmark suite (`benchmark/README.md`) | 11 tasks, 547 total checks (no third-party solvers, native/wasm/ctypes engines) | **`547 / 547` passing baseline on `v0.7.0`** (solves `frontier_policy_ensures_broken.air` while keeping `proof_required=False` default opt-in) | [benchmark/README.md](../benchmark/README.md) |
+| Full benchmark suite (`benchmark/README.md`) | 11 tasks, 548 total checks (no third-party solvers, native/wasm/ctypes engines) | **`547 / 548` passing baseline on `v0.7.0`** (solves `frontier_policy_ensures_broken.air` while opening `1` `v0.8.0` nonlinear gateway frontier check) | [benchmark/README.md](../benchmark/README.md) |
 | Python <-> Rust verifier parity (`ci/check_solver_parity.py`) | Slice-1 50 arithmetic/enum/record cases + 65 interpreter boundaries + v0.7 60-case Track 1 parity | `50 / 50` Slice-1 agree + `65 / 65` boundaries match + `60 / 60` (`50` parity + `10` acceptance) Python/Rust/Replay agree | `python ci/check_solver_parity.py` |
 | Direct Z3 / external SMT comparison | Not claimed | Deliberately zero external solvers (`ci/check_zero_deps.py`) | [ci/check_zero_deps.py](../ci/check_zero_deps.py) |
 

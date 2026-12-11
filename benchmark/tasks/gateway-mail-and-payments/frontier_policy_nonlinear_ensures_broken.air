@@ -1,0 +1,32 @@
+module bench.frontier.policy_nonlinear_ensures_broken version "0.1.0"
+
+// FRONTIER (v0.8.0: nonlinear gateway policy ensures falsification). The contract promises
+// that orders where qty * unit_cents >= 10000 never return Ok(Allow), yet an unguarded Allow
+// branch allows qty * unit_cents >= 10000. Both static typing and v0.7.0 linear checking
+// return Inconclusive (UNSUPPORTED_CONSTRUCT), leaving this open for nonlinear/SMT checking.
+type GatewayCall = Record { server: String, tool: String, args: Map[String, String], calls_so_far: Int32 }
+type Verdict = Union { Allow, Block(String), Ask(String) }
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+  ensures match parse_int(get_or(call.args, "qty", "0")) {
+    Ok(qty) => match parse_int(get_or(call.args, "unit_cents", "0")) {
+      Ok(unit_cents) => qty < 1 or unit_cents < 1 or qty > 1000 or unit_cents > 10000 or qty * unit_cents < 10000 or result != Ok(Allow),
+      Err(_) => result != Ok(Allow)
+    },
+    Err(_) => result != Ok(Allow)
+  }
+{
+  let qty = match parse_int(get_or(call.args, "qty", "0")) {
+    Ok(v) => v,
+    Err(_) => 0
+  }
+  let unit_cents = match parse_int(get_or(call.args, "unit_cents", "0")) {
+    Ok(v) => v,
+    Err(_) => 0
+  }
+  if qty >= 1 and qty <= 1000 and unit_cents >= 1 and unit_cents <= 10000 and qty * unit_cents >= 10000 {
+    return Ok(Allow)
+  }
+  return Ok(Block("only bounded order charges permitted"))
+}

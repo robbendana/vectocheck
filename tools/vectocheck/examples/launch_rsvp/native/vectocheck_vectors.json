@@ -1,6 +1,6 @@
 {
   "format": "vectocheck-testvectors/1",
-  "generated_by": "vectocheck 0.6.0",
+  "generated_by": "vectocheck 0.7.0",
   "project": "launch-rsvp",
   "description": "RSVPs for the launch party: 50 spots including guests, then a waitlist; one sign-up per email.",
   "source": {

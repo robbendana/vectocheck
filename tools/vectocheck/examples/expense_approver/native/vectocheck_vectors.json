@@ -1,6 +1,6 @@
 {
   "format": "vectocheck-testvectors/1",
-  "generated_by": "vectocheck 0.6.0",
+  "generated_by": "vectocheck 0.7.0",
   "project": "expense-approver",
   "description": "Records team expenses; anything over $500 needs a person's approval first.",
   "source": {

@@ -16,7 +16,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-10B981.svg)](ci/check_zero_deps.py)
 [![Hosted MCP: Live](https://img.shields.io/badge/Hosted%20MCP-Live-0f766e.svg)](https://vectocheck.vercel.app)
-[![Benchmark: 547/547](https://img.shields.io/badge/Benchmark-547%2F547-10B981.svg)](benchmark/README.md)
+[![Benchmark: 547/548](https://img.shields.io/badge/Benchmark-547%2F548-10B981.svg)](benchmark/README.md)
 
 [In Plain English](#in-plain-english) · [Two Modes](#two-ways-to-use-vectocheck) · [A-to-Z Workflows](#how-both-tracks-work-from-a-to-z) · [Case Studies](#case-studies-and-real-proof) · [10 Real-World Use Cases](#who-can-use-vectocheck-10-real-world-sectors-and-use-cases) · [Point MCP at Your Code](#how-to-point-any-ai-harness-at-your-code-and-what-you-get) · [When to Use It](#when-to-use-it-vs-when-to-skip-it) · [Live Gateway Setup](#track-2-guard-live-agent-calls-with-the-mcp-gateway) · [Architecture](#under-the-hood)
 
@@ -305,7 +305,7 @@ The contract is the program: `specs/contracts/agent_harness.air` is verified fir
 | `inspector/dashboard/` | `vectocheck_dashboard` loopback trace inspector (per-write approval UI showing exact `title`, `body`, and SHA-256 before writes execute) |
 | `tools/vectocheck/` | `vectocheck` CLI, scanner, mutator, test exporter, drift guard, hosted/local MCP server |
 | `tools/vectocheck/vectocheck/gateway/` | Track 2 runtime MCP safety gateway (stdio and Streamable HTTP); demo in `tools/vectocheck/examples/gateway_demo/` |
-| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`547/547` on `v0.7.0`: offline `vectocheck-proof/1` verifier, proof-required gateway activation/reload, and gateway `ensures` falsification) |
+| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`547/548` on `v0.7.0`: offline `vectocheck-proof/1` verifier, proof-required gateway activation/reload, and gateway `ensures` falsification; `1` open `v0.8.0` nonlinear frontier check) |
 | `api/`, `vercel.json`, `deploy/vercel/` | Vercel entry points for Track 1 hosted tools (`/`, `/mcp-tools`, `/api/tools`, `/healthz`) and Track 2 token-gated gateway demo (`/mcp`, `/admin`, `/api/mcp`, `/api/mock`) |
 | `.claude-plugin/`, `skills/`, `commands/`, `hooks/`, `bin/` | Claude Code plugin, marketplace, auto-verify hooks, and 4 portable `SKILL.md` playbooks |
 | `tests/redteam/` | End-to-end red-team tests, 250-iteration property fuzzer, Python/Rust verifier and runtime differential fuzzers |
