@@ -1,0 +1,264 @@
+//! Offline proof adapter for straight-line Int32 fee-style AIR functions.
+
+use std::collections::BTreeMap;
+
+use crate::{
+    parse_module, solver::{solve, Bound, Outcome}, verify_air_source, Expr, LitVal, Stmt,
+    TypeRef,
+};
+
+#[derive(Clone, Copy, Debug)]
+struct Term {
+    slot: usize,
+    offset: i64,
+}
+
+impl Term {
+    fn literal(offset: i64) -> Self {
+        Self { slot: 0, offset }
+    }
+
+    fn le(self, other: Self, delta: i64) -> Option<Bound> {
+        Some(Bound {
+            left: self.slot,
+            right: other.slot,
+            limit: delta.checked_add(other.offset)?.checked_sub(self.offset)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Value {
+    Int(Term),
+    OkInt(Term),
+}
+
+type Env = BTreeMap<String, Value>;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    Verified,
+    Inconclusive,
+}
+
+struct Adapter {
+    slots: usize,
+    assumptions: Vec<Bound>,
+    budget: usize,
+}
+
+impl Adapter {
+    fn step(&mut self) -> Option<()> {
+        self.budget = self.budget.checked_sub(1)?;
+        Some(())
+    }
+
+    fn proves(&mut self, claim: Bound) -> Option<bool> {
+        self.step()?;
+        let opposite = Bound {
+            left: claim.right,
+            right: claim.left,
+            limit: (-1_i64).checked_sub(claim.limit)?,
+        };
+        self.assumptions.push(opposite);
+        let outcome = solve(self.slots, &self.assumptions, &mut self.budget);
+        self.assumptions.pop();
+        match outcome {
+            Outcome::Feasible(_) => Some(false),
+            Outcome::Contradiction => Some(true),
+            Outcome::Inconclusive => None,
+        }
+    }
+
+    fn term(&mut self, expr: &Expr, env: &Env) -> Option<Term> {
+        self.step()?;
+        match expr {
+            Expr::Lit { value: LitVal::Int(value), .. } => {
+                i32::try_from(*value).ok()?;
+                Some(Term::literal(*value))
+            }
+            Expr::Name { ident, .. } => match env.get(ident)? {
+                Value::Int(t) => Some(*t),
+                _ => None,
+            },
+            Expr::Unary { op: "-", operand, .. } => match operand.as_ref() {
+                Expr::Lit { value: LitVal::Int(v), .. } => {
+                    self.step()?;
+                    i32::try_from(*v).ok()?;
+                    Some(Term::literal(v.checked_neg()?))
+                }
+                _ => None,
+            },
+            Expr::Binary { op, left, right, .. } if matches!(*op, "+" | "-") => {
+                let mut a = self.term(left, env)?;
+                let mut b = self.term(right, env)?;
+                if *op == "+" && a.slot == 0 && b.slot != 0 {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                if b.slot != 0 {
+                    return None;
+                }
+                let offset = if *op == "+" {
+                    a.offset.checked_add(b.offset)?
+                } else {
+                    a.offset.checked_sub(b.offset)?
+                };
+                let t = Term { slot: a.slot, offset };
+                let lo = Term::literal(i64::from(i32::MIN)).le(t, 0)?;
+                let hi = t.le(Term::literal(i64::from(i32::MAX)), 0)?;
+                (self.proves(lo)? && self.proves(hi)?).then_some(t)
+            }
+            _ => None,
+        }
+    }
+
+    fn value(&mut self, expr: &Expr, env: &Env) -> Option<Value> {
+        if let Expr::Name { ident, .. } = expr {
+            self.step()?;
+            return env.get(ident).copied();
+        }
+        if let Expr::Call { callee, args, .. } = expr {
+            self.step()?;
+            if let (Expr::Name { ident, .. }, [arg]) = (callee.as_ref(), args.as_slice()) {
+                if ident == "Ok" && !env.contains_key(ident) {
+                    return Some(Value::OkInt(self.term(arg, env)?));
+                }
+            }
+            return None;
+        }
+        Some(Value::Int(self.term(expr, env)?))
+    }
+
+    fn claim(&mut self, expr: &Expr, env: &Env) -> Option<Vec<Bound>> {
+        self.step()?;
+        match expr {
+            Expr::Binary { op, left, right, .. } => {
+                let (a, b) = (self.value(left, env)?, self.value(right, env)?);
+                match (a, b, *op) {
+                    (Value::Int(a), Value::Int(b), "<") => Some(vec![a.le(b, -1)?]),
+                    (Value::Int(a), Value::Int(b), "<=") => Some(vec![a.le(b, 0)?]),
+                    (Value::Int(a), Value::Int(b), ">") => Some(vec![b.le(a, -1)?]),
+                    (Value::Int(a), Value::Int(b), ">=") => Some(vec![b.le(a, 0)?]),
+                    (Value::Int(a), Value::Int(b), "==")
+                    | (Value::OkInt(a), Value::OkInt(b), "==") => Some(vec![a.le(b, 0)?, b.le(a, 0)?]),
+                    _ => None,
+                }
+            }
+            Expr::Lit { value: LitVal::Bool(true), .. } => Some(vec![]),
+            Expr::Lit { value: LitVal::Bool(false), .. } => {
+                Some(vec![Term::literal(0).le(Term::literal(0), -1)?])
+            }
+            _ => None,
+        }
+    }
+}
+
+fn scalar(ty: &TypeRef, name: &str) -> bool {
+    ty.name == name && ty.args.is_empty()
+}
+
+fn prove(source: &str, name: &str, budget: usize) -> Option<()> {
+    if source.len() > 16_384 || budget > 1_000_000 {
+        return None;
+    }
+    verify_air_source(source).ok()?;
+    let module = parse_module(source).ok()?;
+    if !module.caps.is_empty() || !module.consts.is_empty() || !module.types.is_empty()
+        || module.functions.len() != 1 {
+        return None;
+    }
+    let decl = &module.functions[0];
+    if decl.name == "Ok" || decl.name != name || !decl.effects.is_empty() || decl.ensures.is_empty()
+        || decl.params.len() > 16 || decl.ret.name != "Result" {
+        return None;
+    }
+    let [ok, err] = decl.ret.args.as_slice() else { return None };
+    if !scalar(ok, "Int32") || !scalar(err, "String") {
+        return None;
+    }
+    let mut adapter = Adapter { slots: decl.params.len(), assumptions: vec![], budget };
+    let mut entry = Env::new();
+    for (index, p) in decl.params.iter().enumerate() {
+        adapter.step()?;
+        if !scalar(&p.ty, "Int32") {
+            return None;
+        }
+        entry.insert(p.name.clone(), Value::Int(Term { slot: index + 1, offset: 0 }));
+    }
+    for expr in &decl.requires {
+        let claim = adapter.claim(expr, &entry)?;
+        adapter.assumptions.extend(claim);
+    }
+    // A feasible entry is required in this first slice; vacuity is reported
+    // conservatively until we expose and compare eligibility explicitly.
+    if !matches!(solve(adapter.slots, &adapter.assumptions, &mut adapter.budget), Outcome::Feasible(_)) {
+        return None;
+    }
+    let (last, preceding) = decl.body.stmts.split_last()?;
+    let mut env = entry.clone();
+    for stmt in preceding {
+        adapter.step()?;
+        if let Stmt::Let { name, value, .. } = stmt {
+            env.insert(name.clone(), adapter.value(value, &env)?);
+        } else {
+            return None;
+        }
+    }
+    let Stmt::Return { value, .. } = last else { return None };
+    let result = adapter.value(value, &env)?;
+    if !matches!(result, Value::OkInt(_)) {
+        return None;
+    }
+    entry.insert("result".into(), result);
+    for expr in &decl.ensures {
+        let claim = adapter.claim(expr, &entry)?;
+        for bound in &claim {
+            if !adapter.proves(*bound)? {
+                return None;
+            }
+        }
+        adapter.assumptions.extend(claim);
+    }
+    Some(())
+}
+
+fn check(source: &str, name: &str, budget: usize) -> Verdict {
+    match prove(source, name, budget) {
+        Some(()) => Verdict::Verified,
+        None => Verdict::Inconclusive,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FEE: &str = r#"module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+    requires x < 2147483647
+    ensures result == Ok(x + 1)
+{ let amount = 1 + x return Ok(amount) }
+"#;
+
+    #[test]
+    fn proves_guarded_fee_and_debit() {
+        assert_eq!(check(FEE, "quote", 10_000), Verdict::Verified);
+        let debit = FEE.replace("x < 2147483647", "x > (-2147483647 - 1)")
+            .replace("x + 1", "x - 1").replace("1 + x", "x - 1");
+        assert_eq!(check(&debit, "quote", 10_000), Verdict::Verified);
+    }
+
+    #[test]
+    fn unsupported_failed_and_overflowing_cases_are_inconclusive() {
+        let unguarded = FEE.replace("requires x < 2147483647", "");
+        let wrong = FEE.replace("1 + x", "x");
+        let unsafe_intermediate = FEE.replace("requires x < 2147483647", "")
+            .replace("Ok(x + 1)", "Ok(x)").replace("1 + x", "(x + 1) - 1");
+        let unsupported = FEE.replace("1 + x", "x * 1");
+        for source in [&unguarded, &wrong, &unsafe_intermediate, &unsupported] {
+            assert_eq!(check(source, "quote", 10_000), Verdict::Inconclusive, "{source}");
+        }
+        assert_eq!(check(FEE, "quote", 1), Verdict::Inconclusive);
+        assert_eq!(check(FEE, "missing", 10_000), Verdict::Inconclusive);
+    }
+}

@@ -145,3 +145,11 @@ Its small-grid tests compare satisfiability and returned models against
 direct enumeration. This is not yet an AIR verifier: AST translation,
 path coverage, counterexample replay, and Python/Rust AIR verdict parity
 are not wired through this kernel.
+
+The test-only adapter now uses the existing Rust parser and static
+checker for a narrow AIR subset: one pure straight-line function,
+Int32 parameters, Result[Int32, String] output, simple numeric clauses,
+lets, and a final Ok return. A proven and eligible fee or debit rule
+can return Verified. Unsupported features, an unproved bound, and
+possible counterexamples without interpreter replay return Inconclusive.
+No production entry point calls the adapter.

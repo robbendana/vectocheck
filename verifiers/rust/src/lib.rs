@@ -2836,3 +2836,8 @@ pub mod ffi;
 pub mod json;
 pub mod runtime;
 mod sha256;
+
+#[cfg(test)]
+mod solver;
+#[cfg(test)]
+mod solver_air;
