@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from vectocheck.air import Record, check_contract
+from vectocheck.air import Record, Variant, check_contract
 from vectocheck.solver import _Replay, check_function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +45,8 @@ EXPECTED = {
     "record_quote_two_inputs": ("Verified", "witnessed", None),
     "record_quote_two_inputs_wrong": ("Refuted", "witnessed", 1),
     "record_quote_wrong": ("Refuted", "witnessed", 1),
+    "enum_quote": ("Verified", "witnessed", None),
+    "enum_quote_wrong": ("Refuted", "witnessed", 1),
     "early_amount": ("Inconclusive", "unknown", None),
     "guarded_debit": ("Verified", "witnessed", None),
     "guarded_fee": ("Verified", "witnessed", None),
@@ -93,6 +95,11 @@ BOUNDARY = {
         ((Record.make("Quote", {"amount": 7, "wantsFee": True}),
           Record.make("Quote", {"amount": 9, "wantsFee": False})), ("failed_promise", 1)),
     ),
+    "enum_quote": ((99, ("ok", Variant("Standard", ()))),
+                   (100, ("ok", Variant("Express", ())))),
+    "enum_quote_wrong": ((98, ("ok", Variant("Standard", ()))),
+                         (99, ("failed_promise", 1)),
+                         (100, ("ok", Variant("Express", ())))),
     "missing_fee": ((0, ("failed_promise", 2)), (MAX, ("rejected", 1))),
     "fee_sibling_unknown": (
         (MIN, ("fault", "Int32 overflow")), (0, ("ok", 0)), (1, ("ok", 1)),

@@ -1,4 +1,4 @@
-//! Offline proof adapter for scalar Int32 fee-style AIR functions.
+//! Offline proof adapter for a bounded fragment of pure AIR functions.
 
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -33,6 +33,9 @@ enum Value {
     Bool(Term),
     Record(usize),
     OkInt(Term),
+    // Only the selected, statically checked return union is in scope.
+    Choice(i32),
+    OkChoice(i32),
 }
 
 type Env = BTreeMap<String, Value>;
@@ -80,6 +83,7 @@ impl ConditionPaths {
 struct Adapter {
     slots: usize,
     records: Vec<Env>,
+    choices: BTreeMap<String, i32>,
     assumptions: Vec<Bound>,
     budget: usize,
 }
@@ -183,7 +187,9 @@ impl Adapter {
         }
         if let Expr::Name { ident, .. } = expr {
             self.step()?;
-            return env.get(ident).copied();
+            return env.get(ident).copied().or_else(|| {
+                self.choices.get(ident).copied().map(Value::Choice)
+            });
         }
         if let Expr::Field { obj, name, .. } = expr {
             self.step()?;
@@ -195,6 +201,13 @@ impl Adapter {
             self.step()?;
             if let (Expr::Name { ident, .. }, [arg]) = (callee.as_ref(), args.as_slice()) {
                 if ident == "Ok" && !env.contains_key(ident) {
+                    if let Expr::Name { .. } = arg {
+                        return match self.value(arg, env)? {
+                            Value::Int(term) => Some(Value::OkInt(term)),
+                            Value::Choice(index) => Some(Value::OkChoice(index)),
+                            _ => None,
+                        };
+                    }
                     return Some(Value::OkInt(self.term(arg, env)?));
                 }
             }
@@ -213,6 +226,9 @@ impl Adapter {
             (Value::Int(a), Value::Int(b), "==")
             | (Value::OkInt(a), Value::OkInt(b), "==")
             | (Value::Bool(a), Value::Bool(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
+            (Value::Choice(a), Value::Choice(b), "==")
+            | (Value::OkChoice(a), Value::OkChoice(b), "==") =>
+                vec![Term::literal(i64::from(a != b)).le(Term::literal(0), 0)?],
             _ => return None,
         })
     }
@@ -457,6 +473,28 @@ fn replay(source: &str, name: &str, witness: &[i32]) -> Option<usize> {
     instance.root_false_postcondition()
 }
 
+fn return_choices(ty: &TypeRef, types: &[TypeDecl]) -> Option<BTreeMap<String, i32>> {
+    if scalar(ty, "Int32") {
+        return Some(BTreeMap::new());
+    }
+    if !ty.args.is_empty() {
+        return None;
+    }
+    let decl = types.iter().find(|decl| decl.name == ty.name)?;
+    let TypeDef::Union(variants) = &decl.definition else { return None };
+    if variants.is_empty() || variants.len() > 8 {
+        return None;
+    }
+    let mut choices = BTreeMap::new();
+    for (tag, args) in variants {
+        if !args.is_empty() || choices.contains_key(tag) {
+            return None;
+        }
+        choices.insert(tag.clone(), i32::try_from(choices.len()).ok()?);
+    }
+    Some(choices)
+}
+
 fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility) -> Option<Verdict> {
     if source.len() > 16_384 || budget > 1_000_000 {
         return None;
@@ -473,10 +511,14 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
         return None;
     }
     let [ok, err] = decl.ret.args.as_slice() else { return None };
-    if !scalar(ok, "Int32") || !scalar(err, "String") {
+    if !scalar(err, "String") {
         return None;
     }
-    let mut adapter = Adapter { slots: 0, records: vec![], assumptions: vec![], budget };
+    let choices = return_choices(ok, &module.types)?;
+    if choices.contains_key(name) {
+        return None;
+    }
+    let mut adapter = Adapter { slots: 0, records: vec![], choices, assumptions: vec![], budget };
     let mut entry = Env::new();
     for p in &decl.params {
         let value = ArgShape::new(&p.ty, &module.types)?.model(&mut adapter)?;
@@ -601,8 +643,10 @@ impl<'a> Body<'a> {
     }
 
     fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Verdict {
-        let Some(result @ Value::OkInt(_)) = adapter.value(value, env) else {
-            return Verdict::Inconclusive;
+        let result = match adapter.value(value, env) {
+            Some(value @ Value::OkInt(_)) if adapter.choices.is_empty() => value,
+            Some(value @ Value::OkChoice(_)) if !adapter.choices.is_empty() => value,
+            _ => return Verdict::Inconclusive,
         };
         let mut post_env = self.entry.clone();
         post_env.insert("result".into(), result);
@@ -769,7 +813,7 @@ fn quote({params}) -> Result[Int32, String] effects []
         let entry = Env::from([("x".to_owned(), Value::Int(Term { slot: 1, offset: 0 }))]);
         let expr = &module.functions[0].requires[0];
         for budget in [1, 10, 30, 100, 1_000, 50_000] {
-            let mut adapter = Adapter { slots: 1, records: vec![], assumptions: vec![], budget };
+            let mut adapter = Adapter { slots: 1, records: vec![], choices: BTreeMap::new(), assumptions: vec![], budget };
             let result = adapter.condition(expr, &entry, 0);
             assert!(adapter.assumptions.is_empty(), "guard leaked at budget {budget}");
             if budget == 50_000 {
@@ -802,7 +846,7 @@ fn quote({params}) -> Result[Int32, String] effects []
             "bool_quote_opt_in", "bool_quote_disabled", "bool_quote_wrong",
             "bool_quote_equality", "record_quote", "record_quote_wrong",
             "record_quote_two_inputs", "record_quote_two_inputs_wrong",
-            "missing_fee", "unguarded_fee", "unreachable_amount",
+            "enum_quote", "enum_quote_wrong", "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
             let eligibility = match report.eligibility {
@@ -821,6 +865,19 @@ fn quote({params}) -> Result[Int32, String] effects []
             // These are fixed fixture names; the only payload is scalar test data.
             println!(r#"AIR_PARITY ["{name}","{verdict}","{eligibility}",{clause},{witness}]"#);
         }
+    }
+
+    #[test]
+    fn choices_require_a_bounded_payload_free_return_union() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/enum_quote.air");
+        assert_eq!(check(source, "quote", 50_000).verdict, Verdict::Verified);
+        let payload = source.replace("Standard, Express", "Standard, Express(Int32)")
+            .replace("Ok(Express)", "Ok(Express(amount))");
+        assert!(verify_air_source(&payload).is_ok());
+        assert_eq!(check(&payload, "quote", 50_000).verdict, Verdict::Inconclusive);
+        let wide = source.replace("Standard, Express", "Standard, Express, A, B, C, D, E, F, G");
+        assert!(verify_air_source(&wide).is_ok());
+        assert_eq!(check(&wide, "quote", 50_000).verdict, Verdict::Inconclusive);
     }
 
     #[test]

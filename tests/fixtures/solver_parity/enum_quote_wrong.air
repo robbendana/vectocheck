@@ -1,0 +1,10 @@
+module quote_tier version "0.1.0"
+
+type Tier = Union { Standard, Express }
+
+fn quote(amount: Int32) -> Result[Tier, String] effects []
+  ensures result != Ok(Express) or amount >= 100
+{
+  if amount >= 99 { return Ok(Express) }
+  return Ok(Standard)
+}
