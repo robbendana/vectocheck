@@ -131,8 +131,8 @@ fn rejects_changed_bounds_and_invalid_domain_identity() {
     assert!(duplicated.check(&hint, &mut 128).is_none());
 }
 
-// A deliberately small source-owned manifest for a pure, straight-line
-// Int32 quote. It checks implication for admitted inputs; it does not certify
+// A deliberately small source-owned manifest for a pure Int32 quote
+// with at most one numeric branch. It checks implication for admitted inputs; it does not certify
 // eligibility, general AIR execution, or the identity of deployed source.
 use crate::{parse_module, verify_air_source, Expr, LitVal, Stmt, TypeRef};
 
@@ -210,6 +210,36 @@ fn comparison(
     })
 }
 
+fn complement(bound: Bound) -> Bound {
+    Bound { left: bound.right, right: bound.left, limit: -bound.limit - 1 }
+}
+
+fn only_return(body: &[Stmt], parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+    let [Stmt::Return { value, .. }] = body else { return None };
+    direct_ok(value, parameters)
+}
+
+// The first route takes the branch and the second route does not. The
+// manifest never accepts a route list from the proof producer.
+fn return_routes(
+    body: &[Stmt], parameters: &BTreeMap<&str, usize>,
+) -> Option<Vec<(Option<Bound>, IntTerm)>> {
+    let (cond, yes, no) = match body {
+        [Stmt::Return { .. }] => return Some(vec![(None, only_return(body, parameters)?)]),
+        [Stmt::If { cond, then, orelse: Some(other), .. }] =>
+            (cond, then.stmts.as_slice(), other.stmts.as_slice()),
+        [Stmt::If { cond, then, orelse: None, .. }, tail @ Stmt::Return { .. }] =>
+            (cond, then.stmts.as_slice(), std::slice::from_ref(tail)),
+        _ => return None,
+    };
+    let checks = comparison(cond, parameters, None)?;
+    let [guard] = checks.as_slice() else { return None };
+    Some(vec![
+        (Some(*guard), only_return(yes, parameters)?),
+        (Some(complement(*guard)), only_return(no, parameters)?),
+    ])
+}
+
 impl AirManifest {
     fn derive(source: &str, function: &str) -> Option<Self> {
         if source.len() > 16_384 { return None; }
@@ -234,8 +264,7 @@ impl AirManifest {
                 return None;
             }
         }
-        let [Stmt::Return { value, .. }] = decl.body.stmts.as_slice() else { return None };
-        let result = direct_ok(value, &parameters)?;
+        let routes = return_routes(&decl.body.stmts, &parameters)?;
         let mut assumptions = Vec::new();
         for (i, clause) in decl.requires.iter().enumerate() {
             for (role, bound) in comparison(clause, &parameters, None)?.into_iter().enumerate() {
@@ -245,18 +274,20 @@ impl AirManifest {
             }
         }
         let mut obligations = Vec::new();
-        for (i, clause) in decl.ensures.iter().enumerate() {
-            for (role, bound) in comparison(clause, &parameters, Some(result))?.into_iter().enumerate() {
-                let site = u32::try_from(2 * i + role).ok()?;
-                let mut atoms = assumptions.clone();
-                // Each failed half is checked separately; preceding ensures
-                // need not be assumed. This proves a stronger implication.
-                atoms.push((32 + site, Bound {
-                    left: bound.right,
-                    right: bound.left,
-                    limit: -bound.limit - 1,
-                }));
-                obligations.push((site, atoms));
+        for (route, (guard, result)) in routes.into_iter().enumerate() {
+            let route = u32::try_from(route).ok()?;
+            for (i, clause) in decl.ensures.iter().enumerate() {
+                for (role, bound) in comparison(clause, &parameters, Some(result))?.into_iter().enumerate() {
+                    let local_site = u32::try_from(2 * i + role).ok()?;
+                    let mut atoms = assumptions.clone();
+                    if let Some(guard) = guard {
+                        // Keep guard identities disjoint from entry and promise atoms.
+                        atoms.push((64 + route, guard));
+                    }
+                    // Even a contradictory route needs arithmetic evidence.
+                    atoms.push((32 + local_site, complement(bound)));
+                    obligations.push((32 * route + local_site, atoms));
+                }
             }
         }
         Some(Self { slots: parameters.len(), obligations })
@@ -320,4 +351,43 @@ fn concrete_quote_confirms_the_changed_promise_can_fail() {
             assert_eq!(runner.root_false_postcondition(), Some(2));
         }
     }
+}
+
+const TWO_RETURN_AIR: &str = r#"
+module demo.quote version "0.1.0"
+fn quote(amount: Int32) -> Result[Int32, String] effects []
+  requires amount >= 0 requires amount <= 100
+  ensures result == Ok(amount) ensures amount <= 100
+{ if amount <= 0 { return Ok(0) } return Ok(amount) }
+"#;
+
+#[test]
+fn evidence_covers_both_same_line_returns() {
+    let manifest = AirManifest::derive(TWO_RETURN_AIR, "quote").unwrap();
+    let hints = manifest.produce(&mut 8192).unwrap();
+    assert_eq!(hints.iter().map(|hint| hint.site).collect::<Vec<_>>(), vec![0, 1, 2, 32, 33, 34]);
+    assert!(check_air_implication(TWO_RETURN_AIR, "quote", &hints, &mut 8192).is_some());
+    assert!(check_air_implication(TWO_RETURN_AIR, "quote", &hints[..3], &mut 8192).is_none());
+    let mut swapped = hints.clone();
+    for hint in &mut swapped {
+        hint.site ^= 32;
+    }
+    assert!(check_air_implication(TWO_RETURN_AIR, "quote", &swapped, &mut 8192).is_none());
+    let explicit = TWO_RETURN_AIR.replace("} return Ok(amount)", "} else { return Ok(amount) }");
+    assert!(check_air_implication(&explicit, "quote", &hints, &mut 8192).is_some());
+    let equality_guard = TWO_RETURN_AIR.replace("if amount <= 0", "if amount == 0");
+    assert!(AirManifest::derive(&equality_guard, "quote").is_none());
+}
+
+#[test]
+fn detects_swapped_returns_at_positive_amount() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    let hints = AirManifest::derive(TWO_RETURN_AIR, "quote").unwrap().produce(&mut 8192).unwrap();
+    let swapped_body = TWO_RETURN_AIR.replace("return Ok(0) } return Ok(amount)", "return Ok(amount) } return Ok(0)");
+    assert!(check_air_implication(&swapped_body, "quote", &hints, &mut 8192).is_none());
+    let engine = Rc::new(Engine::load(&swapped_body).unwrap());
+    let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+    runner.call("quote", vec![Value::Int(1)]);
+    assert_eq!(runner.root_false_postcondition(), Some(1));
 }
