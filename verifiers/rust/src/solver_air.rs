@@ -1,4 +1,4 @@
-//! Offline proof adapter for straight-line Int32 fee-style AIR functions.
+//! Offline proof adapter for scalar Int32 fee-style AIR functions.
 
 use std::{collections::BTreeMap, rc::Rc};
 
@@ -311,33 +311,105 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
         }
         _ => return None,
     }
-    let (last, preceding) = decl.body.stmts.split_last()?;
-    let mut env = entry.clone();
-    for stmt in preceding {
-        adapter.step()?;
-        if let Stmt::Let { name, value, .. } = stmt {
-            env.insert(name.clone(), adapter.value(value, &env)?);
-        } else {
+    let body = Body { source, name, entry, ensures: &decl.ensures };
+    Some(body.walk(&mut adapter, &decl.body.stmts, body.entry.clone(), Vec::new(), 0))
+}
+
+// Suspended outer blocks retain their own lexically scoped bindings.
+// Integer constraints from the selected branch continue to hold after it exits.
+type Frame<'a> = (&'a [Stmt], Env);
+
+struct Body<'a> {
+    source: &'a str,
+    name: &'a str,
+    entry: Env,
+    ensures: &'a [Expr],
+}
+
+impl<'a> Body<'a> {
+    fn walk(
+        &self, adapter: &mut Adapter, mut statements: &'a [Stmt], mut env: Env,
+        mut stack: Vec<Frame<'a>>, depth: usize,
+    ) -> Verdict {
+        loop {
+            let Some((stmt, tail)) = statements.split_first() else {
+                let Some((resume, outer)) = stack.pop() else {
+                    return Verdict::Inconclusive;
+                };
+                statements = resume;
+                env = outer;
+                continue;
+            };
+            if adapter.step().is_none() {
+                return Verdict::Inconclusive;
+            }
+            match stmt {
+                Stmt::Let { name, value, .. } => {
+                    let Some(value) = adapter.value(value, &env) else {
+                        return Verdict::Inconclusive;
+                    };
+                    env.insert(name.clone(), value);
+                }
+                Stmt::Return { value, .. } => {
+                    return self.check_return(adapter, value, &env).unwrap_or(Verdict::Inconclusive);
+                }
+                Stmt::If { cond, then, orelse, .. } => {
+                    if depth >= 64 {
+                        return Verdict::Inconclusive;
+                    }
+                    stack.push((tail, env.clone()));
+                    let mut unresolved = false;
+                    for (polarity, arm) in [
+                        (true, then.stmts.as_slice()),
+                        (false, orelse.as_ref().map_or(&[][..], |b| b.stmts.as_slice())),
+                    ] {
+                        let Some(guard) = adapter.boolean(cond, &env, polarity) else {
+                            unresolved = true;
+                            continue;
+                        };
+                        let mark = adapter.assumptions.len();
+                        adapter.assumptions.extend(guard);
+                        let verdict = match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
+                            Outcome::Contradiction => Verdict::Verified, // no reachable return in this arm
+                            Outcome::Feasible(_) => {
+                                self.walk(adapter, arm, env.clone(), stack.clone(), depth + 1)
+                            }
+                            Outcome::Inconclusive => Verdict::Inconclusive,
+                        };
+                        adapter.assumptions.truncate(mark);
+                        match verdict {
+                            Verdict::Refuted { .. } => return verdict,
+                            Verdict::Inconclusive => unresolved = true,
+                            Verdict::Verified => {}
+                        }
+                    }
+                    return if unresolved { Verdict::Inconclusive } else { Verdict::Verified };
+                }
+                _ => return Verdict::Inconclusive,
+            }
+            statements = tail;
+        }
+    }
+
+    fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Option<Verdict> {
+        let result = adapter.value(value, env)?;
+        if !matches!(result, Value::OkInt(_)) {
             return None;
         }
-    }
-    let Stmt::Return { value, .. } = last else { return None };
-    let result = adapter.value(value, &env)?;
-    if !matches!(result, Value::OkInt(_)) {
-        return None;
-    }
-    entry.insert("result".into(), result);
-    for (index, expr) in decl.ensures.iter().enumerate() {
-        let claim = adapter.claim(expr, &entry)?;
-        for bound in &claim {
-            if let Some(witness) = adapter.countermodel(*bound)? {
-                let clause = replay(source, name, &witness)?;
-                return (clause == index + 1).then_some(Verdict::Refuted { clause, witness });
+        let mut post_env = self.entry.clone();
+        post_env.insert("result".into(), result);
+        for (index, expr) in self.ensures.iter().enumerate() {
+            let claim = adapter.claim(expr, &post_env)?;
+            for bound in &claim {
+                if let Some(witness) = adapter.countermodel(*bound)? {
+                    let clause = replay(self.source, self.name, &witness)?;
+                    return (clause == index + 1).then_some(Verdict::Refuted { clause, witness });
+                }
             }
+            adapter.assumptions.extend(claim);
         }
-        adapter.assumptions.extend(claim);
+        Some(Verdict::Verified)
     }
-    Some(Verdict::Verified)
 }
 
 fn check(source: &str, name: &str, budget: usize) -> Report {
@@ -356,6 +428,16 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
     ensures result == Ok(x + 1)
 { let amount = 1 + x return Ok(amount) }
 "#;
+
+    #[test]
+    fn branch_budget_does_not_turn_an_unresolved_case_into_proof() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/fee_sibling_refuted.air");
+        for budget in 0..400 {
+            assert_ne!(check(source, "quote", budget).verdict, Verdict::Verified);
+        }
+        let report = check(source, "quote", 50_000);
+        assert!(matches!(report.verdict, Verdict::Refuted { clause: 2, .. }));
+    }
 
     #[test]
     fn ordered_conditions_share_budget_and_restore_scope() {
@@ -393,6 +475,8 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
             "early_amount", "guarded_debit", "guarded_fee", "impossible_limit",
             "guarded_conjunction", "early_conjunction", "stopped_conjunction",
             "stopped_disjunction", "ordered_negation",
+            "pruned_fee_arm", "fee_sibling_refuted", "fee_sibling_unknown",
+            "scoped_fee_fallthrough", "nested_fee_return",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);

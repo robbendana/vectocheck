@@ -188,3 +188,13 @@ before skipping that operand. Every check uses the original shared work budget.
 Negation can reverse a single integer bound; a disjunction that cannot be
 represented by one conjunction remains inconclusive. Boolean parameters and
 statement branches remain outside this slice.
+
+### Scalar statement branching (D-05g)
+
+The test adapter follows representable integer-guarded `if` statements,
+including nested returns and fallthrough within a shared work budget. An
+arm is skipped only when its guard is proved impossible. On fallthrough
+the arm's bindings go out of scope but its input constraints still hold.
+Both arms must be covered for a proof. A real replayed failed clause can
+refute the rule even if a different arm remains inconclusive. Unsupported
+guards, budget exhaustion and missing supported returns do not certify.

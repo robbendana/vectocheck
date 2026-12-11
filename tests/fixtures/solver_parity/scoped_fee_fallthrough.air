@@ -1,0 +1,8 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+  requires x >= 0
+  ensures result == Ok(x)
+{ let amount = x
+    if x >= 2147483647 { return Ok(amount) } else { let incremented = 0 }
+    let incremented = amount + 1
+    return Ok(incremented - 1) }
