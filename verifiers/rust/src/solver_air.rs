@@ -1,10 +1,10 @@
 //! Offline proof adapter for straight-line Int32 fee-style AIR functions.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 use crate::{
     parse_module, solver::{solve, Bound, Outcome}, verify_air_source, Expr, LitVal, Stmt,
-    TypeRef,
+    runtime::{Bindings, Engine, Value as RuntimeValue, DEFAULT_FUEL}, TypeRef,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -38,6 +38,7 @@ type Env = BTreeMap<String, Value>;
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
     Verified,
+    Refuted { clause: usize, witness: Vec<i32> },
     Inconclusive,
 }
 
@@ -53,7 +54,7 @@ impl Adapter {
         Some(())
     }
 
-    fn proves(&mut self, claim: Bound) -> Option<bool> {
+    fn countermodel(&mut self, claim: Bound) -> Option<Option<Vec<i32>>> {
         self.step()?;
         let opposite = Bound {
             left: claim.right,
@@ -62,12 +63,39 @@ impl Adapter {
         };
         self.assumptions.push(opposite);
         let outcome = solve(self.slots, &self.assumptions, &mut self.budget);
-        self.assumptions.pop();
-        match outcome {
-            Outcome::Feasible(_) => Some(false),
-            Outcome::Contradiction => Some(true),
+        let checked = match outcome {
+            Outcome::Feasible(witness) => {
+                if self.valid_witness(&witness) { Some(Some(witness)) } else { None }
+            }
+            Outcome::Contradiction => Some(None),
             Outcome::Inconclusive => None,
+        };
+        self.assumptions.pop();
+        checked
+    }
+
+    fn valid_witness(&mut self, witness: &[i32]) -> bool {
+        if witness.len() != self.slots {
+            return false;
         }
+        let read = |index: usize| {
+            if index == 0 { Some(0) } else { witness.get(index - 1).map(|n| i64::from(*n)) }
+        };
+        for i in 0..self.assumptions.len() {
+            if self.step().is_none() {
+                return false;
+            }
+            let bound = self.assumptions[i];
+            let (Some(a), Some(b)) = (read(bound.left), read(bound.right)) else { return false };
+            if a - b > bound.limit {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn proves(&mut self, claim: Bound) -> Option<bool> {
+        Some(self.countermodel(claim)?.is_none())
     }
 
     fn term(&mut self, expr: &Expr, env: &Env) -> Option<Term> {
@@ -157,7 +185,15 @@ fn scalar(ty: &TypeRef, name: &str) -> bool {
     ty.name == name && ty.args.is_empty()
 }
 
-fn prove(source: &str, name: &str, budget: usize) -> Option<()> {
+fn replay(source: &str, name: &str, witness: &[i32]) -> Option<usize> {
+    let engine = Rc::new(Engine::load(source).ok()?);
+    let args = witness.iter().map(|n| RuntimeValue::Int(i64::from(*n))).collect();
+    let mut instance = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).ok()?;
+    instance.call(name, args);
+    instance.root_false_postcondition()
+}
+
+fn prove(source: &str, name: &str, budget: usize) -> Option<Verdict> {
     if source.len() > 16_384 || budget > 1_000_000 {
         return None;
     }
@@ -210,23 +246,21 @@ fn prove(source: &str, name: &str, budget: usize) -> Option<()> {
         return None;
     }
     entry.insert("result".into(), result);
-    for expr in &decl.ensures {
+    for (index, expr) in decl.ensures.iter().enumerate() {
         let claim = adapter.claim(expr, &entry)?;
         for bound in &claim {
-            if !adapter.proves(*bound)? {
-                return None;
+            if let Some(witness) = adapter.countermodel(*bound)? {
+                let clause = replay(source, name, &witness)?;
+                return (clause == index + 1).then_some(Verdict::Refuted { clause, witness });
             }
         }
         adapter.assumptions.extend(claim);
     }
-    Some(())
+    Some(Verdict::Verified)
 }
 
 fn check(source: &str, name: &str, budget: usize) -> Verdict {
-    match prove(source, name, budget) {
-        Some(()) => Verdict::Verified,
-        None => Verdict::Inconclusive,
-    }
+    prove(source, name, budget).unwrap_or(Verdict::Inconclusive)
 }
 
 #[cfg(test)]
@@ -251,14 +285,28 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
     #[test]
     fn unsupported_failed_and_overflowing_cases_are_inconclusive() {
         let unguarded = FEE.replace("requires x < 2147483647", "");
-        let wrong = FEE.replace("1 + x", "x");
         let unsafe_intermediate = FEE.replace("requires x < 2147483647", "")
             .replace("Ok(x + 1)", "Ok(x)").replace("1 + x", "(x + 1) - 1");
         let unsupported = FEE.replace("1 + x", "x * 1");
-        for source in [&unguarded, &wrong, &unsafe_intermediate, &unsupported] {
+        for source in [&unguarded, &unsafe_intermediate, &unsupported] {
             assert_eq!(check(source, "quote", 10_000), Verdict::Inconclusive, "{source}");
         }
         assert_eq!(check(FEE, "quote", 1), Verdict::Inconclusive);
         assert_eq!(check(FEE, "missing", 10_000), Verdict::Inconclusive);
     }
+    #[test]
+    fn refutes_the_wrong_fee_at_the_actual_clause() {
+        let wrong = FEE.replace("1 + x", "x")
+            .replace("ensures result == Ok(x + 1)", "ensures true ensures result == Ok(x + 1)");
+        let Verdict::Refuted { clause, witness } = check(&wrong, "quote", 10_000) else {
+            panic!("expected replayed fee discrepancy");
+        };
+        assert_eq!(clause, 2);
+        assert_eq!(replay(&wrong, "quote", &witness), Some(2));
+        assert!(witness[0] < i32::MAX);
+        assert_eq!(replay(FEE, "quote", &[i32::MAX]), None); // requires rejected input
+        let unguarded = FEE.replace("requires x < 2147483647", "");
+        assert_eq!(replay(&unguarded, "quote", &[i32::MAX]), None); // arithmetic stops early
+    }
+
 }

@@ -227,7 +227,11 @@ impl Engine {
                 py_list(&extra)
             ));
         }
-        Ok(Instance { engine: Rc::clone(self), host, max_fuel: fuel, fuel, depth: 0 })
+        Ok(Instance {
+            engine: Rc::clone(self), host, max_fuel: fuel, fuel, depth: 0,
+            #[cfg(test)]
+            root_false_postcondition: None,
+        })
     }
 
     /// Convenience for [`Bindings`]: the bound names are the closures' names.
@@ -268,6 +272,8 @@ pub struct Instance<H: Host> {
     max_fuel: i64,
     fuel: i64,
     depth: usize,
+    #[cfg(test)]
+    root_false_postcondition: Option<usize>,
 }
 
 impl<H: Host> Instance<H> {
@@ -279,6 +285,8 @@ impl<H: Host> Instance<H> {
     pub fn call(&mut self, fn_name: &str, args: Vec<Value>) -> Value {
         self.fuel = self.max_fuel;
         self.depth = 0;
+        #[cfg(test)]
+        { self.root_false_postcondition = None; }
         let engine = Rc::clone(&self.engine);
         let f = match engine.fn_index.get(fn_name) {
             Some(&i) => &engine.air.module.functions[i],
@@ -291,6 +299,11 @@ impl<H: Host> Instance<H> {
             Err(Sig::TooDeep) => Value::err_str("RuntimeFault: evaluation too deep"),
             Err(Sig::Ret(_)) => Value::err_str("RuntimeFault: internal error _ReturnSignal"),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn root_false_postcondition(&self) -> Option<usize> {
+        self.root_false_postcondition
     }
 
     fn enter(&mut self) -> R<()> {
@@ -353,6 +366,10 @@ impl<H: Host> Instance<H> {
         for (idx, e) in f.ensures.iter().enumerate() {
             let v = self.eval(en, e, &post, None)?;
             if !as_bool(&v, "ensures")? {
+                #[cfg(test)]
+                if self.depth == 1 {
+                    self.root_false_postcondition = Some(idx + 1);
+                }
                 let msg = format!("EnsuresViolated: {} clause {}", f.name, idx + 1);
                 let err_val = Value::err_str(&msg);
                 if self.conforms(en, &err_val, &f.ret, 0)? {

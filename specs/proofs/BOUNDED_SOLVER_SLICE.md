@@ -153,3 +153,9 @@ lets, and a final Ok return. A proven and eligible fee or debit rule
 can return Verified. Unsupported features, an unproved bound, and
 possible counterexamples without interpreter replay return Inconclusive.
 No production entry point calls the adapter.
+
+In that test-only adapter, a candidate failure now becomes Refuted only
+after the Int32 values satisfy the normalized constraints and an offline
+interpreter run records the same failed outermost postcondition. The
+interpreter observation is compiled only for tests; an arithmetic fault
+or rejected input is not treated as a failed postcondition.
