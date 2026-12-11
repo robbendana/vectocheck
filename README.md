@@ -1,299 +1,277 @@
-<div align="center">
+<p align="center">
+  <img src="docs/assets/vectocheck-hero.png" alt="VectoCheck: Two Layers of Protection for Your AI: Check Your Code Before You Launch, and Guard Live Actions While AI Runs (Allow, Ask Human, Block)" width="760">
+</p>
 
-<img src="docs/assets/vectocheck-hero.png" alt="VectoCheck: Two Layers of Protection for Your AI: Check Your Code Before You Launch, and Guard Live Actions While AI Runs (Allow, Ask Human, Block)" width="100%" />
+<p align="center">
+  <img src="docs/assets/vectocheck-logo.png" alt="VectoCheck Logo" width="56" height="56">
+</p>
 
-<br />
+<h1 align="center">VectoCheck</h1>
 
-<img src="docs/assets/vectocheck-logo.png" alt="VectoCheck Logo" width="64" height="64" />
+<p align="center">
+  <strong>An open-source rule checker and live safety gate for AI agents, built with zero external dependencies.</strong><br>
+  Check business rules in your code before you ship, and guard live AI tool calls (Allow, Ask Human, Block) before they run.
+</p>
 
-# VectoCheck
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT License"></a>
+  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/release-v0.6.0-f59e0b?style=flat-square" alt="VectoCheck v0.6.0"></a>
+  <a href="ci/check_zero_deps.py"><img src="https://img.shields.io/badge/dependencies-zero-10b981?style=flat-square" alt="Zero Dependencies"></a>
+  <a href="https://vectocheck.vercel.app"><img src="https://img.shields.io/badge/hosted%20MCP-live-0ea5e9?style=flat-square" alt="Hosted MCP Live"></a>
+  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/benchmark-546%2F547-10b981?style=flat-square" alt="Benchmark 546 of 547"></a>
+</p>
 
-**Check business rules in your code before you ship, and guard live AI tool calls before they run.**
-
-[![ci-verify](https://github.com/robbendana/vectocheck/actions/workflows/ci-verify.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/ci-verify.yml)
-[![fuzz-adversarial](https://github.com/robbendana/vectocheck/actions/workflows/fuzz-adversarial.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/fuzz-adversarial.yml)
-[![rust-zero-dep-audit](https://github.com/robbendana/vectocheck/actions/workflows/rust-zero-dep-audit.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/rust-zero-dep-audit.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
-[![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-10B981.svg)](ci/check_zero_deps.py)
-[![Hosted MCP: Live](https://img.shields.io/badge/Hosted%20MCP-Live-0f766e.svg)](https://vectocheck.vercel.app)
-[![Benchmark: 546/547](https://img.shields.io/badge/Benchmark-546%2F547-10B981.svg)](benchmark/README.md)
-
-[In Plain English](#in-plain-english) · [Two Modes](#two-ways-to-use-vectocheck) · [A-to-Z Workflows](#how-both-tracks-work-from-a-to-z) · [Case Studies](#case-studies-and-real-proof) · [10 Real-World Use Cases](#who-can-use-vectocheck-10-real-world-sectors-and-use-cases) · [Point MCP at Your Code](#how-to-point-any-ai-harness-at-your-code-and-what-you-get) · [When to Use It](#when-to-use-it-vs-when-to-skip-it) · [Live Gateway Setup](#track-2-guard-live-agent-calls-with-the-mcp-gateway) · [Architecture](#under-the-hood)
-
-</div>
+<p align="center">
+  <a href="#why-teams-add-vectocheck">Why VectoCheck</a> ·
+  <a href="#two-ways-to-use-vectocheck">Two Tracks</a> ·
+  <a href="#three-verdicts-and-tamper-evident-audit">Safety Gate</a> ·
+  <a href="#case-studies-and-real-proof">Real Proof</a> ·
+  <a href="#get-started-in-5-minutes">5-Minute Setup</a> ·
+  <a href="#under-the-hood">Under the Hood</a> ·
+  <a href="#the-vecto-open-source-suite">Vecto Suite</a> ·
+  <a href="#brand-kit">Brand Kit</a>
+</p>
 
 ---
 
-## In Plain English
+## Why Teams Add VectoCheck
 
-**AI models are great at writing code and calling tools, but unreliable at obeying hard rules.**
+AI models write code fast and call live tools fast. When a hard company rule sits only inside a prompt, long chats or untrusted incoming text can push an agent right past the line you drew.
 
-When a critical rule lives only inside a prompt, long conversations or untrusted text from outside data can push an agent past the boundaries you set. Commercial AI-guardrail platforms charge enterprise subscriptions to enforce those limits. VectoCheck gives you an open-source, self-hosted alternative with zero third-party dependencies.
+Commercial guardrail platforms charge enterprise subscriptions to enforce those limits. VectoCheck gives you an MIT-licensed, self-hosted alternative with zero third-party packages across both Python and Rust, protecting code rules before launch and gating live tool calls on your own machine.
 
-VectoCheck uses a **dual architecture** that protects both your code and your live AI agents:
-
-1. **Contract-First Code Guard (Before You Ship):** Connect the free hosted MCP at [`https://vectocheck.vercel.app`](https://vectocheck.vercel.app) (zero install, no sign-in) or run it locally. VectoCheck scans your codebase or takes your plain-English rules, asks short confirmation questions on edge cases, stress-tests every boundary, and exports standard unit tests with a drift guard. Once exported, your test suite catches rule regressions at zero AI token cost whenever code changes.
-2. **Self-Hosted Runtime Safety Gate (While Agents Run):** Download and run `vectocheck gateway` on your own computer or VPS as a live relay between your AI agent and external tools (payments, email, CRM, cloud ops). Every live tool call hits a deterministic, loop-free policy returning **Allow**, **Ask Human**, or **Block**, and logs to a tamper-evident audit chain before the downstream service ever sees the request.
-
-Because the runtime relay runs on your own hardware, traffic stays inside your infrastructure with no per-call gateway fees or vendor lock-in. Both layers share the same verified rule engine in Python and Rust (compiling to native C and WebAssembly), so the exact rules verified at build time are the rules enforced in production.
+| Scenario | Prompts &amp; Manual Tests | With VectoCheck |
+| :--- | :--- | :--- |
+| **Hard business rules** | Refund caps, fees, plus role limits slip as code edits pile up | Verified loop-free `.air` contracts export permanent unit tests plus a CI drift guard |
+| **Live AI tool calls** | Agents fire live payments, emails, or repo writes without a deterministic firewall | Self-hosted `vectocheck gateway` enforces **Allow / Ask Human / Block** on every call |
+| **Hidden edge cases** | Simple example tests miss `>=` vs `>` slips alongside sneaky names like `get_delete` | Mutation testing plus property falsification catch loopholes before shipping |
+| **Cost &amp; privacy** | Per-seat SaaS markups, vendor lock-in, and ongoing AI token spend per review | `$0` middleman fees, zero external packages, `$0` AI tokens per CI check, runs on your hardware |
 
 ---
 
 ## Two Ways to Use VectoCheck
 
-People sometimes confuse the hosted URL (`https://vectocheck.vercel.app`) with the runtime proxy. They solve different jobs:
+People sometimes mix up the free hosted URL (`https://vectocheck.vercel.app`) with the local safety proxy. Each track handles a separate job:
 
-| | Track 1: Check Your Code & Rules (Build-Time MCP) | Track 2: Guard Live Agent Calls (Runtime MCP Safety Gateway) |
+| | Track 1: Check Your Code &amp; Rules (Build-Time MCP) | Track 2: Guard Live Agent Calls (Runtime MCP Safety Gateway) |
 | :--- | :--- | :--- |
 | **Where it runs** | [`https://vectocheck.vercel.app`](https://vectocheck.vercel.app) (free, zero install, no sign-in) or local `bin/vectocheck mcp` | Local `bin/vectocheck gateway run` (stdio), `vectocheck gateway serve` (HTTP), or token-gated `/mcp` demo |
-| **What it DOES** | Scans repos for business rules, turns plain-English intent into `.air` contracts, runs mutation checks, asks "is this what you meant?" questions, builds shareable HTML reports, and exports native unit tests + CI drift guard | Sits between an AI agent and downstream MCP servers (email, payments, databases, GitHub). Checks every live tool call against a verified `.air` policy (**Allow**, **Ask Human**, **Block**), enforces session budgets, pins tool definitions, and writes a hash-chained audit log first |
-| **What it does NOT do** | Does **not** intercept live emails, payments, or database calls at runtime, store your code, or run anything on your machine (local `vectocheck mcp` adds folder tools `save`, `run`, `audit`, `conform`, `doctor`) | Not meant for auditing an existing app repository or generating unit tests. Use Track 1 at build time, then run Track 2 when live agents call external tools |
+| **What it DOES** | Scans repos for business rules, turns plain-English rules into `.air` contracts, runs mutation checks, asks plain-English edge-case questions, builds shareable HTML reports, and exports native unit tests plus a CI drift guard | Sits between an AI agent and downstream MCP servers (email, payments, databases, GitHub). Checks every live call against a verified `.air` policy (**Allow**, **Ask Human**, **Block**), enforces session caps, pins tool definitions, and writes a hash-chained audit log first |
+| **What it does NOT do** | Does **not** block live emails, payments, or database calls at runtime, keep your code, or run programs on your machine (local `vectocheck mcp` adds folder tools `save`, `run`, `audit`, `conform`, `doctor`) | Not built for scanning an existing app codebase or generating unit tests. Use Track 1 at build time, then run Track 2 when live agents call external tools |
 | **Tools / interface** | 12 stateless MCP tools hosted (17 locally) plus 4 built-in playbooks | MCP proxy over stdio or Streamable HTTP with `decide(GatewayCall) -> Result[Verdict, String]` |
 
-<img src="docs/assets/vectocheck-architecture.png" alt="VectoCheck Two-Layer Protection Architecture: Build-Time Contract Guard and Runtime MCP Safety Gateway" width="100%" />
+<p align="center">
+  <img src="docs/assets/vectocheck-architecture.png" alt="VectoCheck Two-Layer Protection Architecture: Build-Time Contract Guard and Runtime MCP Safety Gateway" width="760">
+</p>
 
-<img src="docs/assets/vectocheck-two-tracks-flow.png" alt="How Both Tracks Connect Your Tools: Track 1 Build-Time MCP Tools and Track 2 Runtime Safety Gateway Proxy" width="100%" />
+---
+
+## Three Verdicts and Tamper-Evident Audit
+
+Every live tool call through `vectocheck gateway` runs through a verified, loop-free `.air` policy (`effects []`) before the downstream server ever sees it. Teams keep harmless lookups fast while holding risky actions for human sign-off:
+
+| Verdict | What Happens | Typical Actions | What Never Turns Off |
+| :--- | :--- | :--- | :--- |
+| **ALLOW** | Forwarded unchanged at full speed | Routine lookups, balance checks, internal reads (`mail.list_inbox`, `pay.get_balance`, safe internal `@acme.test` mail) | Fail-closed logging to `audit.jsonl`, per-session call caps, and tool-definition pinning (`gateway lock`) |
+| **ASK HUMAN** | Paused until a person approves that exact call | Bounded refunds (`$100.01` to `$1,000.00`), outside email recipients, or org-scoped draft GitHub writes via in-chat `elicit` popup, `/admin`, or terminal `approve` (single-use SHA-256 lock, 15-minute expiry) | Policy re-runs on every retry, duplicate JSON keys are blocked, and audit anchors write first |
+| **BLOCK** | Stopped cold with a clear reason; downstream server never sees it | Over-cap payouts, protected `main` pushes, mass deletions, pasted secrets, or unlisted tools (`default deny`) | Fields over `64 KB` or `64` arguments fail closed without truncation, and any policy fault blocks the call |
+
+> **Tamper-Evident Audit Locks (`SHA-256` / HMAC):** Every decision, human approval, and downstream result hashes into `audit.jsonl` (SHA-256 chain plus `.head` anchor) *before* the next step happens. If the audit file cannot be written, nothing forwards. Set `VECTOCHECK_AUDIT_KEY` (32+ hex characters) to make the chain HMAC-keyed so an editor without the key cannot forge log history.
+
+<p align="center">
+  <img src="docs/assets/vectocheck-two-tracks-flow.png" alt="How Both Tracks Connect Your Tools: Track 1 Build-Time MCP Tools and Track 2 Runtime Safety Gateway Proxy" width="760">
+</p>
 
 ---
 
 ## How Both Tracks Work From A to Z
 
-> **Who creates the rule files?** **Nobody writes rule files by hand.** Your team decides the business rules in everyday English. **Any AI-assisted coding harness** (Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, VS Code, or your own agent) uses VectoCheck's MCP tools and skills to draft, verify, and update the rule file for you.
+> **Who writes the rule files?** **Nobody writes rule files by hand.** Your team decides the business rules in everyday English. Any AI coding harness (Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, VS Code, or your own agent) uses VectoCheck's MCP tools and skills to write and maintain the rule files for you.
 
-### Track 1 (A to Z): Checking Rules Inside Your Own Code Before You Ship
+### Track 1 (A to Z): Checking Rules Inside Your Own Code
 
-<img src="docs/assets/vectocheck-track1-atoz.png" alt="VectoCheck Track 1 A-to-Z Workflow: Check Business Rules Inside Your Own Code with Any AI Harness" width="100%" />
+<p align="center">
+  <img src="docs/assets/vectocheck-track1-atoz.png" alt="VectoCheck Track 1 A-to-Z Workflow: Check Business Rules Inside Your Own Code with Any AI Harness" width="760">
+</p>
 
-Runs immediately on any existing codebase with **zero rules written beforehand**:
+Works right away on any existing codebase with **zero rules written beforehand**:
 
-1. **Connect any AI coding harness:** Paste `https://vectocheck.vercel.app` (free, zero install) or install VectoCheck locally inside **Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, VS Code**, or any custom agent.
-2. **Tell your AI harness to scan your repository:** Your assistant calls VectoCheck's built-in scan skill to pull out money math, permission checks, limits, and risky actions, then generates a readable report plus up to five plain-English Yes/No or A/B questions (*"Is this what you meant?"*).
-3. **Your team answers in everyday English; your AI writes the file:** As your product owner or tech lead confirms edge cases in chat, **your AI harness writes the `.air` rule file automatically**.
-4. **Stress-test until zero loopholes stay open:** VectoCheck checks the rules and mutates edge cases (`>=` vs `>`, boolean logic, missing fields) until examples pin down 100% of intended behavior.
-5. **Export permanent tests + CI drift guard:** VectoCheck writes standard-library unit tests (`Python`, `TypeScript`, `Go`, or `Rust`) straight into your project. Every future code edit gets checked automatically at **`$0` AI token cost**.
+1. **Connect any AI coding harness:** Paste `https://vectocheck.vercel.app` (free, zero install) or install VectoCheck locally inside Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, VS Code, or your own agent.
+2. **Tell your AI harness to scan your repository:** Your assistant calls VectoCheck's scan tool to pull out money math, role checks, spending limits, plus risky actions, then builds a readable report alongside up to five plain-English Yes/No or A/B questions (*"Is this what you meant?"*).
+3. **Your team answers in everyday English; your AI writes the file:** As your product owner or tech lead confirms edge cases in chat, your AI writes the `.air` rule file automatically.
+4. **Stress-test until zero loopholes stay open:** VectoCheck checks types and mutates edge cases (`>=` vs `>`, boolean logic, word lists) until examples pin down 100% of intended behavior.
+5. **Export permanent tests plus a CI drift guard:** VectoCheck writes standard-library unit tests (`Python`, `TypeScript`, `Go`, or `Rust`) straight into your repo. Every future code edit gets checked automatically at **`$0` AI token cost**.
 
-### Track 2 (A to Z): Guarding Live Tools While Any AI Harness Runs (Stripe, GitHub, Mail, Databases)
+### Track 2 (A to Z): Guarding Any Live MCP Tool With Your Own Rules
 
-<img src="docs/assets/vectocheck-track2-atoz.png" alt="VectoCheck Track 2 A-to-Z Workflow: Guard Live External Tools with Any AI Harness" width="100%" />
+<p align="center">
+  <img src="docs/assets/vectocheck-track2-atoz.png" alt="VectoCheck Track 2 A-to-Z Workflow: Guard Any Live MCP Tool With Your Own Custom Rules" width="760">
+</p>
 
-> **Important:** Unlike Track 1, **Track 2 does nothing until it loads a verified `policy.air` rule file.** You create that file in two minutes using either a free starter pack or one plain-English sentence:
+Unlike Track 1, **Track 2 does nothing until you give it your `policy.air` rules**. It works with **any** live MCP server (email, Slack, CRM, databases, billing, cloud tools, or your own internal API). Paste your rules into any AI coding harness alongside [`docs/GATEWAY.md`](docs/GATEWAY.md):
 
-1. **Let your AI harness create or tune `policy.air`:** Either copy one of our verified MIT starter packs ([Stripe billing cap pack](docs/case-studies/stripe-ai/gateway/policy.air) or [GitHub branch & secret guard pack](docs/case-studies/github-mcp/gateway/policy.air)) and tell your AI *"Change the refund cap to $250,"* **or** state your company rules in one sentence (*"Allow reads, ask a manager on refunds up to $500, and block deletions"*). **Your AI harness writes `policy.air` and `policy_examples.json` for you.**
-2. **Verify offline before touching live accounts:** Run `bin/vectocheck gateway check vectocheck-gateway.json` on your computer to prove zero contradictory branches or unguarded paths exist.
-3. **Place VectoCheck between your AI harness and the live service:** Point Antigravity, Claude Code, Codex, Cursor, or your agent at `vectocheck gateway run`, which connects onward to Stripe, GitHub, email, or databases without editing a single line inside those upstream tools.
-4. **Enforce every call automatically + keep a tamper-evident log:**
-   * **ALLOW (Green):** Routine lookups (reading files, checking balances, listing customers) pass at full speed with zero interruption. Teams choose which harmless actions stay automatic so nobody gets bogged down by constant approvals.
-   * **ASK HUMAN (Yellow):** Sensitive actions (such as bounded refunds or draft branch updates) pause and reach the team via an **in-chat approval popup**, a local **`/admin` browser approval page**, or a **terminal `approve` command** (single-use, 15-minute expiry by default).
-   * **BLOCK (Red):** Over-cap payouts, protected-branch pushes, file deletions, or pasted secrets stop cold before reaching Stripe or GitHub. Every verdict writes to a hash-chained `audit.jsonl` file first.
+```text
+Read docs/GATEWAY.md and create a custom policy.air, policy_examples.json, and vectocheck-gateway.json for my MCP server: allow read-only lookups, ask a human before sending outside messages or changing records, and block deletions.
+```
+
+1. **Describe your rules in plain English:** Give your AI harness your rules plus [`docs/GATEWAY.md`](docs/GATEWAY.md) (which defines the exact rule format). Your AI creates your rule file (`policy.air`), a checklist of fake test calls (`policy_examples.json`), and your gateway config (`vectocheck-gateway.json`). *(Want to see a working example first? Optional sample templates from our [Stripe](docs/case-studies/stripe-ai/gateway/policy.air) and [GitHub](docs/case-studies/github-mcp/gateway/policy.air) audits live in the repo.)*
+2. **Test offline before touching live accounts:** Run `bin/vectocheck gateway check vectocheck-gateway.json` locally on your machine to prove your rules pass every test call before going live.
+3. **Put VectoCheck in front of your live tool:** Point Antigravity, Claude Code, Codex, Cursor, or your agent at `vectocheck gateway run`. It guards any downstream MCP server with zero code edits inside that server.
+4. **Enforce every call plus keep a tamper-evident log:** Safe lookups run automatically (**Allow**), sensitive calls pause for human sign-off (**Ask Human**), and prohibited calls stop cold before leaving your machine (**Block**).
+
+### When to Use It vs When to Skip It
+
+`vectocheck_triage` scores every change automatically, so you never have to guess:
+
+| Situation | Triage verdict | Why |
+| :--- | :--- | :--- |
+| Money math, refunds, pricing, invoices, discounts | **FULL** | Catches off-by-one limits, rounding slips, and `Int32` overflows before billing ships |
+| AI agent tool calls (`send`, `delete`, `pay`, `share`) | **FULL** | Pins word rules, argument shapes, and approval boundaries across all tool spellings |
+| Roles, permissions, signups, order lifecycles | **LIGHT / FULL** | Checks state transitions (`Pending` to `Shipped`), email/password rules, and role checks |
+| CSS, UI layout, colors, marketing copy, text tweaks | **SKIP** | Visual and copy tasks carry no rule logic; VectoCheck steps out of the way |
+| Server uptime, latency, retry/race timing | **Out of scope** | Use load testing, monitoring, idempotency keys, or temporal model checking (`TLA+`) |
 
 ---
 
-## Who Can Use VectoCheck: 10 Real-World Sectors and Use Cases
+## Case Studies and Real Proof
 
-Teams shipping AI agents or high-stakes business rules run into the same failure mode: a prompt looks fine in testing, then slips on an edge case or an untrusted input in production. The outline below maps 10 sectors and illustrative companies whose teams face these exact risks (listed as examples of fit, not current VectoCheck customers or endorsements).
+<p align="center">
+  <img src="docs/assets/vectocheck-case-studies-hero.png" alt="Case Studies and Real Proof: Stripe Official AI Connector, GitHub Official AI Connector, and VectoBots Live Rust Code" width="760">
+</p>
+
+Every study below is an independent offline audit or live codebase test with zero undisclosed vendor exploits and full honest limitations documented in [`docs/case-studies/README.md`](docs/case-studies/README.md).
+
+| Study | What Was Tested | What VectoCheck Caught or Proved | Measured Results | Reports &amp; Files |
+| :--- | :--- | :--- | :--- | :--- |
+| **Case Study #01: Stripe AI Connector** | `stripe/ai` (`30` billing actions) | `0` bugs in Stripe; added `$500` refund and `$1,000` link ceilings without modifying Stripe code | `17` instant reads · `11` manager approvals · `2` blocked (`45/45` gateway, `91/91` mutations) | [Executive Report (PDF)](docs/case-studies/stripe-ai/VectoCheck-Teardown-01-Stripe-AI-Report.pdf) · [Technical Audit](docs/case-studies/stripe-ai/teardown-report.md) · [Sample `policy.air`](docs/case-studies/stripe-ai/gateway/policy.air) |
+| **Case Study #02: GitHub AI Connector** | `github/github-mcp-server` (`151` actions) | `0` bugs in GitHub; showed read-only starts off (`20` live writes open, `78/81` skipping confirmation) and added org/branch/secret rules | `69` instant reads · `27` draft writes · `55` blocked (`38/38` gateway, `100/100` mutations) | [Executive Report (PDF)](docs/case-studies/github-mcp/VectoCheck-Teardown-02-GitHub-MCP-Report.pdf) · [Technical Audit](docs/case-studies/github-mcp/teardown-report.md) · [Sample `policy.air`](docs/case-studies/github-mcp/gateway/policy.air) |
+| **Field Study: VectoBots Live Code** | `review.rs` (live Rust approval check) | Exposed read-verb bypasses (`get_delete`, `get_pay`, `search_and_forward`); a **1-line fix** made all `49/49` exported tests pass (`1,628` suite green) | `23/49` bugs exposed · `217/217` mutations (`100%`) · **`0` AI tokens** (`15–48s`) vs `807,751` tokens with manual AI | [Case Study Map](docs/case-studies/CASE_STUDY_MAP.md) · [A/B Test Report](docs/case-studies/vectobots-ab-test.md) |
+
+<details>
+<summary>See 10 real-world sectors and illustrative use cases (examples of fit, not customer endorsements)</summary>
 
 | # | Sector | Example Companies (Illustrative Fit) | Concrete Use Case | VectoCheck Track |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Payments & Corporate Spend** | Stripe, Ramp, Brex | Keep routine charges automatic, hold refunds or payouts over a dollar cap for manager sign-off, and block disallowed account changes before the payment API runs. | Track 1 (verify fee/refund math) + Track 2 (live Allow / Ask / Block gateway) |
-| 2 | **E-Commerce & Marketplaces** | Shopify, DoorDash, Airbnb | Pin down refund windows, promo caps, and order-state transitions in unit tests before shipping, and stop support bots from issuing credits above policy limits. | Track 1 + Track 2 |
+| 1 | **Payments &amp; Corporate Spend** | Stripe, Ramp, Brex | Keep routine balance checks automatic, hold refunds or payouts over a dollar cap for manager sign-off, and block disallowed account changes before the payment API runs. | Track 1 (verify fee/refund math) + Track 2 (live Allow / Ask / Block gateway) |
+| 2 | **E-Commerce &amp; Marketplaces** | Shopify, DoorDash, Airbnb | Pin down refund windows, promo caps, and order-state transitions in unit tests before shipping, and stop support bots from issuing credits above policy limits. | Track 1 + Track 2 |
 | 3 | **Customer Support Automation** | Zendesk, Intercom, Klarna | Catch compound tool names (like `get_delete` or `search_and_forward`) that hide destructive calls behind read verbs, and require human sign-off on external emails or refunds. | Track 1 + Track 2 |
-| 4 | **Enterprise CRM & Sales Ops** | Salesforce, HubSpot | Let AI sales agents draft outreach internally, pause bulk external sends for rep approval, and hard-block mass contact deletion or data exports across MCP connectors. | Track 2 (live gateway) + Track 1 (connector rules) |
-| 5 | **Healthcare Operations & Digital Health** | Epic Systems, Teladoc Health, Oscar Health | Allow clinical or intake assistants to read local records, hold any outbound patient message for staff sign-off, block sensitive fields from external endpoints, and log every decision to a tamper-evident audit chain. | Track 2 + Track 1 |
-| 6 | **Banking, Wealth & Insurance** | JPMorgan Chase, Robinhood, Lemonade | Verify eligibility rules, claim caps, and trade or transfer thresholds in loop-free contracts before deployment, and keep a hash-chained audit record for compliance review. | Track 1 + Track 2 |
-| 7 | **Developer Platforms & Cloud Ops** | GitHub, Datadog, Cloudflare | Let AI ops agents run read-only diagnostics (`list_logs`, `get_status`) automatically, pause production deploys or config edits for an engineer, and block destructive commands (`drop`, `delete`, `rotate_key`). | Track 2 + Track 1 |
-| 8 | **HR, Payroll & Recruiting** | Rippling, Gusto, Workday | Lock payroll math and role-permission rules with mutation-tested unit tests at build time, and gate AI HR bots before they edit compensation, send offer letters, or change access roles. | Track 1 + Track 2 |
-| 9 | **Logistics, Procurement & Supply Chain** | Flexport, Coupa, Instacart | Cap automated restocking and dispatch agents with per-session call budgets and spend limits so routine reorders run while large vendor orders or route cancellations wait for buyer approval. | Track 2 + Track 1 |
-| 10 | **Legal Tech, Accounting & Audit** | Harvey, Intuit, Clio | Enforce client-matter permissions, billing math, and filing gates so AI assistants draft internally, ask a partner before filing or sending anything outside, and preserve a verifiable audit log of every tool decision. | Track 1 + Track 2 |
+| 4 | **Enterprise CRM &amp; Sales Ops** | Salesforce, HubSpot | Let AI sales agents draft outreach internally, pause bulk external sends for rep approval, and hard-block mass contact deletion or data exports across MCP connectors. | Track 2 (live gateway) + Track 1 (connector rules) |
+| 5 | **Healthcare Operations &amp; Digital Health** | Epic Systems, Teladoc Health, Oscar Health | Allow clinical or intake assistants to read local records, hold any outbound patient message for staff sign-off, block sensitive fields from external endpoints, and log every decision to a tamper-evident audit chain. | Track 2 + Track 1 |
+| 6 | **Banking, Wealth &amp; Insurance** | JPMorgan Chase, Robinhood, Lemonade | Verify eligibility rules, claim caps, and trade or transfer thresholds in loop-free contracts before deployment, and keep a hash-chained audit record for compliance review. | Track 1 + Track 2 |
+| 7 | **Developer Platforms &amp; Cloud Ops** | GitHub, Datadog, Cloudflare | Let AI ops agents run read-only diagnostics (`list_logs`, `get_status`) automatically, pause production deploys or config edits for an engineer, and block destructive commands (`drop`, `delete`, `rotate_key`). | Track 2 + Track 1 |
+| 8 | **HR, Payroll &amp; Recruiting** | Rippling, Gusto, Workday | Lock payroll math and role-permission rules with mutation-tested unit tests at build time, and gate AI HR bots before they edit compensation, send offer letters, or change access roles. | Track 1 + Track 2 |
+| 9 | **Logistics, Procurement &amp; Supply Chain** | Flexport, Coupa, Instacart | Cap automated restocking and dispatch agents with per-session call budgets and spend limits so routine reorders run while large vendor orders or route cancellations wait for buyer approval. | Track 2 + Track 1 |
+| 10 | **Legal Tech, Accounting &amp; Audit** | Harvey, Intuit, Clio | Enforce client-matter permissions, billing math, and filing gates so AI assistants draft internally, ask a partner before filing or sending anything outside, and preserve a verifiable audit log of every tool decision. | Track 1 + Track 2 |
+
+</details>
 
 ---
 
-## How to Point Any AI Harness at Your Code and What You Get
+## Get Started in 5 Minutes
 
-### Step 1: Connect the Build-Time MCP (`https://vectocheck.vercel.app`)
+### Option 1: Zero-Install Hosted MCP (Track 1: Check Code &amp; Rules)
 
-Paste **`https://vectocheck.vercel.app`** into **any AI-assisted coding harness**. Nothing installs on your machine, no sign-in is needed, and nothing you send is saved between calls.
+Paste **`https://vectocheck.vercel.app`** into any AI coding harness. Nothing installs locally, no sign-in is required, and nothing you send stays saved between calls.
 
-**Fastest zero-terminal prompt** (paste into Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, or any MCP-compatible harness):
+**Fastest zero-terminal prompt** (paste into Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf, or any MCP client):
 
 ```text
 Connect VectoCheck from https://github.com/robbendana/vectocheck (or https://vectocheck.vercel.app for zero-install hosted tools) and set it up for my coding tool following docs/SETUP.md.
 ```
 
-Or add the connector manually:
+Once connected, try either starter prompt:
 
-<details open>
-<summary><b>Claude Web, Desktop &amp; Claude Code</b></summary>
+* **Audit existing code:** `"Scan this codebase with VectoCheck and tell me which rules need protecting."`
+* **Lock down a new rule:** `"Use VectoCheck to check my refund rules: up to 30 days, never more than what the customer paid, and anything over $500 asks a manager first."`
+
+**What you get back:**
+1. **Coverage score plus plain-English questions (`vectocheck_scan` + `vectocheck_confirm`):** Spots limits, formulas, role checks, state flows, and tool boundaries, then asks up to five A-or-B questions in everyday terms.
+2. **Shareable HTML &amp; Markdown report (`report: true`):** Builds `vectocheck-report.html` and `vectocheck-report.md` with Yes/No checkboxes and a copy-ready fix prompt.
+3. **Mutation stress-test (`vectocheck_verify` + `vectocheck_mutate`):** Flips operators (`>=` to `>`) and boolean checks until examples pin down 100% of intended paths.
+4. **Permanent unit tests plus CI drift guard (`vectocheck_export_tests`):** Outputs standard-library Python (`unittest`), TypeScript (`node:test`), Go (`testing`), Rust (`#[test]`), or neutral JSON (`vectocheck-testvectors/1`) alongside `vectocheck.lock.json` and `vectocheck_guard.py`.
+
+<details>
+<summary>Manual client setup: Claude Web/Desktop/Code, ChatGPT, Codex &amp; Google Antigravity</summary>
 
 * **Claude Web / Desktop (3 clicks):** Open **Settings -> Connectors -> Add custom connector**, name it `VectoCheck`, paste `https://vectocheck.vercel.app`, and switch it on in the chat tools menu.
 * **Claude Code (CLI):**
   ```bash
   claude mcp add --transport http vectocheck https://vectocheck.vercel.app --scope user
   ```
-
-</details>
-
-<details open>
-<summary><b>ChatGPT (Web &amp; Desktop)</b></summary>
-
-1. Open **Settings -> Apps & Connectors** (turn on Developer mode if shown) and click **Create**.
-2. Name it `VectoCheck`, paste `https://vectocheck.vercel.app`, set Authentication to **None**, and save.
-3. Switch **VectoCheck** on inside your chat tools menu.
-
-</details>
-
-<details open>
-<summary><b>OpenAI Codex (CLI &amp; App)</b></summary>
-
-```bash
-codex mcp add vectocheck --url https://vectocheck.vercel.app
-```
-
-Or add this block to `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.vectocheck]
-url = "https://vectocheck.vercel.app"
-```
-
-</details>
-
-<details open>
-<summary><b>Google Antigravity &amp; Other MCP Clients (Cursor, Windsurf, VS Code, Cline)</b></summary>
-
-Add this to `~/.gemini/config/mcp_config.json` (Antigravity) or your editor's MCP settings:
-
-```json
-{
-  "mcpServers": {
-    "vectocheck": {
-      "url": "https://vectocheck.vercel.app"
+* **ChatGPT (Web &amp; Desktop):** Open **Settings -> Apps &amp; Connectors** (turn on Developer mode if shown), click **Create**, set Name to `VectoCheck`, URL to `https://vectocheck.vercel.app`, Authentication to **None**, save, and switch it on in your chat tools menu.
+* **OpenAI Codex (CLI &amp; App):**
+  ```bash
+  codex mcp add vectocheck --url https://vectocheck.vercel.app
+  ```
+  Or add `[mcp_servers.vectocheck]` with `url = "https://vectocheck.vercel.app"` to `~/.codex/config.toml`.
+* **Google Antigravity, Cursor, Windsurf, VS Code, Cline:** Add to `~/.gemini/config/mcp_config.json` (Antigravity) or your editor's MCP config:
+  ```json
+  {
+    "mcpServers": {
+      "vectocheck": {
+        "url": "https://vectocheck.vercel.app"
+      }
     }
   }
-}
-```
+  ```
+
+See [`docs/SETUP.md`](docs/SETUP.md) for Windows PowerShell commands and [`docs/CONNECTOR.md`](docs/CONNECTOR.md) for hosted server details.
 
 </details>
 
-For full local setup (including Windows PowerShell commands, the 4 local skills, and local hooks), see [`docs/SETUP.md`](docs/SETUP.md) and [`docs/CONNECTOR.md`](docs/CONNECTOR.md).
+### Option 2: Self-Hosted Live Safety Gateway &amp; Local Plugin (Track 2 + All 17 Tools)
 
-### Step 2: Point Your AI at an Existing Repo or a New Rule
-
-Once connected, paste either prompt directly into your chat:
-
-* **To audit existing code:**
-  ```text
-  Scan this codebase with VectoCheck and tell me which rules need protecting.
-  ```
-* **To lock down a new business rule before writing code:**
-  ```text
-  Use VectoCheck to check my refund rules: up to 30 days, never more than what the customer paid, and anything over $500 asks a manager first.
-  ```
-
-### Step 3: What You Get Back
-
-1. **Coverage share and plain-English questions (`vectocheck_scan` + `vectocheck_confirm`):** VectoCheck inspects your repo, picks out rule-shaped logic (limits, formulas, role checks, state transitions, destructive tool calls), and tells you what share of the codebase it covers (for example, *"VectoCheck can protect about 12% of your app"*). Next, it asks up to five A-or-B questions in everyday words (*"Is this what you meant?"*) so you confirm edge cases yourself without reading code.
-2. **Shareable HTML and Markdown report (`report: true` / `--report`):** Passing `report: true` to `vectocheck_scan` (or running `bin/vectocheck scan <folder> --report <out>`) creates `vectocheck-report.html` and `vectocheck-report.md`. Non-technical founders can tick Yes or No on every assumed rule and copy the ready-made fix prompt at the bottom into any AI coding tool.
-3. **Mutation stress-test score (`vectocheck_verify` + `vectocheck_mutate`):** Passing examples can still hide loose checks. VectoCheck mutates operators (`>=` to `>`), boolean logic (`and` to `or`), and word lists, then prints a score such as *"Verified, but not complete: 85% pinned down, 2 gaps left"* alongside any vacuous rules that never fail.
-4. **Exported unit tests and CI drift guard (`vectocheck_export_tests`):** Exports standard-library tests for Python (`unittest`), TypeScript (`node:test`), Go (`testing`), Rust (`#[test]`), or neutral JSON (`vectocheck-testvectors/1`), plus `vectocheck.lock.json`, `vectocheck_guard.py`, and a GitHub Actions workflow. Once exported, CI catches future AI regressions without spending AI tokens.
-
-## Case Studies and Real Proof
-
-All case studies below are independent offline audits or live codebase checks with zero undisclosed vendor exploits and full honest limitations documented in [`docs/case-studies/README.md`](docs/case-studies/README.md):
-
-* **Case Study #01 — Stripe Official AI Connector (`stripe/ai`):** [4-Page Executive Report (PDF)](docs/case-studies/stripe-ai/VectoCheck-Teardown-01-Stripe-AI-Report.pdf) · [7-Slide LinkedIn Carousel (PDF)](docs/case-studies/stripe-ai/VectoCheck-Teardown-01-Stripe-AI-LinkedIn-Carousel.pdf) · [Starter `policy.air` (MIT)](docs/case-studies/stripe-ai/gateway/policy.air) · [Technical Audit](docs/case-studies/stripe-ai/teardown-report.md)
-  * `0` security bugs found in Stripe; mapped all `30` billing actions (`17` instant reads, `11` manager-approved writes under `$500` refund / `$1,000` link ceilings, `2` blocked calls) with **`45/45` gateway checks** and **`91/91` mutation checks (`100%`)**, modifying zero lines inside Stripe.
-* **Case Study #02 — GitHub Official AI Connector (`github/github-mcp-server`):** [4-Page Executive Report (PDF)](docs/case-studies/github-mcp/VectoCheck-Teardown-02-GitHub-MCP-Report.pdf) · [7-Slide LinkedIn Carousel (PDF)](docs/case-studies/github-mcp/VectoCheck-Teardown-02-GitHub-MCP-LinkedIn-Carousel.pdf) · [Starter `policy.air` (MIT)](docs/case-studies/github-mcp/gateway/policy.air) · [Technical Audit](docs/case-studies/github-mcp/teardown-report.md)
-  * `0` security bugs found in GitHub; showed read-only mode starts off (`20` live write tools open) and `78` of `81` write actions skip confirmation by default. Adding VectoCheck in front keeps **`69` reads instant**, pauses **`27` org-checked draft writes** for human sign-off, and blocks **`55` destructive/unlisted calls**, live `main` pushes, and leaked secrets (**`38/38` gateway checks**, **`100/100` mutation checks**).
-* **Field Case Study — VectoBots Approval Bypass (Live Rust Code):** We tested VectoCheck on live VectoBots connector code (`review.rs`), which decides when an AI connector tool call runs automatically or pauses for an approval card ([`docs/case-studies/CASE_STUDY_MAP.md`](docs/case-studies/CASE_STUDY_MAP.md), [`docs/case-studies/vectobots-ab-test.md`](docs/case-studies/vectobots-ab-test.md)):
-
-| Measure | Measured result |
-| :--- | :--- |
-| **Live bugs exposed** | **23 of 49** exported Rust tests failed on live code (`get_delete`, `get_pay`, `search_and_forward` skipped approval because they started with a read verb) |
-| **Fix size & outcome** | **1-line fix** in `review.rs` made **49 of 49** exported tests pass (full suite: 1,628 passed, 0 failed) |
-| **Mutation hardening** | Coverage rose from 18–40% to **217 of 217** mutations caught (100%), exposing 2 mislabelled tool names and 13 dead words in the spec |
-| **Regression cost (A/B test, n=1)** | Catching 5 refactor bugs took plain AI **807,751 tokens** (~160k per check); exported VectoCheck tests caught all 5 at **0 AI tokens** in 15–48 seconds each |
-
----
-
-## When to Use It vs When to Skip It
-
-`vectocheck_triage` scores every change automatically, so you never have to guess:
-
-| Situation | Triage verdict | Why |
-| :--- | :--- | :--- |
-| Money math, refunds, pricing, invoices, discounts | **FULL** | Catches off-by-one thresholds, rounding slips, and Int32 overflows before billing ships |
-| AI agent tool calls (`send`, `delete`, `pay`, `share`) | **FULL** | Pins word rules, argument shapes, and approval boundaries across all tool spellings |
-| Roles, permissions, signups, order lifecycles | **LIGHT / FULL** | Checks state transitions (`Pending` to `Shipped`), email/password rules, and role boundaries |
-| CSS, UI layout, colors, marketing copy, text tweaks | **SKIP** | Visual and copy tasks have no rule logic; VectoCheck steps out of the way |
-| Server uptime, latency, retry/race timing | **Out of scope** | Use load testing, monitoring, idempotency keys, or temporal model checking (TLA+) |
-
----
-
-## Track 2: Guard Live Agent Calls with the MCP Gateway
-
-When you want an actual **Allow / Ask Human / Block** firewall between **any AI coding harness** and live MCP tools, run `vectocheck gateway` locally. Every call hits `decide()` in a verified, loop-free `.air` policy and writes to a hash-chained audit log (`audit.jsonl`) *before* reaching the downstream server.
-
-### Step 0: Create or Tune Your `policy.air` in 2 Minutes (Any AI Harness)
-
-Track 2 only enforces what is written in your `policy.air` file. You do **not** hand-code it:
-* **Fastest path:** Copy a verified MIT starter policy ([Stripe billing gate](docs/case-studies/stripe-ai/gateway/policy.air) or [GitHub code gate](docs/case-studies/github-mcp/gateway/policy.air)) and ask any AI coding harness (*Antigravity, Claude Code, Codex, Cursor, ChatGPT, Windsurf*) to swap in your company dollar limits or approved branch names.
-* **Custom rule path:** Paste your plain-English rules into your AI harness alongside [`docs/GATEWAY.md`](docs/GATEWAY.md) and ask it to generate `policy.air` + `policy_examples.json`, then run `bin/vectocheck gateway check vectocheck-gateway.json` to prove zero loopholes before going live.
-
-Here is how the built-in email and payments demo (`tools/vectocheck/examples/gateway_demo/policy.air`) handles live requests:
+Run `vectocheck gateway` locally when you want an actual **Allow / Ask Human / Block** firewall in front of live MCP servers. Try the built-in mock email-and-payments demo (`tools/vectocheck/examples/gateway_demo/policy.air`) with nothing real sent:
 
 | What the AI tries to do | Verdict | What happens |
 | :--- | :--- | :--- |
-| Email a teammate (`sam@acme.test`) | **ALLOW** | Forwarded unchanged (up to 5 per session) |
+| Email a teammate (`sam@acme.test`) | **ALLOW** | Forwarded unchanged (up to `5` per session) |
 | Email an outside address (`stranger@evil.example`) | **ASK HUMAN** | Held until a human approves that exact call |
-| Send a $50 payment to `acct-42` | **ALLOW** | Whole dollars/cents up to $100 run automatically (up to 10 per session) |
-| Send a $500 payment to `acct-42` | **ASK HUMAN** | Amounts from $100.01 to $1,000.00 pause for sign-off |
-| Pay $1,500, leak a password, or close an account | **BLOCK** | Stopped immediately; the downstream server never sees it |
-
-Try the mock demo locally with nothing real sent:
+| Send a `$50` payment to `acct-42` | **ALLOW** | Whole dollars/cents up to `$100` run automatically (up to `10` per session) |
+| Send a `$500` payment to `acct-42` | **ASK HUMAN** | Amounts from `$100.01` to `$1,000.00` pause for sign-off |
+| Pay `$1,500`, leak a password, or close an account | **BLOCK** | Stopped cold; the downstream server never sees it |
 
 ```bash
+git clone https://github.com/robbendana/vectocheck.git
+cd vectocheck
 bin/vectocheck gateway check tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json
 bin/vectocheck gateway run tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json
 ```
 
-See [`docs/SETUP.md`](docs/SETUP.md) for Windows PowerShell, Claude Code, Codex, and Antigravity wiring, and [`docs/GATEWAY.md`](docs/GATEWAY.md) for human approval modes (`elicit`, `queue`, `/admin`), tool-definition pinning (`gateway lock`), and token-gated HTTP hosting (`/mcp`).
+Cloning the repo (Python 3.11+, zero external packages) also gives you all 17 local MCP tools (`save`, `run`, `audit`, `conform`, `doctor` alongside the 12 hosted tools), local `.vectocheck/` audit trails, and 4 workflow skills in [`skills/`](skills): `contract-first`, `vectocheck-scan`, `vectocheck-harden`, and `vectocheck-review-code`.
 
----
+In Claude Code, install everything (local MCP, all 4 skills, and auto-verify hooks) with two lines (set `VECTOCHECK_HOOKS=off` to pause hooks anytime):
 
-## The 4 Built-In Skills and Local Plugin
+```text
+/plugin marketplace add robbendana/vectocheck
+/plugin install vectocheck@vectocheck
+```
 
-Cloning the repository (Python 3.11+, zero external packages) unlocks all 17 local MCP tools (adding `vectocheck_save`, `vectocheck_run`, `vectocheck_audit`, `vectocheck_conform`, `vectocheck_doctor`), local `.vectocheck/` audit trails, and 4 portable workflow skills in [`skills/`](skills):
+For Windows PowerShell plus Codex and Antigravity local wiring, see [`docs/SETUP.md`](docs/SETUP.md). For human approval modes (`elicit`, `queue`, `/admin`), tool pinning (`gateway lock`), and HTTP hosting, see [`docs/GATEWAY.md`](docs/GATEWAY.md).
 
-| Skill | What it does |
-| :--- | :--- |
-| `contract-first` | Turns plain-English rules into a verified `.air` contract and examples before code is written |
-| `vectocheck-scan` | Scans an existing codebase to find rule-shaped logic VectoCheck can protect |
-| `vectocheck-harden` | Runs mutation checks until examples pin down 100% of edge cases |
-| `vectocheck-review-code` | Exports native tests (Python, TypeScript, Go, Rust) and a drift guard to keep shipping code honest |
+### Verify Your Setup in 30 Seconds
 
-* **Claude Code (Plugin: installs local MCP, all 4 skills, and auto-verify hooks):**
-  ```text
-  /plugin marketplace add robbendana/vectocheck
-  /plugin install vectocheck@vectocheck
-  ```
-  Verify with `bin/vectocheck doctor` (or ask Claude to call `vectocheck_doctor`):
-  ```text
-  VectoCheck 0.6.0: OK (Python 3.12, verifier and runtime load, plugin pinned 0.6.0); hooks ON (...)
-  ```
-  Hooks re-verify whenever a contract, manifest, or examples file changes and block finishing while a contract fails. Set `VECTOCHECK_HOOKS=off` to disable hooks.
-* **Codex and Antigravity:** Copy-paste local MCP and skill commands (including Windows PowerShell) are in [`docs/SETUP.md`](docs/SETUP.md).
+| Check | Command or Step | What You Should See |
+| :--- | :--- | :--- |
+| **1. Hosted MCP live** | `curl -sf https://vectocheck.vercel.app/healthz` | JSON containing `"ok": true`, `"version": "0.6.0"`, and all `12` tool names |
+| **2. Local CLI &amp; plugin** | `bin/vectocheck doctor` | `VectoCheck 0.6.0: OK (Python 3.12, verifier and runtime load, plugin pinned 0.6.0)` |
+| **3. Safety gateway demo** | `bin/vectocheck gateway check tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json` | Policy hash verified and **`23 of 23 examples pass.`** |
+| **4. Full local test gate** | `python ci/verify_all.py` | Zero-dep audit, Python plus Rust verifiers, `71` exploit vectors rejected, parity fuzzers, engines, and `546/547` benchmark green |
 
 ---
 
 ## Under the Hood
 
-VectoCheck (`.air`) is a decidable, capability-safe intermediate representation for software rules and AI agent harnesses: strict DAG call graphs, no loops or recursion, explicit `effects [...]`, and `Result[T, E]` totality. The repository holds the formal spec, two parser-based static verifiers (Python and zero-dependency Rust), two interpreters with identical semantics (Python reference runtime and zero-dependency Rust engine compiling to native C ABI and WebAssembly), a local trace inspector, and an adversarial red-team suite.
+VectoCheck (`.air`) is a decidable, capability-safe intermediate representation: strict DAG call graphs, no loops or recursion, explicit `effects [...]`, and `Result[T, E]` totality. The repository ships the formal grammar, two matching static verifiers (Python and zero-dependency Rust), and two interpreters with identical behavior across Python, native C ABI, and WebAssembly.
 
-The contract is the program: `specs/contracts/agent_harness.air` is verified first, then interpreted step by step without a hand-written harness beside it. All Python packages target Python 3.10+ (3.11+ for `vectocheck` CLI/MCP/Gateway) with zero third-party packages. The Rust crate has zero external crates.
+The contract itself is the program: `specs/contracts/agent_harness.air` is verified first and executed step by step with no hand-written harness beside it. Every Python package targets Python 3.10+ (`3.11+` for the `vectocheck` CLI, MCP server, and gateway) with zero third-party packages, and the Rust crate uses zero external crates.
 
-<img src="docs/assets/vectocheck-verification-graph.png" alt="Dual-Engine Verification and Differential Parity across Python, Rust, WebAssembly, and C ABI" width="100%" />
+<p align="center">
+  <img src="docs/assets/vectocheck-verification-graph.png" alt="Dual-Engine Verification and Differential Parity across Python, Rust, WebAssembly, and C ABI" width="760">
+</p>
 
-## Layout
+<details>
+<summary>Repository Layout</summary>
 
 | Path | Contents |
 | :--- | :--- |
@@ -312,19 +290,26 @@ The contract is the program: `specs/contracts/agent_harness.air` is verified fir
 | `tests/fixtures/invalid_vectors/` | 71 exploit `.air` files both verifiers must reject with the code listed in `EXPECTED.tsv` |
 | `tests/fixtures/valid_vectors/` | 5 valid `.air` files both verifiers must accept |
 | `docs/` | `SETUP.md`, `CONNECTOR.md`, `GATEWAY.md`, `ARCHITECTURE.md`, `RELEASING.md`, `GENERALITY_AUDIT.md`, `VECTOCHECK_ASSESSMENT.md`, `INDEPENDENT_ASSESSMENT.md`, `case-studies/`, `redteam/`, `assets/` |
-| `.github/` | `CODEOWNERS`, issue template, and workflows: `ci-verify.yml`, `fuzz-adversarial.yml`, `rust-zero-dep-audit.yml`, `release-to-vercel.yml` |
-| `ci/` | `verify_all.py` (Windows/macOS/Linux), `verify_all.sh`, `check_vectors.sh`, and `check_zero_deps.py` |
+| `.github/` | `CODEOWNERS`, issue template, and workflows (`ci-verify.yml`, `fuzz-adversarial.yml`, `rust-zero-dep-audit.yml`, `release-to-vercel.yml`) |
+| `ci/` | `verify_all.py` (Windows/macOS/Linux), `verify_all.sh`, `check_vectors.sh`, `check_zero_deps.py` |
 | `BRAND.md`, `CONTRIBUTING.md`, `SECURITY.md`, `CLAUDE.md`, `AGENTS.md` | Brand kit, contributor rules, security policy, and assistant invariants |
 
-## Running everything locally
+</details>
 
-One command runs every check in the same order as CI (use `python ci/verify_all.py` on Windows, macOS, or Linux, or `ci/verify_all.sh` on POSIX):
+<details>
+<summary>CI Status, Local Verification Commands &amp; Audit Key</summary>
+
+[![ci-verify](https://github.com/robbendana/vectocheck/actions/workflows/ci-verify.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/ci-verify.yml)
+[![fuzz-adversarial](https://github.com/robbendana/vectocheck/actions/workflows/fuzz-adversarial.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/fuzz-adversarial.yml)
+[![rust-zero-dep-audit](https://github.com/robbendana/vectocheck/actions/workflows/rust-zero-dep-audit.yml/badge.svg)](https://github.com/robbendana/vectocheck/actions/workflows/rust-zero-dep-audit.yml)
+
+**Run everything in CI order** (`python ci/verify_all.py` on Windows/macOS/Linux, or `ci/verify_all.sh` on POSIX):
 
 ```bash
 python ci/verify_all.py   # or ci/verify_all.sh on macOS/Linux
 ```
 
-Or run step by step (on Windows PowerShell, set `PYTHONPATH` with `;` and use `python`):
+Or run individual steps (on Windows PowerShell, separate `PYTHONPATH` paths with `;` and invoke `python`):
 
 ```bash
 export PYTHONPATH=$PWD/verifiers/python:$PWD/runtimes/python:$PWD/inspector/dashboard
@@ -333,10 +318,8 @@ export PYTHONPATH=$PWD/verifiers/python:$PWD/runtimes/python:$PWD/inspector/dash
 python -m vectocheck_py.cli specs/contracts/agent_harness.air
 python -m vectocheck_py.cli tests/fixtures/invalid_vectors/loop_attack.air
 
-# Python unit tests
+# Python unit tests & red-team suite
 for d in verifiers/python runtimes/python inspector/dashboard; do (cd $d && python -m unittest discover -s tests -v); done
-
-# Red-team suite and fuzzer
 (cd tests/redteam && PYTHONPATH=$PYTHONPATH:. python -m unittest discover -s tests -v)
 
 # Rust validator tests and CLI check
@@ -355,16 +338,59 @@ runtimes/engine/build.sh && node --test runtimes/engine/tests/engine.test.mjs
 bin/vectocheck bench check
 ```
 
-The runtime, dashboard, CLI tools, and red-team suites import `vectocheck_py` directly because the runtime has no second parser, so `PYTHONPATH` must include `verifiers/python`.
+Set `VECTOCHECK_AUDIT_KEY` (hex, at least 32 hex characters) before starting the dashboard or gateway to make the audit log HMAC-keyed. Without it, the log still catches edits, truncation, or deletion through its SHA-256 chain and `.head` anchor, though an attacker with write access to both files could rebuild them together.
 
-## Audit log key
-
-Set `VECTOCHECK_AUDIT_KEY` (hex, at least 32 hex characters) before starting the dashboard or gateway to make the audit log HMAC-keyed. Without it, the log still detects edits, truncation, or deletion through its SHA-256 chain and `.head` anchor, though someone with write access to both files could rebuild them together.
+</details>
 
 ---
 
-## The Vecto Lineup, Contributing, Security and License
+## Coming Next (v0.7.0)
 
-Part of the open-source Vecto lineup by Roberto J. Bendana: **VectoBots** (multi-agent workspace), **VectoSpec** (workflow guardrails and shared memory), and **VectoCheck** (verified rule checker and Allow / Ask / Block MCP safety gate).
+In active development on branch `solver/v0.7.0` (everything above ships today in `v0.6.0`):
 
-* [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [BRAND.md](BRAND.md) · [LICENSE](LICENSE) (MIT License, Copyright © 2026 Roberto J. Bendana)
+* **Built-in zero-dependency proof engine:** Moves from testing examples to mathematically proving `.air` rules across every reachable path in Python and Rust with zero external libraries. Returns **Verified** (double-checked by an independent proof certificate checker), **Refuted** (with a real replayed counterexample and zero false alarms), or **Inconclusive** on dynamic text transforms, closing the final open benchmark check (`547/547`).
+* **Opt-in multi-step session rules (`prior_tools`):** Adds trusted host-tracked session history without breaking existing `v0.6.0` policies, so the live gateway can block sequence risks across a session (for example, blocking outside sends after reading a private database).
+
+---
+
+## The Vecto Open-Source Suite
+
+VectoCheck belongs to an ecosystem of free, MIT-licensed tools built around bring-your-own AI intelligence with zero vendor markups:
+
+<p align="center">
+  <img src="docs/assets/vecto-suite-roadmap.png" alt="The Vecto Open-Source Suite: VectoBots (Live), VectoCheck (Live), VectoSpec (Live), and VectoCode (Coming Next, Local-First AI Coding Harness)" width="760">
+</p>
+
+| Tool | What It Does | Status | Link |
+| :--- | :--- | :--- | :--- |
+| **VectoBots** | Self-hosted multi-bot AI headquarters with live virtual desktops, live voice calls, visual review boards, and automated workflows | `LIVE` | [github.com/robbendana/vectobots](https://github.com/robbendana/vectobots) |
+| **VectoCheck** *(This Repo)* | Deterministic build-time rule checker plus self-hosted **Allow / Ask Human / Block** MCP safety gateway | `LIVE` | [github.com/robbendana/vectocheck](https://github.com/robbendana/vectocheck) · [vectocheck.vercel.app](https://vectocheck.vercel.app) |
+| **VectoSpec** | Structured AI build contracts, shared memory, plus specification templates | `LIVE` | [github.com/robbendana/vectospec](https://github.com/robbendana/vectospec) |
+| **VectoCode** | Local-first AI coding harness with isolated worktree tasks, multi-mode voice steering, and interactive previews | `COMING NEXT` | Standalone Repo |
+
+---
+
+## Documentation and License
+
+* [Setup Guide](docs/SETUP.md): Quick setup for Claude Code, Codex, Antigravity, plus Windows PowerShell.
+* [Hosted MCP Guide](docs/CONNECTOR.md): How the zero-install connector works, rate caps, and local testing.
+* [Runtime Safety Gateway](docs/GATEWAY.md): Writing custom `policy.air` files, approvals, tool pinning, and HTTP hosting.
+* [Repository Architecture](docs/ARCHITECTURE.md) &amp; [Case Studies Index](docs/case-studies/README.md).
+* [Benchmark Rules](benchmark/README.md): How the `546/547` score bar and frontier checks work.
+* [Contributing](CONTRIBUTING.md), [Security Policy](SECURITY.md), &amp; [MIT License](LICENSE) (Copyright © 2026 Roberto J. Bendana).
+
+---
+
+## Brand Kit
+
+Official VectoCheck vector logos, wordmarks, diagrams, plus color palette rules live in [`BRAND.md`](BRAND.md) and [`docs/assets/`](docs/assets) under the MIT License:
+
+| Asset | SVG | PNG |
+| :--- | :---: | :---: |
+| **App Icon (Obsidian Tile)** | [SVG](docs/assets/vectocheck-logo.svg) | [PNG](docs/assets/vectocheck-logo.png) |
+| **App Icon (Transparent)** | [SVG](docs/assets/vectocheck-logo-transparent.svg) | · |
+| **Wordmark Lockup (Dark &amp; Light)** | [Dark SVG](docs/assets/vectocheck-wordmark-dark.svg) · [Light SVG](docs/assets/vectocheck-wordmark-light.svg) | · |
+| **Hero &amp; Architecture Visuals** | · | [Hero](docs/assets/vectocheck-hero.png) · [Architecture](docs/assets/vectocheck-architecture.png) · [Two Tracks](docs/assets/vectocheck-two-tracks-flow.png) · [Track 1](docs/assets/vectocheck-track1-atoz.png) · [Track 2](docs/assets/vectocheck-track2-atoz.png) · [Case Studies](docs/assets/vectocheck-case-studies-hero.png) · [Verification](docs/assets/vectocheck-verification-graph.png) |
+| **Vecto Open-Source Suite Card** | · | [PNG](docs/assets/vecto-suite-roadmap.png) |
+
+When sharing VectoCheck visuals, include: `VectoCheck by Roberto J. Bendana | https://github.com/robbendana/vectocheck (MIT License)`.
