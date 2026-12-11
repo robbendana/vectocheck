@@ -193,12 +193,12 @@ fn f(x: String) -> Result[Int32, String] effects []
                 self.assertTrue(matches(model))
                 self.assertTrue(all(-2 <= model[s] <= 2 for s in slots))
 
-    def test_unknown_numeric_operations_and_refinement(self):
-        for pre, types, param, post in [
-            ("requires x + 1 > 0", "", "Int32", "true"),
-            ("", "type Small = Int32 where self + 1 > self", "Small", "x < 2147483647"),
-            ("", "", "Int32", "x + 1 > x or x == 2147483647"),
-            ("", "", "Int32", "x == 2147483647 or x + 1 > x"),
+    def test_numeric_evaluation_order_and_unsupported_refinement(self):
+        for pre, types, param, post, verdict in [
+            ("requires x + 1 > 0", "", "Int32", "true", "Inconclusive"),
+            ("", "type Small = Int32 where self + 1 > self", "Small", "x < 2147483647", "Inconclusive"),
+            ("", "", "Int32", "x + 1 > x or x == 2147483647", "Inconclusive"),
+            ("", "", "Int32", "x == 2147483647 or x + 1 > x", "Verified"),
         ]:
             with self.subTest(pre=pre, post=post, param=param):
                 self.verdict(f'''
@@ -206,4 +206,4 @@ fn f(x: String) -> Result[Int32, String] effects []
 fn f(x: {param}) -> Result[Int32, String] effects [] {pre}
   ensures {post}
 {{ return Ok(0) }}
-''', "Inconclusive")
+''', verdict)

@@ -22,6 +22,12 @@ class Slot:
 
 
 @dataclass(frozen=True)
+class _Shift:
+    slot: Slot
+    offset: int
+
+
+@dataclass(frozen=True)
 class Ctor:
     name: str
     args: tuple = ()
@@ -85,6 +91,8 @@ def _bool(value):
 
 
 def _kind(value):
+    if isinstance(value, _Shift):
+        return "Int32"
     if isinstance(value, Slot):
         return value.kind
     return {int: "Int32", str: "String", bool: "Bool"}.get(type(value))
@@ -119,6 +127,12 @@ def _eq(a, b):
 def _le(a, b, offset=0):
     if _kind(a) != "Int32" or _kind(b) != "Int32":
         raise Unknown("unsupported comparison")
+    if isinstance(a, _Shift):
+        offset -= a.offset
+        a = a.slot
+    if isinstance(b, _Shift):
+        offset += b.offset
+        b = b.slot
     if type(a) is int and type(b) is int:
         return a - b <= offset
     return Atom("le", a, (b, offset))
@@ -169,7 +183,24 @@ class _Solver:
             return None
         raise Unknown("unsupported type or refinement: " + n)
 
-    def expr(self, e, env):
+    def arithmetic(self, op, a, b, guard):
+        if op == "+" and type(a) is int and type(b) is not int:
+            a, b = b, a
+        if _kind(a) != "Int32" or type(b) is not int:
+            raise Unknown("arithmetic outside one-variable Int32 scope")
+        offset = b if op == "+" else -b
+        if type(a) is int:
+            value = a + offset
+        elif isinstance(a, _Shift):
+            value = _Shift(a.slot, a.offset + offset)
+        else:
+            value = _Shift(a, offset)
+        outside = _or(_le(value, INT32_MIN, -1), _le(INT32_MAX, value, -1))
+        if self.solve(_and(guard, outside))[0] != "empty":
+            raise Unknown("Int32 arithmetic range not proved")
+        return value
+
+    def expr(self, e, env, guard=True):
         self.step()
         if isinstance(e, Lit):
             v = e.value
@@ -180,31 +211,36 @@ class _Solver:
             if e.ident in env:
                 return env[e.ident]
             if e.ident in self.module.consts:
-                return self.expr(self.module.consts[e.ident].value, {})
+                return self.expr(self.module.consts[e.ident].value, {}, guard)
             if e.ident == "None" or e.ident in self.checked.ctors:
                 return Ctor(e.ident)
         if isinstance(e, Field):
-            obj = self.expr(e.obj, env)
+            obj = self.expr(e.obj, env, guard)
             if isinstance(obj, Record):
                 try:
                     return obj.get(e.name)
                 except KeyError:
                     raise Unknown("unknown field") from None
         if isinstance(e, Unary) and e.op == "not":
-            return _not(_bool(self.expr(e.operand, env)))
+            return _not(_bool(self.expr(e.operand, env, guard)))
         if (isinstance(e, Unary) and e.op == "-" and isinstance(e.operand, Lit)
                 and type(e.operand.value) is int and 0 <= e.operand.value <= INT32_MAX):
             self.step()  # literal operand
             return -e.operand.value
         if isinstance(e, Binary):
-            a = self.expr(e.left, env)
+            a = self.expr(e.left, env, guard)
             if e.op in ("and", "or"):
                 a = _bool(a)
                 if (e.op == "and" and a is False) or (e.op == "or" and a is True):
                     return a
-                b = _bool(self.expr(e.right, env))
+                right_guard = _and(guard, a if e.op == "and" else _not(a))
+                if self.solve(right_guard)[0] == "empty":
+                    return a
+                b = _bool(self.expr(e.right, env, right_guard))
                 return _and(a, b) if e.op == "and" else _or(a, b)
-            b = self.expr(e.right, env)
+            b = self.expr(e.right, env, guard)
+            if e.op in ("+", "-"):
+                return self.arithmetic(e.op, a, b, guard)
             if e.op in ("==", "!="):
                 eq = _eq(a, b)
                 return eq if e.op == "==" else _not(eq)
@@ -216,9 +252,9 @@ class _Solver:
             n = e.callee.ident
             if n not in env and n not in self.module.functions and n not in self.module.caps:
                 if n in ("Ok", "Err", "Some") or n in self.checked.ctors:
-                    return Ctor(n, tuple(self.expr(x, env) for x in e.args))
+                    return Ctor(n, tuple(self.expr(x, env, guard) for x in e.args))
                 if n in PREDICATES and len(e.args) == 2:
-                    a, b = (self.expr(x, env) for x in e.args)
+                    a, b = (self.expr(x, env, guard) for x in e.args)
                     if _kind(a) == "String" and type(b) is str:
                         if type(a) is str:
                             return holds(n, a, b)
@@ -378,13 +414,13 @@ class _Solver:
             self.step()
             try:
                 if isinstance(s, Return):
-                    yield "return", guard, self.expr(s.value, env)
+                    yield "return", guard, self.expr(s.value, env, guard)
                     return
                 if isinstance(s, Let):
-                    env = {**env, s.name: self.expr(s.value, env)}
+                    env = {**env, s.name: self.expr(s.value, env, guard)}
                     continue
                 if isinstance(s, If):
-                    cond = _bool(self.expr(s.cond, env))
+                    cond = _bool(self.expr(s.cond, env, guard))
                     fall = False
                     for block, test in ((s.then, cond), (s.orelse, _not(cond))):
                         path = _and(guard, test)
@@ -403,7 +439,7 @@ class _Solver:
                         return
                     continue
                 if isinstance(s, MatchExpr) and self.tier_path is not None:
-                    tag = self.expr(s.scrutinee, env)
+                    tag = self.expr(s.scrutinee, env, guard)
                     if not isinstance(tag, Ctor) or tag.args or tag.name not in self.variants:
                         raise Unknown("unsupported match value")
                     _, block = select_tier_arm(s, tag.name, self.variants, self.step)
@@ -473,7 +509,7 @@ def _check_partition(solver, fn, name):
         for expr in fn.requires:
             if solver.solve(entry)[0] == "empty":
                 return Report("Verified", "proved_empty")
-            entry = _and(entry, _bool(solver.expr(expr, env)))
+            entry = _and(entry, _bool(solver.expr(expr, env, entry)))
         outcome, _ = solver.solve(entry)
         if outcome == "empty":
             return Report("Verified", "proved_empty")
@@ -487,12 +523,14 @@ def _check_partition(solver, fn, name):
             post = {**env, "result": value}
             for expr in fn.ensures:
                 try:
-                    negated = _and(path, _not(_bool(solver.expr(expr, post))))
+                    condition = _bool(solver.expr(expr, post, path))
+                    negated = _and(path, _not(condition))
                     status, model = solver.solve(negated)
                 except Unknown as exc:
                     reason = reason or str(exc)
                     break
                 if status == "empty":
+                    path = _and(path, condition)
                     continue
                 if status == "witness":
                     args = tuple(solver.concrete(env[p.name], model) for p in fn.params)
