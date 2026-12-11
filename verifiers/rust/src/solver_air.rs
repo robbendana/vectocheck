@@ -305,6 +305,38 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn report_parity_fixtures() {
+        macro_rules! fixtures {
+            ($($name:literal),+ $(,)?) => {
+                [$(($name, include_str!(concat!(
+                    "../../../tests/fixtures/solver_parity/", $name, ".air"
+                )))),+]
+            };
+        }
+        for (name, source) in fixtures!(
+            "early_amount", "guarded_debit", "guarded_fee", "impossible_limit",
+            "missing_fee", "unguarded_fee", "unreachable_amount",
+        ) {
+            let report = check(source, "quote", 50_000);
+            let eligibility = match report.eligibility {
+                Eligibility::Unknown => "unknown",
+                Eligibility::Witnessed => "witnessed",
+                Eligibility::ProvedEmpty => "proved_empty",
+            };
+            let (verdict, clause, witness) = match report.verdict {
+                Verdict::Verified => ("Verified", "null".to_owned(), "null".to_owned()),
+                Verdict::Inconclusive => ("Inconclusive", "null".to_owned(), "null".to_owned()),
+                Verdict::Refuted { clause, witness } => {
+                    assert_eq!(replay(source, "quote", &witness), Some(clause));
+                    ("Refuted", clause.to_string(), format!("{witness:?}"))
+                }
+            };
+            // These are fixed fixture names; the only payload is scalar test data.
+            println!(r#"AIR_PARITY ["{name}","{verdict}","{eligibility}",{clause},{witness}]"#);
+        }
+    }
+
+    #[test]
     fn proves_guarded_fee_and_debit() {
         assert_eq!(check(FEE, "quote", 10_000).verdict, Verdict::Verified);
         let debit = FEE.replace("x < 2147483647", "x > (-2147483647 - 1)")

@@ -165,3 +165,16 @@ proved-empty input set, and unknown eligibility. A proved-empty entry
 can be Verified without executing the body, but only after previously
 evaluated preconditions establish the contradiction. A later false
 precondition cannot cover up an earlier expression that might overflow.
+
+### Reproducible straight-line parity check (D-05e)
+
+From the repository root, with Python and Cargo available:
+
+    PYTHONPATH=tools/vectocheck:verifiers/python:runtimes/python python ci/check_solver_parity.py
+
+Both engines read the same seven synthetic fee fixtures. Check the verdict,
+input eligibility and failed clause against fixed expected results. For a
+refutation, the Rust test replays its witness in Rust and the runner replays
+that witness in Python; the engines need not pick the same valid witness.
+The fixtures cover the supported straight-line subset only. This uses
+a Rust test target, changes no public interface, and invokes no live tools.
