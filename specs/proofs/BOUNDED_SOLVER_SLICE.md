@@ -198,3 +198,14 @@ the arm's bindings go out of scope but its input constraints still hold.
 Both arms must be covered for a proof. A real replayed failed clause can
 refute the rule even if a different arm remains inconclusive. Unsupported
 guards, budget exhaustion and missing supported returns do not certify.
+
+### Interpreter boundary observations (D-05h)
+
+The shared runner also exercises explicit numeric boundary points in the
+ordinary Python interpreter, independently of either solver's witness
+selection. For the ordered fee requirement, 99 returns 100, 100 is rejected,
+and Int32 MAX is rejected before adding. Reversing the conditions makes MAX
+fault instead. The nested fee continuation checks that inner bindings are
+discarded while input constraints are kept. A failed promise is confirmed
+by the interpreter's actual root event. These points are regression checks,
+not a proof that all inputs behave this way.

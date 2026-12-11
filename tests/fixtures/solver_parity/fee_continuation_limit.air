@@ -1,0 +1,8 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+  requires x >= 0
+  ensures result == Ok(x)
+{ if x >= 100 { return Ok(x) } else { let fee = 999 }
+  let fee = x + 1
+  if fee > 100 { return Ok(0) }
+  return Ok(fee - 1) }

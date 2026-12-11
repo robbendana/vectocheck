@@ -20,6 +20,9 @@ EXPECTED = {
     "nested_fee_return": ("Verified", "witnessed", None),
     "pruned_fee_arm": ("Verified", "witnessed", None),
     "scoped_fee_fallthrough": ("Verified", "witnessed", None),
+    "fee_continuation_limit": ("Verified", "witnessed", None),
+    "fee_limit_ordered": ("Verified", "witnessed", None),
+    "fee_limit_reversed": ("Inconclusive", "unknown", None),
     "early_amount": ("Inconclusive", "unknown", None),
     "guarded_debit": ("Verified", "witnessed", None),
     "guarded_fee": ("Verified", "witnessed", None),
@@ -28,6 +31,48 @@ EXPECTED = {
     "unguarded_fee": ("Inconclusive", "witnessed", None),
     "unreachable_amount": ("Verified", "proved_empty", None),
 }
+
+# These known results are deliberately independent of either solver's witness.
+# A rejected entry and an arithmetic fault are different observations.
+MIN, MAX = -(1 << 31), (1 << 31) - 1
+BOUNDARY = {
+    "fee_limit_ordered": (
+        (MIN, ("ok", MIN + 1)), (99, ("ok", 100)),
+        (100, ("rejected", 1)), (MAX, ("rejected", 1)),
+    ),
+    "fee_limit_reversed": (
+        (99, ("ok", 100)), (100, ("rejected", 1)),
+        (MAX, ("fault", "Int32 overflow")),
+    ),
+    "fee_continuation_limit": (
+        (-1, ("rejected", 1)), (0, ("ok", 0)), (99, ("ok", 99)),
+        (100, ("ok", 100)), (MAX, ("ok", MAX)),
+    ),
+    "missing_fee": ((0, ("failed_promise", 2)), (MAX, ("rejected", 1))),
+    "fee_sibling_unknown": (
+        (MIN, ("fault", "Int32 overflow")), (0, ("ok", 0)), (1, ("ok", 1)),
+    ),
+}
+
+
+def observe_quote(checked, value):
+    # The fixed, pure fixtures cannot forge an Err return: their bodies return
+    # only Ok. A genuine failed promise additionally requires the root event.
+    replay = _Replay(checked)
+    result = replay.call("quote", [value])
+    if replay.clause is not None:
+        require(result.name == "Err" and result.args == (f"EnsuresViolated: quote clause {replay.clause}",),
+                f"Unexpected return after observed promise failure: {result}")
+        return ("failed_promise", replay.clause)
+    if result.name == "Ok" and len(result.args) == 1:
+        return ("ok", result.args[0])
+    if result.name == "Err" and len(result.args) == 1:
+        error = result.args[0]
+        if error == "RequiresViolated: quote clause 1":
+            return ("rejected", 1)
+        if error == "RuntimeFault: Int32 overflow":
+            return ("fault", "Int32 overflow")
+    raise SystemExit(f"Unexpected interpreter outcome for input {value}: {result}")
 
 
 def require(condition, message):
@@ -46,7 +91,9 @@ def main():
          "--", "--exact", "--nocapture"],
         cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True, timeout=180,
     )
+    require(BOUNDARY.keys() <= EXPECTED.keys(), "Interpreter samples refer to missing fixtures")
     seen = set()
+    observations = 0
     for line in result.stdout.splitlines():
         if not line.startswith(PREFIX):
             continue
@@ -56,6 +103,10 @@ def main():
         source = (FIXTURES / f"{name}.air").read_text(encoding="utf-8")
         checked, problem = check_contract(source)
         require(problem is None, f"{name}: {problem}")
+        for value, expected in BOUNDARY.get(name, ()):
+            actual = observe_quote(checked, value)
+            require(actual == expected, f"{name} input {value}: interpreter={actual}, expected={expected}")
+            observations += 1
         report = check_function(checked, "quote", budget=50_000)
         python = (report.verdict, report.eligibility, report.clause)
         rust = (verdict, eligibility, clause)
@@ -69,6 +120,7 @@ def main():
             require(witness is None, f"{name}: unexpected Rust counterexample")
     require(seen == EXPECTED.keys(), f"Missing Rust fixture rows: {EXPECTED.keys() - seen}")
     print(f"{len(seen)} shared AIR cases agree; Rust counterexamples replay in Python")
+    print(f"{observations} independent interpreter boundary observations matched")
 
 
 if __name__ == "__main__":

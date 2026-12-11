@@ -476,7 +476,8 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
             "guarded_conjunction", "early_conjunction", "stopped_conjunction",
             "stopped_disjunction", "ordered_negation",
             "pruned_fee_arm", "fee_sibling_refuted", "fee_sibling_unknown",
-            "scoped_fee_fallthrough", "nested_fee_return",
+            "scoped_fee_fallthrough", "nested_fee_return", "fee_limit_ordered",
+            "fee_limit_reversed", "fee_continuation_limit",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
