@@ -109,7 +109,7 @@ impl Adapter {
             Outcome::Feasible(witness) => {
                 if self.valid_witness(&witness) { Some(Some(witness)) } else { None }
             }
-            Outcome::Contradiction => Some(None),
+            Outcome::Contradiction(_) => Some(None),
             Outcome::Inconclusive => None,
         };
         self.assumptions.pop();
@@ -250,7 +250,7 @@ impl Adapter {
     fn record_feasible(&mut self, out: &mut ConditionPaths, truth: bool, guard: Vec<Bound>) {
         match self.reachable(&guard) {
             Outcome::Feasible(_) => out.add(truth, guard),
-            Outcome::Contradiction => {}
+            Outcome::Contradiction(_) => {}
             Outcome::Inconclusive => out.unresolved = true,
         }
     }
@@ -605,7 +605,7 @@ impl<'a> Body<'a> {
             return if unresolved { Verdict::Inconclusive } else { Verdict::Verified };
         }
         match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
-            Outcome::Contradiction => Verdict::Verified,
+            Outcome::Contradiction(_) => Verdict::Verified,
             Outcome::Feasible(model) if adapter.valid_witness(&model) => {
                 *eligibility = Eligibility::Witnessed;
                 self.walk(adapter, statements, self.entry.clone(), Vec::new(), 0)
@@ -698,7 +698,7 @@ impl<'a> Body<'a> {
                 return Verdict::Inconclusive;
             };
             match adapter.reachable(&[lo, hi]) {
-                Outcome::Contradiction => continue,
+                Outcome::Contradiction(_) => continue,
                 Outcome::Inconclusive => { unresolved = true; continue; }
                 Outcome::Feasible(_) => {}
             }

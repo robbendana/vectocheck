@@ -13,7 +13,7 @@ pub(crate) struct Bound {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Feasible(Vec<i32>),
-    Contradiction,
+    Contradiction(Vec<usize>),
     Inconclusive,
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn solve(slots: usize, constraints: &[Bound], budget: &mut usize) -> 
         if iteration + 1 == nodes {
             return match extract_cycle(&bounds, &predecessors, last, budget) {
                 Some(proof) if check_cycle(slots, constraints, &proof, budget) =>
-                    Outcome::Contradiction,
+                    Outcome::Contradiction(proof),
                 _ => Outcome::Inconclusive,
             };
         }
@@ -172,9 +172,9 @@ mod tests {
         let hi = i64::from(i32::MAX);
         assert_eq!(solve(1, &[b(1, 0, lo)], &mut 100), Outcome::Feasible(vec![i32::MIN]));
         assert_eq!(solve(1, &[b(0, 1, -hi)], &mut 100), Outcome::Feasible(vec![i32::MAX]));
-        assert_eq!(solve(1, &[b(0, 1, -hi - 1)], &mut 100), Outcome::Contradiction);
-        assert_eq!(solve(1, &[b(1, 0, lo - 1)], &mut 100), Outcome::Contradiction);
-        assert_eq!(solve(2, &[b(1, 2, i64::MIN)], &mut 100), Outcome::Contradiction);
+        assert!(matches!(solve(1, &[b(0, 1, -hi - 1)], &mut 100), Outcome::Contradiction(_)));
+        assert!(matches!(solve(1, &[b(1, 0, lo - 1)], &mut 100), Outcome::Contradiction(_)));
+        assert!(matches!(solve(2, &[b(1, 2, i64::MIN)], &mut 100), Outcome::Contradiction(_)));
         assert_eq!(solve(0, &[], &mut 100), Outcome::Feasible(vec![]));
     }
 
@@ -210,7 +210,7 @@ mod tests {
         for mut budget in 3..6 {
             assert_eq!(solve(0, &bounds, &mut budget), Outcome::Inconclusive);
         }
-        assert_eq!(solve(0, &bounds, &mut 6), Outcome::Contradiction);
+        assert_eq!(solve(0, &bounds, &mut 6), Outcome::Contradiction(vec![0]));
     }
 
     #[test]
@@ -238,7 +238,10 @@ mod tests {
                             Outcome::Feasible(values) => {
                                 assert!(found && valid(i64::from(values[0]), i64::from(values[1])));
                             }
-                            Outcome::Contradiction => assert!(!found),
+                            Outcome::Contradiction(proof) => {
+                                assert!(!found);
+                                assert!(check_cycle(2, &constraints, &proof, &mut 128));
+                            }
                             Outcome::Inconclusive => panic!("small finite case ran out of budget"),
                         }
                     }

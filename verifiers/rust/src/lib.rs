@@ -2841,3 +2841,5 @@ mod sha256;
 mod solver;
 #[cfg(test)]
 mod solver_air;
+#[cfg(test)]
+mod solver_evidence;
