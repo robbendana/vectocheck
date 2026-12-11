@@ -35,11 +35,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .._json_guard import MAX_JSON_DEPTH, strict_json_loads as _strict_json
 from .core import Gateway, Session
 from .protocol import err, handle
 
 MAX_BODY = 4_000_000
-MAX_JSON_DEPTH = 128
 MAX_SESSIONS = 1000
 MAX_SESSIONS_PER_OWNER = 64
 MAX_INITS_PER_MIN = 30
@@ -78,48 +78,7 @@ def _match(presented: str | None, tokens: list[bytes]) -> bytes | None:
     return found
 
 
-def _no_nan(tok: str) -> Any:
-    raise ValueError(f"non-finite JSON number {tok!r}")
-
-
-def _check_json_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
-    """Reject deeply nested JSON consistently across Python versions before calling json.loads."""
-    if text.count("{") + text.count("[") <= max_depth:
-        return
-    depth = 0
-    in_str = False
-    escaped = False
-    for ch in text:
-        if in_str:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == "{" or ch == "[":
-            depth += 1
-            if depth > max_depth:
-                raise ValueError("JSON nesting depth limit exceeded")
-        elif ch == "}" or ch == "]":
-            if depth > 0:
-                depth -= 1
-
-
-def _strict_json(raw: bytes) -> Any:
-    def no_dupes(pairs):
-        d = {}
-        for k, v in pairs:
-            if k in d:
-                raise ValueError(f"duplicate key {k!r}")
-            d[k] = v
-        return d
-    text = raw.decode("utf-8")
-    _check_json_depth(text)
-    return json.loads(text, object_pairs_hook=no_dupes, parse_constant=_no_nan)
+# strict JSON helpers imported from .._json_guard
 
 
 def _parse_host(raw: str) -> str:
