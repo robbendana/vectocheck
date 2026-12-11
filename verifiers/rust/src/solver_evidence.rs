@@ -130,3 +130,194 @@ fn rejects_changed_bounds_and_invalid_domain_identity() {
     let duplicated = Obligation { atoms: &[(4, lower), (4, exact_max)], ..original };
     assert!(duplicated.check(&hint, &mut 128).is_none());
 }
+
+// A deliberately small source-owned manifest for a pure, straight-line
+// Int32 quote. It checks implication for admitted inputs; it does not certify
+// eligibility, general AIR execution, or the identity of deployed source.
+use crate::{parse_module, verify_air_source, Expr, LitVal, Stmt, TypeRef};
+
+#[derive(Clone, Copy)]
+struct IntTerm {
+    slot: usize,
+    offset: i64,
+}
+
+impl IntTerm {
+    fn le(self, right: Self, strict: bool) -> Bound {
+        Bound {
+            left: self.slot,
+            right: right.slot,
+            // The terms contain only Int32 offsets, so this is exact in i64.
+            limit: right.offset - self.offset - i64::from(strict),
+        }
+    }
+}
+
+struct AirManifest {
+    slots: usize,
+    obligations: Vec<(u32, Vec<(u32, Bound)>)>,
+}
+
+fn primitive(ty: &TypeRef, name: &str) -> bool {
+    ty.name == name && ty.args.is_empty()
+}
+
+fn direct_int(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+    match expr {
+        Expr::Name { ident, .. } => Some(IntTerm { slot: *parameters.get(ident.as_str())?, offset: 0 }),
+        Expr::Lit { value: LitVal::Int(value), .. } =>
+            Some(IntTerm { slot: 0, offset: i64::from(i32::try_from(*value).ok()?) }),
+        _ => None,
+    }
+}
+
+fn direct_ok(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+    let Expr::Call { callee, args, .. } = expr else { return None };
+    let Expr::Name { ident, .. } = callee.as_ref() else { return None };
+    let [arg] = args.as_slice() else { return None };
+    if ident != "Ok" || parameters.contains_key("Ok") { return None; }
+    direct_int(arg, parameters)
+}
+
+fn comparison(
+    expr: &Expr, parameters: &BTreeMap<&str, usize>, result: Option<IntTerm>,
+) -> Option<Vec<Bound>> {
+    let Expr::Binary { op, left, right, .. } = expr else { return None };
+    let returned = |e: &Expr| -> Option<IntTerm> {
+        if matches!(e, Expr::Name { ident, .. } if ident == "result") {
+            result
+        } else {
+            direct_ok(e, parameters)
+        }
+    };
+    let (a, b) = if let (Some(a), Some(b)) =
+        (direct_int(left, parameters), direct_int(right, parameters))
+    {
+        (a, b)
+    } else if result.is_some() && *op == "==" {
+        // Wrapped Result operands may only be compared to each other.
+        (returned(left)?, returned(right)?)
+    } else {
+        return None;
+    };
+    Some(match *op {
+        "<" => vec![a.le(b, true)],
+        "<=" => vec![a.le(b, false)],
+        ">" => vec![b.le(a, true)],
+        ">=" => vec![b.le(a, false)],
+        "==" => vec![a.le(b, false), b.le(a, false)],
+        _ => return None,
+    })
+}
+
+impl AirManifest {
+    fn derive(source: &str, function: &str) -> Option<Self> {
+        if source.len() > 16_384 { return None; }
+        verify_air_source(source).ok()?;
+        let module = parse_module(source).ok()?;
+        let [decl] = module.functions.as_slice() else { return None };
+        if decl.name != function || decl.name == "Ok" || !module.caps.is_empty()
+            || !module.types.is_empty() || !module.consts.is_empty() || !decl.effects.is_empty()
+            || decl.params.len() > 16 || decl.requires.len() > 16
+            || decl.ensures.is_empty() || decl.ensures.len() > 16
+            || decl.ret.name != "Result"
+        {
+            return None;
+        }
+        let [ok, err] = decl.ret.args.as_slice() else { return None };
+        if !primitive(ok, "Int32") || !primitive(err, "String") { return None; }
+        let mut parameters = BTreeMap::new();
+        for (i, param) in decl.params.iter().enumerate() {
+            if !primitive(&param.ty, "Int32") || param.name == "result"
+                || parameters.insert(param.name.as_str(), i + 1).is_some()
+            {
+                return None;
+            }
+        }
+        let [Stmt::Return { value, .. }] = decl.body.stmts.as_slice() else { return None };
+        let result = direct_ok(value, &parameters)?;
+        let mut assumptions = Vec::new();
+        for (i, clause) in decl.requires.iter().enumerate() {
+            for (role, bound) in comparison(clause, &parameters, None)?.into_iter().enumerate() {
+                // Contract side, clause ordinal, bound role: no source line
+                // numbers or search-array positions are trusted.
+                assumptions.push((u32::try_from(2 * i + role).ok()?, bound));
+            }
+        }
+        let mut obligations = Vec::new();
+        for (i, clause) in decl.ensures.iter().enumerate() {
+            for (role, bound) in comparison(clause, &parameters, Some(result))?.into_iter().enumerate() {
+                let site = u32::try_from(2 * i + role).ok()?;
+                let mut atoms = assumptions.clone();
+                // Each failed half is checked separately; preceding ensures
+                // need not be assumed. This proves a stronger implication.
+                atoms.push((32 + site, Bound {
+                    left: bound.right,
+                    right: bound.left,
+                    limit: -bound.limit - 1,
+                }));
+                obligations.push((site, atoms));
+            }
+        }
+        Some(Self { slots: parameters.len(), obligations })
+    }
+
+    fn view(&self) -> impl Iterator<Item = Obligation<'_>> {
+        self.obligations.iter().map(|(site, atoms)| Obligation {
+            site: *site, slots: self.slots, atoms,
+        })
+    }
+
+    fn produce(&self, budget: &mut usize) -> Option<Vec<Evidence>> {
+        self.view().map(|obligation| obligation.produce(budget)).collect()
+    }
+}
+
+fn check_air_implication(
+    source: &str, function: &str, hints: &[Evidence], budget: &mut usize,
+) -> Option<()> {
+    let manifest = AirManifest::derive(source, function)?;
+    let expected = manifest.view().collect::<Vec<_>>();
+    check_transcript(&expected, hints, budget)
+}
+
+const SIMPLE_AIR: &str = r#"
+module demo.quote version "0.1.0"
+fn quote(amount: Int32) -> Result[Int32, String] effects []
+  requires amount >= 0 requires amount <= 100
+  ensures result == Ok(amount) ensures amount <= 100
+{ return Ok(amount) }
+"#;
+
+#[test]
+fn derives_each_same_line_promise_and_equality_half_from_air() {
+    let manifest = AirManifest::derive(SIMPLE_AIR, "quote").unwrap();
+    let hints = manifest.produce(&mut 4096).unwrap();
+    assert_eq!(hints.iter().map(|hint| hint.site).collect::<Vec<_>>(), vec![0, 1, 2]);
+    assert!(check_air_implication(SIMPLE_AIR, "quote", &hints, &mut 4096).is_some());
+    assert!(check_air_implication(SIMPLE_AIR, "quote", &hints[..2], &mut 4096).is_none());
+    let changed = SIMPLE_AIR.replace("ensures amount <= 100", "ensures amount <= 99");
+    assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
+    let changed = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(0)");
+    assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
+    let unknown = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(amount + 1)");
+    assert!(AirManifest::derive(&unknown, "quote").is_none());
+}
+
+#[test]
+fn concrete_quote_confirms_the_changed_promise_can_fail() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    for promise in [100, 99] {
+        let source = SIMPLE_AIR.replace("ensures amount <= 100", &format!("ensures amount <= {promise}"));
+        let engine = Rc::new(Engine::load(&source).unwrap());
+        let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+        let result = runner.call("quote", vec![Value::Int(100)]);
+        if promise == 100 {
+            assert!(matches!(result.as_variant(), Some(("Ok", [Value::Int(100)]))));
+            assert_eq!(runner.root_false_postcondition(), None);
+        } else {
+            assert_eq!(runner.root_false_postcondition(), Some(2));
+        }
+    }
+}
