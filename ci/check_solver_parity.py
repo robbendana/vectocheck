@@ -45,6 +45,9 @@ EXPECTED = {
     "record_quote_two_inputs": ("Verified", "witnessed", None),
     "record_quote_two_inputs_wrong": ("Refuted", "witnessed", 1),
     "record_quote_wrong": ("Refuted", "witnessed", 1),
+    "enum_input_echo": ("Verified", "witnessed", None),
+    "enum_input_quote": ("Verified", "witnessed", None),
+    "enum_input_quote_wrong": ("Refuted", "witnessed", 1),
     "enum_quote": ("Verified", "witnessed", None),
     "enum_quote_wrong": ("Refuted", "witnessed", 1),
     "early_amount": ("Inconclusive", "unknown", None),
@@ -95,6 +98,19 @@ BOUNDARY = {
         ((Record.make("Quote", {"amount": 7, "wantsFee": True}),
           Record.make("Quote", {"amount": 9, "wantsFee": False})), ("failed_promise", 1)),
     ),
+    "enum_input_echo": (
+        ((True, Variant("Express", ())), ("ok", Variant("Express", ()))),
+        ((False, Variant("Economy", ())), ("ok", Variant("Economy", ()))),
+    ),
+    "enum_input_quote": (
+        ((Variant("Standard", ()), 7), ("ok", 7)),
+        ((Variant("Economy", ()), 7), ("ok", 7)),
+        ((Variant("Express", ()), 7), ("ok", 57)),
+    ),
+    "enum_input_quote_wrong": (
+        ((Variant("Express", ()), 7), ("failed_promise", 1)),
+        ((Variant("Economy", ()), 7), ("ok", 7)),
+    ),
     "enum_quote": ((99, ("ok", Variant("Standard", ()))),
                    (100, ("ok", Variant("Express", ())))),
     "enum_quote_wrong": ((98, ("ok", Variant("Standard", ()))),
@@ -110,6 +126,10 @@ BOUNDARY = {
 def decode_witness_arg(value):
     if type(value) in (bool, int):
         return value
+    if type(value) is dict and value.keys() == {"variant"}:
+        tag = value["variant"]
+        require(type(tag) is str and bool(tag), "Invalid encoded Rust choice")
+        return Variant(tag, ())
     require(type(value) is dict and value.keys() == {"type", "fields"},
             "Invalid encoded Rust record")
     name, fields = value["type"], value["fields"]

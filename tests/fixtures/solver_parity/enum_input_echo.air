@@ -1,0 +1,9 @@
+module demo.tier version "0.1.0"
+type Tier = Union { Express, Standard, Economy }
+fn quote(premium: Bool, tier: Tier) -> Result[Tier, String] effects []
+  ensures result == Ok(tier)
+{
+  if premium { return Ok(tier) }
+  let chosen = tier
+  return Ok(chosen)
+}

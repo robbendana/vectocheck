@@ -33,9 +33,8 @@ enum Value {
     Bool(Term),
     Record(usize),
     OkInt(Term),
-    // Only the selected, statically checked return union is in scope.
-    Choice(i32),
-    OkChoice(i32),
+    Choice(usize, Term),
+    OkChoice(usize, Term),
 }
 
 type Env = BTreeMap<String, Value>;
@@ -83,7 +82,7 @@ impl ConditionPaths {
 struct Adapter {
     slots: usize,
     records: Vec<Env>,
-    choices: BTreeMap<String, i32>,
+    choices: BTreeMap<String, (usize, i64)>,
     assumptions: Vec<Bound>,
     budget: usize,
 }
@@ -92,6 +91,13 @@ impl Adapter {
     fn step(&mut self) -> Option<()> {
         self.budget = self.budget.checked_sub(1)?;
         Some(())
+    }
+
+    fn next_slot(&mut self) -> Option<Term> {
+        self.step()?;
+        if self.slots >= 32 { return None; }
+        self.slots += 1;
+        Some(Term { slot: self.slots, offset: 0 })
     }
 
     fn countermodel(&mut self, claim: Bound) -> Option<Option<Vec<i32>>> {
@@ -188,7 +194,7 @@ impl Adapter {
         if let Expr::Name { ident, .. } = expr {
             self.step()?;
             return env.get(ident).copied().or_else(|| {
-                self.choices.get(ident).copied().map(Value::Choice)
+                self.choices.get(ident).map(|(ty, ordinal)| Value::Choice(*ty, Term::literal(*ordinal)))
             });
         }
         if let Expr::Field { obj, name, .. } = expr {
@@ -204,7 +210,7 @@ impl Adapter {
                     if let Expr::Name { .. } = arg {
                         return match self.value(arg, env)? {
                             Value::Int(term) => Some(Value::OkInt(term)),
-                            Value::Choice(index) => Some(Value::OkChoice(index)),
+                            Value::Choice(ty, term) => Some(Value::OkChoice(ty, term)),
                             _ => None,
                         };
                     }
@@ -226,9 +232,9 @@ impl Adapter {
             (Value::Int(a), Value::Int(b), "==")
             | (Value::OkInt(a), Value::OkInt(b), "==")
             | (Value::Bool(a), Value::Bool(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
-            (Value::Choice(a), Value::Choice(b), "==")
-            | (Value::OkChoice(a), Value::OkChoice(b), "==") =>
-                vec![Term::literal(i64::from(a != b)).le(Term::literal(0), 0)?],
+            (Value::Choice(at, a), Value::Choice(bt, b), "==")
+            | (Value::OkChoice(at, a), Value::OkChoice(bt, b), "==") if at == bt =>
+                vec![a.le(b, 0)?, b.le(a, 0)?],
             _ => return None,
         })
     }
@@ -354,10 +360,7 @@ impl ScalarKind {
     }
 
     fn model(self, adapter: &mut Adapter) -> Option<Value> {
-        adapter.step()?;
-        adapter.slots += 1;
-        if adapter.slots > 32 { return None; }
-        let slot = Term { slot: adapter.slots, offset: 0 };
+        let slot = adapter.next_slot()?;
         Some(match self {
             Self::Int => Value::Int(slot),
             Self::Bool => {
@@ -379,8 +382,25 @@ impl ScalarKind {
     }
 }
 
+// Use exactly the declared order for both solver ordinals and witnesses.
+fn bounded_tags(definition: &TypeDef) -> Option<Vec<&str>> {
+    let TypeDef::Union(variants) = definition else { return None };
+    if variants.is_empty() || variants.len() > 8 {
+        return None;
+    }
+    let mut tags = Vec::new();
+    for (tag, args) in variants {
+        if !args.is_empty() || tags.contains(&tag.as_str()) {
+            return None;
+        }
+        tags.push(tag.as_str());
+    }
+    Some(tags)
+}
+
 enum ArgShape<'a> {
     Scalar(ScalarKind),
+    Choice(usize, Vec<&'a str>),
     Record(&'a str, Vec<(&'a str, ScalarKind)>),
 }
 
@@ -390,7 +410,10 @@ impl<'a> ArgShape<'a> {
             return Some(Self::Scalar(kind));
         }
         if !ty.args.is_empty() { return None; }
-        let decl = types.iter().find(|decl| decl.name == ty.name)?;
+        let (index, decl) = types.iter().enumerate().find(|(_, decl)| decl.name == ty.name)?;
+        if let Some(tags) = bounded_tags(&decl.definition) {
+            return Some(Self::Choice(index, tags));
+        }
         let TypeDef::Record(fields) = &decl.definition else { return None };
         if fields.is_empty() || fields.len() > 8 { return None; }
         let fields = fields.iter().map(|(name, ty)| {
@@ -402,6 +425,12 @@ impl<'a> ArgShape<'a> {
     fn model(&self, adapter: &mut Adapter) -> Option<Value> {
         match self {
             Self::Scalar(kind) => kind.model(adapter),
+            Self::Choice(ty, tags) => {
+                let slot = adapter.next_slot()?;
+                adapter.assumptions.push(Term::literal(0).le(slot, 0)?);
+                adapter.assumptions.push(slot.le(Term::literal(i64::try_from(tags.len() - 1).ok()?), 0)?);
+                Some(Value::Choice(*ty, slot))
+            }
             Self::Record(_, fields) => {
                 let record = fields.iter().map(|(name, kind)| {
                     Some(((*name).to_owned(), kind.model(adapter)?))
@@ -416,6 +445,10 @@ impl<'a> ArgShape<'a> {
     fn decode(&self, witness: &mut impl Iterator<Item = i32>) -> Option<RuntimeValue> {
         match self {
             Self::Scalar(kind) => kind.decode(witness),
+            Self::Choice(_, tags) => {
+                let index = usize::try_from(witness.next()?).ok()?;
+                Some(RuntimeValue::variant(tags.get(index)?, vec![]))
+            }
             Self::Record(name, fields) => {
                 let fields = fields.iter().map(|(key, kind)| {
                     Some(((*key).to_owned(), kind.decode(witness)?))
@@ -449,6 +482,8 @@ fn json_value(value: &RuntimeValue) -> Option<String> {
     match value {
         RuntimeValue::Int(n) => Some(n.to_string()),
         RuntimeValue::Bool(b) => Some(b.to_string()),
+        RuntimeValue::Variant(tag, args) if args.is_empty() =>
+            Some(format!(r#"{{"variant":{}}}"#, json_ident(tag)?)),
         RuntimeValue::Record(name, fields) => {
             let entries = fields.iter().map(|(key, value)| {
                 Some(format!("{}:{}", json_ident(key)?, json_value(value)?))
@@ -473,28 +508,6 @@ fn replay(source: &str, name: &str, witness: &[i32]) -> Option<usize> {
     instance.root_false_postcondition()
 }
 
-fn return_choices(ty: &TypeRef, types: &[TypeDecl]) -> Option<BTreeMap<String, i32>> {
-    if scalar(ty, "Int32") {
-        return Some(BTreeMap::new());
-    }
-    if !ty.args.is_empty() {
-        return None;
-    }
-    let decl = types.iter().find(|decl| decl.name == ty.name)?;
-    let TypeDef::Union(variants) = &decl.definition else { return None };
-    if variants.is_empty() || variants.len() > 8 {
-        return None;
-    }
-    let mut choices = BTreeMap::new();
-    for (tag, args) in variants {
-        if !args.is_empty() || choices.contains_key(tag) {
-            return None;
-        }
-        choices.insert(tag.clone(), i32::try_from(choices.len()).ok()?);
-    }
-    Some(choices)
-}
-
 fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility) -> Option<Verdict> {
     if source.len() > 16_384 || budget > 1_000_000 {
         return None;
@@ -514,9 +527,21 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
     if !scalar(err, "String") {
         return None;
     }
-    let choices = return_choices(ok, &module.types)?;
-    if choices.contains_key(name) {
-        return None;
+    let return_choice = if scalar(ok, "Int32") {
+        None
+    } else {
+        let ArgShape::Choice(index, _) = ArgShape::new(ok, &module.types)? else { return None };
+        Some(index)
+    };
+    let mut choices = BTreeMap::new();
+    for (index, ty) in module.types.iter().enumerate() {
+        if let Some(tags) = bounded_tags(&ty.definition) {
+            for (ordinal, tag) in tags.into_iter().enumerate() {
+                if tag == name || choices.insert(tag.to_owned(), (index, i64::try_from(ordinal).ok()?)).is_some() {
+                    return None;
+                }
+            }
+        }
     }
     let mut adapter = Adapter { slots: 0, records: vec![], choices, assumptions: vec![], budget };
     let mut entry = Env::new();
@@ -524,7 +549,7 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
         let value = ArgShape::new(&p.ty, &module.types)?.model(&mut adapter)?;
         entry.insert(p.name.clone(), value);
     }
-    let body = Body { source, name, entry, ensures: &decl.ensures };
+    let body = Body { source, name, entry, ensures: &decl.ensures, return_choice };
     let verdict = body.check_entry(&mut adapter, &decl.body.stmts, &decl.requires, eligibility, 0);
     if verdict == Verdict::Verified && *eligibility == Eligibility::Unknown {
         *eligibility = Eligibility::ProvedEmpty;
@@ -542,6 +567,7 @@ struct Body<'a> {
     name: &'a str,
     entry: Env,
     ensures: &'a [Expr],
+    return_choice: Option<usize>,
 }
 
 impl<'a> Body<'a> {
@@ -644,8 +670,8 @@ impl<'a> Body<'a> {
 
     fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Verdict {
         let result = match adapter.value(value, env) {
-            Some(value @ Value::OkInt(_)) if adapter.choices.is_empty() => value,
-            Some(value @ Value::OkChoice(_)) if !adapter.choices.is_empty() => value,
+            Some(value @ Value::OkInt(_)) if self.return_choice.is_none() => value,
+            Some(value @ Value::OkChoice(ty, _)) if self.return_choice == Some(ty) => value,
             _ => return Verdict::Inconclusive,
         };
         let mut post_env = self.entry.clone();
@@ -846,7 +872,7 @@ fn quote({params}) -> Result[Int32, String] effects []
             "bool_quote_opt_in", "bool_quote_disabled", "bool_quote_wrong",
             "bool_quote_equality", "record_quote", "record_quote_wrong",
             "record_quote_two_inputs", "record_quote_two_inputs_wrong",
-            "enum_quote", "enum_quote_wrong", "missing_fee", "unguarded_fee", "unreachable_amount",
+            "enum_input_echo", "enum_input_quote", "enum_input_quote_wrong", "enum_quote", "enum_quote_wrong", "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
             let eligibility = match report.eligibility {
@@ -865,6 +891,17 @@ fn quote({params}) -> Result[Int32, String] effects []
             // These are fixed fixture names; the only payload is scalar test data.
             println!(r#"AIR_PARITY ["{name}","{verdict}","{eligibility}",{clause},{witness}]"#);
         }
+    }
+
+    #[test]
+    fn choice_witness_uses_declared_variant_order() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/enum_input_quote.air");
+        for (slot, tag) in ["Standard", "Express", "Economy"].iter().enumerate() {
+            let values = witness_args(source, "quote", &[i32::try_from(slot).unwrap(), 7]).unwrap();
+            assert!(matches!(&values[0], RuntimeValue::Variant(actual, args) if actual.as_ref() == *tag && args.is_empty()));
+        }
+        assert!(witness_args(source, "quote", &[-1, 7]).is_none());
+        assert!(witness_args(source, "quote", &[3, 7]).is_none());
     }
 
     #[test]
