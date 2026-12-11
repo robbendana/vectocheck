@@ -104,3 +104,26 @@ fn fee(x: Int32) -> Result[Int32, String] effects []
         }).verdict, "Certified")
         self.assertEqual(verify_certificate(source, "fee", {POST: Close("tautology")}).verdict,
                          "Rejected")
+
+    def test_proves_the_amount_and_both_arithmetic_sites(self):
+        for op, pre, rhs, endpoint in (
+            ("+", "x < 2147483647", "1 + x", "hi"),
+            ("-", "x > (-2147483647 - 1)", "x - 1", "lo"),
+        ):
+            with self.subTest(operation=op):
+                source = SOURCE.replace("x < 2147483647", pre).replace(
+                    "ensures true", f"ensures result == Ok(x {op} 1)",
+                ).replace("return Ok(x + 1)", f"return Ok({rhs})")
+                promised_site = (*POSITION, "ensures", 0, "r", "arg")
+                promise_range = ((), promised_site, endpoint)
+                proof = {
+                    ((), SITE, endpoint): range_hint(BOUND, (*SITE, endpoint)),
+                    promise_range: range_hint(BOUND, (*promised_site, endpoint)),
+                    POST: Close("tautology"),
+                }
+                confirmed = verify_certificate(source, "fee", proof)
+                self.assertEqual(confirmed.verdict, "Certified", confirmed)
+                del proof[promise_range]
+                omitted = verify_certificate(source, "fee", proof)
+                self.assertEqual(omitted.verdict, "Rejected", omitted)
+                self.assertEqual(omitted.reason, "missing proof obligation")

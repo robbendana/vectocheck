@@ -150,6 +150,8 @@ class _Checker:
             b = b.base
         if type(a) is type(b) is int:
             return a - b == k if op == "eq" else a - b <= k
+        if a == b:
+            return k == 0 if op == "eq" else k >= 0
         return self.atom(ref, (op, a, b, k))
 
     def arithmetic(self, op, a, b, ref, frames):
