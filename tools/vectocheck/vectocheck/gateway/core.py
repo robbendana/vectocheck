@@ -12,6 +12,7 @@ If any audit write fails, the call is refused (or, after forwarding, reported as
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -51,6 +52,26 @@ INSTRUCTIONS = (
     "pending, tell the person the approval id and what it is for, wait for them, then call the tool again with "
     "exactly the same arguments. Do not try to work around a blocked call with a different tool."
 )
+
+
+def _fsync_dir_best_effort(directory: Path) -> None:
+    """Flush directory metadata on POSIX after rename/unlink so durable state survives crash."""
+    if os.name != "posix":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(directory, flags)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def _clip(v: Any) -> Any:
@@ -286,6 +307,10 @@ class _ActivePolicyState:
     policy_version: str
     proof_required: bool
     proof_engine_version: str
+    promotion_id: str | None = None
+    commit_state: str = "committed"
+    previous_state: "_ActivePolicyState | None" = None
+    raw_dict: dict[str, Any] = field(default_factory=dict)
 
 
 class Gateway:
@@ -305,7 +330,7 @@ class Gateway:
         boot_source = "boot_config"
         boot_durable = False
         try:
-            promoted = self._load_active_state()
+            promoted = self._load_and_recover_active_state()
             if promoted is not None:
                 boot_policy_path = promoted.policy_path
                 boot_proof_path = promoted.proof_path
@@ -618,26 +643,7 @@ class Gateway:
             raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state {label} escapes allowed directory: {raw}")
         return resolved
 
-    def _load_active_state(self) -> _ActivePolicyState | None:
-        p = self.active_state_path
-        with self._active_state_lock:
-            try:
-                text, _ = read_bounded_utf8_file(
-                    p,
-                    max_bytes=MAX_SOURCE_BYTES,
-                    label="durable active policy state",
-                    missing_code="ACTIVE_STATE_MISSING",
-                    unreadable_code="ACTIVE_STATE_CORRUPT",
-                    oversize_code="ACTIVE_STATE_CORRUPT",
-                )
-            except BoundedReadError as e:
-                if e.reason_code == "ACTIVE_STATE_MISSING":
-                    return None
-                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", e.reason) from None
-        try:
-            data = json.loads(text)
-        except (json.JSONDecodeError, RecursionError, ValueError) as e:
-            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state is not valid JSON: {e}") from None
+    def _parse_state_record(self, data: Any, *, allow_pending: bool) -> _ActivePolicyState:
         if not isinstance(data, dict) or data.get("schema") != ACTIVE_POLICY_SCHEMA:
             raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state schema must be {ACTIVE_POLICY_SCHEMA!r}")
         sha = data.get("policy_sha256")
@@ -656,6 +662,45 @@ class Gateway:
             proof_path: Path | None = self._resolve_state_path(raw_proof, "proof_path")
         else:
             proof_path = self._resolve_state_path(raw_proof, "proof_path") if raw_proof is not None else None
+
+        commit_state = data.get("commit_state", "committed")
+        allowed_states = ("committed", "pending_audit") if allow_pending else ("committed",)
+        if type(commit_state) is not str or commit_state not in allowed_states:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state invalid commit_state {commit_state!r}")
+
+        prom_id = data.get("promotion_id")
+        if commit_state == "pending_audit":
+            if type(prom_id) is not str or not prom_id.strip():
+                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "pending_audit state missing valid promotion_id")
+        elif prom_id is not None and (type(prom_id) is not str or not prom_id.strip()):
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "durable active state invalid promotion_id")
+
+        raw_prev = data.get("previous_state")
+        prev_parsed: _ActivePolicyState | None = None
+        if commit_state == "pending_audit":
+            if raw_prev is not None:
+                prev_parsed = self._parse_state_record(raw_prev, allow_pending=False)
+        elif raw_prev is not None:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "committed active state must not carry previous_state")
+
+        clean_dict: dict[str, Any] = {
+            "schema": ACTIVE_POLICY_SCHEMA,
+            "policy_path": data.get("policy_path"),
+            "proof_path": raw_proof,
+            "policy_sha256": sha,
+            "policy_version": ver,
+            "proof_required": pr,
+            "proof_engine_version": eng,
+            "commit_state": commit_state,
+        }
+        if prom_id is not None:
+            clean_dict["promotion_id"] = prom_id
+        for meta_k in ("promoted_by", "promoted_at"):
+            if meta_k in data:
+                clean_dict[meta_k] = data[meta_k]
+        if prev_parsed is not None:
+            clean_dict["previous_state"] = prev_parsed.raw_dict
+
         return _ActivePolicyState(
             policy_path=pol_path,
             proof_path=proof_path,
@@ -663,27 +708,219 @@ class Gateway:
             policy_version=ver,
             proof_required=pr,
             proof_engine_version=eng,
+            promotion_id=prom_id,
+            commit_state=commit_state,
+            previous_state=prev_parsed,
+            raw_dict=clean_dict,
         )
 
-    def _stage_active_state(self, pol_path: Path, proof_path: Path | None, pol: Policy, actor: str) -> Path:
-        payload = {
+    def _encode_payload(
+        self,
+        pol_path: Path,
+        proof_path: Path | None,
+        policy_sha256: str,
+        policy_version: str,
+        actor: str,
+        *,
+        promotion_id: str | None,
+        commit_state: str,
+        previous_state: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "schema": ACTIVE_POLICY_SCHEMA,
             "policy_path": self._encode_state_path(pol_path),
             "proof_path": self._encode_state_path(proof_path) if proof_path is not None else None,
-            "policy_sha256": pol.sha256,
-            "policy_version": pol.version,
+            "policy_sha256": policy_sha256,
+            "policy_version": policy_version,
             "proof_required": self.cfg.proof_required,
             "proof_engine_version": self.cfg.proof_engine_version,
+            "commit_state": commit_state,
             "promoted_by": actor,
             "promoted_at": round(time.time(), 6),
         }
+        if promotion_id is not None:
+            payload["promotion_id"] = promotion_id
+        if previous_state is not None:
+            payload["previous_state"] = previous_state
+        return payload
+
+    def _write_state_bytes(self, raw: bytes) -> None:
         tmp = self.active_state_path.with_suffix(".tmp")
-        raw = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-        with open(tmp, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-            os.fsync(fh.fileno())
-        return tmp
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.active_state_path)
+            _fsync_dir_best_effort(self.active_state_path.parent)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _remove_state_file(self) -> None:
+        try:
+            self.active_state_path.unlink(missing_ok=True)
+        finally:
+            _fsync_dir_best_effort(self.active_state_path.parent)
+
+    def _read_active_state_unlocked(self) -> _ActivePolicyState | None:
+        p = self.active_state_path
+        try:
+            text, _ = read_bounded_utf8_file(
+                p,
+                max_bytes=MAX_SOURCE_BYTES,
+                label="durable active policy state",
+                missing_code="ACTIVE_STATE_MISSING",
+                unreadable_code="ACTIVE_STATE_CORRUPT",
+                oversize_code="ACTIVE_STATE_CORRUPT",
+            )
+        except BoundedReadError as e:
+            if e.reason_code == "ACTIVE_STATE_MISSING":
+                return None
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", e.reason) from None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state is not valid JSON: {e}") from None
+        return self._parse_state_record(data, allow_pending=True)
+
+    def _load_active_state(self) -> _ActivePolicyState | None:
+        with self._active_state_lock:
+            return self._read_active_state_unlocked()
+
+    def _load_and_recover_active_state(self) -> _ActivePolicyState | None:
+        with self._active_state_lock:
+            state = self._read_active_state_unlocked()
+            if state is None or state.commit_state == "committed":
+                return state
+
+            committed_ev = next(
+                (
+                    e
+                    for e in self.audit_log.events()
+                    if e.get("event") == "PolicyReloaded" and e.get("promotion_id") == state.promotion_id
+                ),
+                None,
+            )
+            if committed_ev is not None:
+                # Roll forward: audit already recorded PolicyReloaded(promotion_id); finalize committed state.
+                load_verified_policy(
+                    state.policy_path,
+                    proof_required=self.cfg.proof_required,
+                    proof_path=state.proof_path,
+                    expected_engine_version=self.cfg.proof_engine_version,
+                    entry=self.cfg.proof_entry,
+                    policy_sha256=state.policy_sha256,
+                )
+                committed = dict(state.raw_dict)
+                committed["commit_state"] = "committed"
+                committed.pop("previous_state", None)
+                try:
+                    self._write_state_bytes((json.dumps(committed, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                except OSError as exc:
+                    raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not finalize state: {exc}") from None
+                if not self.audit({
+                    "event": "PolicyPromotionRecovered",
+                    "gateway": self.cfg.name,
+                    "outcome": "rolled_forward",
+                    "promotion_id": state.promotion_id,
+                    "policy_version": state.policy_version,
+                    "policy_sha256": state.policy_sha256,
+                }):
+                    raise RuntimeError("could not write recovery audit record; refusing to start")
+                return self._parse_state_record(committed, allow_pending=False)
+
+            # Roll back: state stopped before PolicyReloaded(promotion_id) was finalized in audit log.
+            prev_state = state.previous_state
+            if prev_state is not None:
+                load_verified_policy(
+                    prev_state.policy_path,
+                    proof_required=self.cfg.proof_required,
+                    proof_path=prev_state.proof_path,
+                    expected_engine_version=self.cfg.proof_engine_version,
+                    entry=self.cfg.proof_entry,
+                    policy_sha256=prev_state.policy_sha256,
+                )
+                try:
+                    self._write_state_bytes((json.dumps(prev_state.raw_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                except OSError as exc:
+                    raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not restore previous state: {exc}") from None
+                if not self.audit({
+                    "event": "PolicyPromotionRecovered",
+                    "gateway": self.cfg.name,
+                    "outcome": "rolled_back",
+                    "promotion_id": state.promotion_id,
+                    "candidate_version": state.policy_version,
+                    "candidate_sha256": state.policy_sha256,
+                    "reverted_to": prev_state.policy_version,
+                    "reverted_to_sha256": prev_state.policy_sha256,
+                }):
+                    raise RuntimeError("could not write recovery audit record; refusing to start")
+                return prev_state
+
+            try:
+                self._remove_state_file()
+            except OSError as exc:
+                raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not clear un-audited pending state: {exc}") from None
+            if not self.audit({
+                "event": "PolicyPromotionRecovered",
+                "gateway": self.cfg.name,
+                "outcome": "rolled_back",
+                "promotion_id": state.promotion_id,
+                "candidate_version": state.policy_version,
+                "candidate_sha256": state.policy_sha256,
+                "reverted_to": "boot_config",
+            }):
+                raise RuntimeError("could not write recovery audit record; refusing to start")
+            return None
+
+    def _restore_active_state(self, prev_bytes: bytes | None) -> None:
+        if prev_bytes is None:
+            self._remove_state_file()
+            return
+        rollback_tmp = self.active_state_path.with_suffix(".rollback.tmp")
+        try:
+            with open(rollback_tmp, "wb") as fh:
+                fh.write(prev_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(rollback_tmp, self.active_state_path)
+            _fsync_dir_best_effort(self.active_state_path.parent)
+        except OSError:
+            try:
+                rollback_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def _failed_reload_result(
+        self,
+        *,
+        reason_code: str,
+        reason: str,
+        prev: Policy,
+        activation_source: str,
+        durable: bool,
+    ) -> ReloadResult:
+        return ReloadResult(
+            ok=False,
+            reason_code=reason_code,
+            reason=reason,
+            active_policy=prev.module_name,
+            active_policy_version=prev.version,
+            active_policy_sha256=prev.sha256,
+            previous_policy_version=prev.version,
+            previous_policy_sha256=prev.sha256,
+            proof_required=self.cfg.proof_required,
+            proof_status=str(prev.proof_info.get("proof_status") or ""),
+            proof_scope=prev.proof_info.get("proof_scope"),
+            proof_engine_version=prev.proof_info.get("proof_engine_version"),
+            activation_source=activation_source,
+            durable=durable,
+        )
 
     def reload_policy(
         self,
@@ -694,7 +931,7 @@ class Gateway:
         expected_engine_version: str | None = None,
         actor: str = "operator",
     ) -> ReloadResult:
-        """Atomically validate, durably persist, and swap the active policy, keeping the previous approved policy on any failure."""
+        """Two-phase durable reload: write `pending_audit` intent atomically, log `PolicyReloaded(promotion_id)`, then clear marker."""
         with self._reload_lock:
             with self._lock:
                 prev = self.policy
@@ -728,27 +965,17 @@ class Gateway:
                     "reason_code": rcode,
                     "reason": _clip(str(exc)),
                 })
-                return ReloadResult(
-                    ok=False,
+                return self._failed_reload_result(
                     reason_code=rcode,
                     reason=str(exc),
-                    active_policy=prev.module_name,
-                    active_policy_version=prev.version,
-                    active_policy_sha256=prev.sha256,
-                    previous_policy_version=prev.version,
-                    previous_policy_sha256=prev.sha256,
-                    proof_required=self.cfg.proof_required,
-                    proof_status=str(prev.proof_info.get("proof_status") or ""),
-                    proof_scope=prev.proof_info.get("proof_scope"),
-                    proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                    prev=prev,
                     activation_source=cur_source,
                     durable=cur_durable,
                 )
 
-            with self._active_state_lock, self._lock:
+            def _reject_write(exc: BaseException) -> ReloadResult:
+                msg = f"could not persist durable active policy state: {exc}"
                 try:
-                    tmp_state = self._stage_active_state(target_policy, target_proof, new_pol, actor)
-                except OSError as exc:
                     self.audit({
                         "event": "PolicyReloadRejected",
                         "gateway": self.cfg.name,
@@ -761,25 +988,83 @@ class Gateway:
                         "reason_code": "ACTIVE_STATE_WRITE_FAILED",
                         "reason": _clip(str(exc)),
                     })
-                    return ReloadResult(
-                        ok=False,
-                        reason_code="ACTIVE_STATE_WRITE_FAILED",
-                        reason=f"could not persist durable active policy state: {exc}",
-                        active_policy=prev.module_name,
-                        active_policy_version=prev.version,
-                        active_policy_sha256=prev.sha256,
-                        previous_policy_version=prev.version,
-                        previous_policy_sha256=prev.sha256,
-                        proof_required=self.cfg.proof_required,
-                        proof_status=str(prev.proof_info.get("proof_status") or ""),
-                        proof_scope=prev.proof_info.get("proof_scope"),
-                        proof_engine_version=prev.proof_info.get("proof_engine_version"),
-                        activation_source=cur_source,
-                        durable=cur_durable,
-                    )
+                except Exception:
+                    pass
+                return self._failed_reload_result(
+                    reason_code="ACTIVE_STATE_WRITE_FAILED",
+                    reason=msg,
+                    prev=prev,
+                    activation_source=cur_source,
+                    durable=cur_durable,
+                )
 
+            with ExitStack() as stack:
+                try:
+                    stack.enter_context(self._active_state_lock)
+                except (OSError, TimeoutError) as exc:
+                    return _reject_write(exc)
+                stack.enter_context(self._lock)
+
+                prev_state_bytes: bytes | None = None
+                prev_committed_dict: dict[str, Any] | None = None
+                try:
+                    if self.active_state_path.exists():
+                        prev_state_bytes = self.active_state_path.read_bytes()
+                        parsed_prev = self._read_active_state_unlocked()
+                        if parsed_prev is not None:
+                            prev_committed_dict = dict(parsed_prev.raw_dict)
+                            prev_committed_dict["commit_state"] = "committed"
+                            prev_committed_dict.pop("previous_state", None)
+                    elif cur_durable:
+                        prev_committed_dict = self._encode_payload(
+                            cur_pol_path,
+                            cur_proof_path,
+                            prev.sha256,
+                            prev.version,
+                            actor="previous",
+                            promotion_id=None,
+                            commit_state="committed",
+                        )
+                        prev_state_bytes = (json.dumps(prev_committed_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+                except (OSError, PolicyError):
+                    if cur_durable:
+                        prev_committed_dict = self._encode_payload(
+                            cur_pol_path,
+                            cur_proof_path,
+                            prev.sha256,
+                            prev.version,
+                            actor="previous",
+                            promotion_id=None,
+                            commit_state="committed",
+                        )
+                        prev_state_bytes = (json.dumps(prev_committed_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+                promotion_id = secrets.token_hex(8)
+                pending_bytes = (json.dumps(
+                    self._encode_payload(
+                        target_policy,
+                        target_proof,
+                        new_pol.sha256,
+                        new_pol.version,
+                        actor,
+                        promotion_id=promotion_id,
+                        commit_state="pending_audit",
+                        previous_state=prev_committed_dict,
+                    ),
+                    indent=2,
+                    ensure_ascii=False,
+                ) + "\n").encode("utf-8")
+
+                # Phase 1: Durably stage pending_audit state BEFORE recording PolicyReloaded in audit log.
+                try:
+                    self._write_state_bytes(pending_bytes)
+                except OSError as exc:
+                    return _reject_write(exc)
+
+                # Phase 2: Record PolicyReloaded(promotion_id). Failure rolls active_policy.json back.
                 if not self.audit({
                     "event": "PolicyReloaded",
+                    "promotion_id": promotion_id,
                     "gateway": self.cfg.name,
                     "actor": actor,
                     "previous_policy": prev.module_name,
@@ -797,27 +1082,37 @@ class Gateway:
                     "durable": True,
                 }):
                     try:
-                        tmp_state.unlink(missing_ok=True)
+                        self._restore_active_state(prev_state_bytes)
                     except OSError:
                         pass
-                    return ReloadResult(
-                        ok=False,
+                    return self._failed_reload_result(
                         reason_code="AUDIT_WRITE_FAILED",
                         reason="could not write PolicyReloaded audit record; active policy unchanged",
-                        active_policy=prev.module_name,
-                        active_policy_version=prev.version,
-                        active_policy_sha256=prev.sha256,
-                        previous_policy_version=prev.version,
-                        previous_policy_sha256=prev.sha256,
-                        proof_required=self.cfg.proof_required,
-                        proof_status=str(prev.proof_info.get("proof_status") or ""),
-                        proof_scope=prev.proof_info.get("proof_scope"),
-                        proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                        prev=prev,
                         activation_source=cur_source,
                         durable=cur_durable,
                     )
 
-                os.replace(tmp_state, self.active_state_path)
+                # Phase 3: Finalize committed state (best-effort clear of pending_audit marker;
+                # audit + pending_audit(promotion_id) already agree new_pol committed).
+                committed_bytes = (json.dumps(
+                    self._encode_payload(
+                        target_policy,
+                        target_proof,
+                        new_pol.sha256,
+                        new_pol.version,
+                        actor,
+                        promotion_id=promotion_id,
+                        commit_state="committed",
+                    ),
+                    indent=2,
+                    ensure_ascii=False,
+                ) + "\n").encode("utf-8")
+                try:
+                    self._write_state_bytes(committed_bytes)
+                except OSError:
+                    pass
+
                 self.policy = new_pol
                 self._active_policy_path = target_policy
                 self._active_proof_path = target_proof
