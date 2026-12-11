@@ -159,3 +159,9 @@ after the Int32 values satisfy the normalized constraints and an offline
 interpreter run records the same failed outermost postcondition. The
 interpreter observation is compiled only for tests; an arithmetic fault
 or rejected input is not treated as a failed postcondition.
+
+The test-only Rust report distinguishes a witnessed eligible input, a
+proved-empty input set, and unknown eligibility. A proved-empty entry
+can be Verified without executing the body, but only after previously
+evaluated preconditions establish the contradiction. A later false
+precondition cannot cover up an earlier expression that might overflow.

@@ -42,6 +42,19 @@ enum Verdict {
     Inconclusive,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Eligibility {
+    Unknown,
+    Witnessed,
+    ProvedEmpty,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Report {
+    verdict: Verdict,
+    eligibility: Eligibility,
+}
+
 struct Adapter {
     slots: usize,
     assumptions: Vec<Bound>,
@@ -193,7 +206,7 @@ fn replay(source: &str, name: &str, witness: &[i32]) -> Option<usize> {
     instance.root_false_postcondition()
 }
 
-fn prove(source: &str, name: &str, budget: usize) -> Option<Verdict> {
+fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility) -> Option<Verdict> {
     if source.len() > 16_384 || budget > 1_000_000 {
         return None;
     }
@@ -221,14 +234,29 @@ fn prove(source: &str, name: &str, budget: usize) -> Option<Verdict> {
         }
         entry.insert(p.name.clone(), Value::Int(Term { slot: index + 1, offset: 0 }));
     }
+    // Establish emptiness only from preconditions that have already been
+    // evaluated. A later contradictory clause cannot hide an earlier fault.
     for expr in &decl.requires {
+        match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
+            Outcome::Contradiction => {
+                *eligibility = Eligibility::ProvedEmpty;
+                return Some(Verdict::Verified);
+            }
+            Outcome::Feasible(_) => {}
+            Outcome::Inconclusive => return None,
+        }
         let claim = adapter.claim(expr, &entry)?;
         adapter.assumptions.extend(claim);
     }
-    // A feasible entry is required in this first slice; vacuity is reported
-    // conservatively until we expose and compare eligibility explicitly.
-    if !matches!(solve(adapter.slots, &adapter.assumptions, &mut adapter.budget), Outcome::Feasible(_)) {
-        return None;
+    match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
+        Outcome::Contradiction => {
+            *eligibility = Eligibility::ProvedEmpty;
+            return Some(Verdict::Verified);
+        }
+        Outcome::Feasible(model) if adapter.valid_witness(&model) => {
+            *eligibility = Eligibility::Witnessed;
+        }
+        _ => return None,
     }
     let (last, preceding) = decl.body.stmts.split_last()?;
     let mut env = entry.clone();
@@ -259,8 +287,10 @@ fn prove(source: &str, name: &str, budget: usize) -> Option<Verdict> {
     Some(Verdict::Verified)
 }
 
-fn check(source: &str, name: &str, budget: usize) -> Verdict {
-    prove(source, name, budget).unwrap_or(Verdict::Inconclusive)
+fn check(source: &str, name: &str, budget: usize) -> Report {
+    let mut eligibility = Eligibility::Unknown;
+    let verdict = prove(source, name, budget, &mut eligibility).unwrap_or(Verdict::Inconclusive);
+    Report { verdict, eligibility }
 }
 
 #[cfg(test)]
@@ -276,10 +306,10 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 
     #[test]
     fn proves_guarded_fee_and_debit() {
-        assert_eq!(check(FEE, "quote", 10_000), Verdict::Verified);
+        assert_eq!(check(FEE, "quote", 10_000).verdict, Verdict::Verified);
         let debit = FEE.replace("x < 2147483647", "x > (-2147483647 - 1)")
             .replace("x + 1", "x - 1").replace("1 + x", "x - 1");
-        assert_eq!(check(&debit, "quote", 10_000), Verdict::Verified);
+        assert_eq!(check(&debit, "quote", 10_000).verdict, Verdict::Verified);
     }
 
     #[test]
@@ -289,16 +319,16 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
             .replace("Ok(x + 1)", "Ok(x)").replace("1 + x", "(x + 1) - 1");
         let unsupported = FEE.replace("1 + x", "x * 1");
         for source in [&unguarded, &unsafe_intermediate, &unsupported] {
-            assert_eq!(check(source, "quote", 10_000), Verdict::Inconclusive, "{source}");
+            assert_eq!(check(source, "quote", 10_000).verdict, Verdict::Inconclusive, "{source}");
         }
-        assert_eq!(check(FEE, "quote", 1), Verdict::Inconclusive);
-        assert_eq!(check(FEE, "missing", 10_000), Verdict::Inconclusive);
+        assert_eq!(check(FEE, "quote", 1).verdict, Verdict::Inconclusive);
+        assert_eq!(check(FEE, "missing", 10_000).verdict, Verdict::Inconclusive);
     }
     #[test]
     fn refutes_the_wrong_fee_at_the_actual_clause() {
         let wrong = FEE.replace("1 + x", "x")
             .replace("ensures result == Ok(x + 1)", "ensures true ensures result == Ok(x + 1)");
-        let Verdict::Refuted { clause, witness } = check(&wrong, "quote", 10_000) else {
+        let Verdict::Refuted { clause, witness } = check(&wrong, "quote", 10_000).verdict else {
             panic!("expected replayed fee discrepancy");
         };
         assert_eq!(clause, 2);
@@ -307,6 +337,23 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
         assert_eq!(replay(FEE, "quote", &[i32::MAX]), None); // requires rejected input
         let unguarded = FEE.replace("requires x < 2147483647", "");
         assert_eq!(replay(&unguarded, "quote", &[i32::MAX]), None); // arithmetic stops early
+    }
+
+    #[test]
+    fn reports_entry_eligibility_in_evaluation_order() {
+        let impossible = FEE.replace("x < 2147483647", "x > 2147483647");
+        let unreachable = FEE.replace("x < 2147483647", "false requires x + 1 > 0");
+        for source in [&impossible, &unreachable] {
+            assert_eq!(check(source, "quote", 10_000),
+                       Report { verdict: Verdict::Verified, eligibility: Eligibility::ProvedEmpty });
+        }
+        let possible_fault = FEE.replace("x < 2147483647", "x + 1 > 0 requires false");
+        assert_eq!(check(&possible_fault, "quote", 10_000),
+                   Report { verdict: Verdict::Inconclusive, eligibility: Eligibility::Unknown });
+        assert_eq!(check(FEE, "quote", 10_000).eligibility, Eligibility::Witnessed);
+        let unguarded = FEE.replace("requires x < 2147483647", "");
+        assert_eq!(check(&unguarded, "quote", 10_000),
+                   Report { verdict: Verdict::Inconclusive, eligibility: Eligibility::Witnessed });
     }
 
 }
