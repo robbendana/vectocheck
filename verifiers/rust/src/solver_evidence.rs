@@ -1,5 +1,5 @@
 //! Test-only arithmetic evidence experiment. Expected obligations and bounds
-//! belong to the checker. This module does not derive AIR path coverage.
+//! belong to the checker and cover only explicitly supported AIR paths.
 
 use std::collections::BTreeMap;
 
@@ -148,7 +148,7 @@ impl IntTerm {
         Bound {
             left: self.slot,
             right: right.slot,
-            // The terms contain only Int32 offsets, so this is exact in i64.
+            // Offsets are at most the sum/difference of two Int32 values.
             limit: right.offset - self.offset - i64::from(strict),
         }
     }
@@ -172,12 +172,38 @@ fn direct_int(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm
     }
 }
 
-fn direct_ok(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+fn ok_arg<'a>(expr: &'a Expr, parameters: &BTreeMap<&str, usize>) -> Option<&'a Expr> {
     let Expr::Call { callee, args, .. } = expr else { return None };
     let Expr::Name { ident, .. } = callee.as_ref() else { return None };
     let [arg] = args.as_slice() else { return None };
     if ident != "Ok" || parameters.contains_key("Ok") { return None; }
-    direct_int(arg, parameters)
+    Some(arg)
+}
+
+fn direct_ok(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+    direct_int(ok_arg(expr, parameters)?, parameters)
+}
+
+struct ReturnValue {
+    term: IntTerm,
+    check_range: bool,
+}
+
+fn return_value(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<ReturnValue> {
+    let arg = ok_arg(expr, parameters)?;
+    if let Some(term) = direct_int(arg, parameters) {
+        return Some(ReturnValue { term, check_range: false });
+    }
+    let Expr::Binary { op, left, right, .. } = arg else { return None };
+    let IntTerm { slot, offset } = direct_int(left, parameters)?;
+    let Expr::Lit { value: LitVal::Int(constant), .. } = right.as_ref() else { return None };
+    let constant = i64::from(i32::try_from(*constant).ok()?);
+    let offset = match *op {
+        "+" => offset + constant,
+        "-" => offset - constant,
+        _ => return None,
+    };
+    Some(ReturnValue { term: IntTerm { slot, offset }, check_range: true })
 }
 
 fn comparison(
@@ -215,16 +241,16 @@ fn complement(bound: Bound) -> Bound {
     Bound { left: bound.right, right: bound.left, limit: -bound.limit - 1 }
 }
 
-fn only_return(body: &[Stmt], parameters: &BTreeMap<&str, usize>) -> Option<IntTerm> {
+fn only_return(body: &[Stmt], parameters: &BTreeMap<&str, usize>) -> Option<ReturnValue> {
     let [Stmt::Return { value, .. }] = body else { return None };
-    direct_ok(value, parameters)
+    return_value(value, parameters)
 }
 
 // The first route takes the branch and the second route does not. The
 // manifest never accepts a route list from the proof producer.
 fn return_routes(
     body: &[Stmt], parameters: &BTreeMap<&str, usize>,
-) -> Option<Vec<(Option<Bound>, IntTerm)>> {
+) -> Option<Vec<(Option<Bound>, ReturnValue)>> {
     let (cond, yes, no) = match body {
         [Stmt::Return { .. }] => return Some(vec![(None, only_return(body, parameters)?)]),
         [Stmt::If { cond, then, orelse: Some(other), .. }] =>
@@ -277,14 +303,28 @@ impl AirManifest {
         let mut obligations = Vec::new();
         for (route, (guard, result)) in routes.into_iter().enumerate() {
             let route = u32::try_from(route).ok()?;
+            let mut route_atoms = assumptions.clone();
+            if let Some(guard) = guard {
+                route_atoms.push((64 + route, guard));
+            }
+            if result.check_range {
+                // These obligations depend on entry and route conditions only,
+                // never on the promised result or on any assumed safe arithmetic.
+                let min = IntTerm { slot: 0, offset: i64::from(i32::MIN) };
+                let max = IntTerm { slot: 0, offset: i64::from(i32::MAX) };
+                for (side, bound) in [min.le(result.term, false), result.term.le(max, false)]
+                    .into_iter().enumerate()
+                {
+                    let id = 2 * route + u32::try_from(side).ok()?;
+                    let mut atoms = route_atoms.clone();
+                    atoms.push((96 + id, complement(bound)));
+                    obligations.push((64 + id, atoms));
+                }
+            }
             for (i, clause) in decl.ensures.iter().enumerate() {
-                for (role, bound) in comparison(clause, &parameters, Some(result))?.into_iter().enumerate() {
+                for (role, bound) in comparison(clause, &parameters, Some(result.term))?.into_iter().enumerate() {
                     let local_site = u32::try_from(2 * i + role).ok()?;
-                    let mut atoms = assumptions.clone();
-                    if let Some(guard) = guard {
-                        // Keep guard identities disjoint from entry and promise atoms.
-                        atoms.push((64 + route, guard));
-                    }
+                    let mut atoms = route_atoms.clone();
                     // Even a contradictory route needs arithmetic evidence.
                     atoms.push((32 + local_site, complement(bound)));
                     obligations.push((32 * route + local_site, atoms));
@@ -332,7 +372,7 @@ fn derives_each_same_line_promise_and_equality_half_from_air() {
     assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
     let changed = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(0)");
     assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
-    let unknown = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(amount + 1)");
+    let unknown = SIMPLE_AIR.replace("return Ok(amount)", "return Ok((amount + 1) + 1)");
     assert!(AirManifest::derive(&unknown, "quote").is_none());
 }
 
@@ -490,4 +530,76 @@ fn source_matching_and_evidence_validation_are_separate_requirements() {
     let different_rule = TWO_RETURN_AIR.replace("ensures amount <= 100", "ensures amount <= 99");
     let relabeled = AirProofArtifact { source: different_rule.clone().into(), ..artifact };
     assert_eq!(relabeled.check(&different_rule, "quote", &mut 8192), Err(SnapshotError::UnprovedImplication));
+}
+
+const BOUNDED_QUOTE: &str = r#"
+module demo.quote version "0.1.0"
+fn quote(amount: Int32) -> Result[Int32, String] effects []
+  ensures amount <= 2147483647
+{ if amount < 2147483647 { return Ok(amount + 1) } return Ok(amount - 1) }
+"#;
+
+#[test]
+fn every_computed_return_requires_both_range_sides() {
+    let proof = AirProofArtifact::produce(BOUNDED_QUOTE, "quote", &mut 8192).unwrap();
+    assert_eq!(proof.hints.iter().map(|hint| hint.site).collect::<Vec<_>>(),
+        vec![64, 65, 0, 66, 67, 32]);
+    assert!(proof.check(BOUNDED_QUOTE, "quote", &mut 8192).is_ok());
+    for site in 64..=67 {
+        let mut missing = proof.clone();
+        missing.hints.retain(|hint| hint.site != site);
+        assert_eq!(missing.check(BOUNDED_QUOTE, "quote", &mut 8192),
+            Err(SnapshotError::UnprovedImplication));
+    }
+}
+
+#[test]
+fn refuses_an_unguarded_fee_outside_int32_even_if_promise_holds() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    for (operator, edge) in [("+", i32::MAX), ("-", i32::MIN)] {
+        let without_guard = BOUNDED_QUOTE.replace(
+            "if amount < 2147483647 { return Ok(amount + 1) } return Ok(amount - 1)",
+            &format!("return Ok(amount {operator} 1)"),
+        );
+        assert!(AirManifest::derive(&without_guard, "quote").is_some());
+        assert!(AirProofArtifact::produce(&without_guard, "quote", &mut 8192).is_none());
+        let engine = Rc::new(Engine::load(&without_guard).unwrap());
+        let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+        let actual = runner.call("quote", vec![Value::Int(i64::from(edge))]);
+        assert!(matches!(actual.as_variant(), Some(("Err", _))));
+        assert_eq!(runner.root_false_postcondition(), None);
+    }
+}
+
+#[test]
+fn interpreter_agrees_at_endpoints_on_checked_quote() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    let proof = AirProofArtifact::produce(BOUNDED_QUOTE, "quote", &mut 8192).unwrap();
+    let checked = proof.check(BOUNDED_QUOTE, "quote", &mut 8192).unwrap();
+    let engine = Rc::new(Engine::load(checked.source).unwrap());
+    for (amount, expected) in [(i32::MIN, i32::MIN + 1), (i32::MAX - 1, i32::MAX),
+                              (i32::MAX, i32::MAX - 1)] {
+        let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+        let actual = runner.call(checked.entry, vec![Value::Int(i64::from(amount))]);
+        assert!(matches!(actual.as_variant(), Some(("Ok", [Value::Int(n)])) if *n == i64::from(expected)));
+        assert_eq!(runner.root_false_postcondition(), None);
+    }
+}
+
+#[test]
+fn range_evidence_does_not_replace_proof_of_the_fee() {
+    let quote = SIMPLE_AIR
+        .replace("requires amount >= 0 requires amount <= 100", "requires amount == 10")
+        .replace("ensures result == Ok(amount)", "ensures result == Ok(11)")
+        .replace("return Ok(amount)", "return Ok(amount + 1)");
+    let proof = AirProofArtifact::produce(&quote, "quote", &mut 8192).unwrap();
+    assert!(proof.check(&quote, "quote", &mut 8192).is_ok());
+    let wrong_fee = quote.replace("amount + 1", "amount + 2");
+    let manifest = AirManifest::derive(&wrong_fee, "quote").unwrap();
+    for range_check in manifest.view().filter(|obligation| obligation.site >= 64) {
+        assert!(range_check.produce(&mut 8192).is_some());
+    }
+    assert!(manifest.produce(&mut 8192).is_none());
 }
