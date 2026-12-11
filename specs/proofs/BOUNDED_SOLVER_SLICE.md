@@ -134,3 +134,14 @@ Each intermediate operation is checked even when later offsets cancel.
 A bound can use only assumptions that hold at its evaluation point,
 including sequential clauses and short-circuit conditions. This support
 does not modify the AIR language, runtime, CLI, or gateway.
+
+### Experimental Rust kernel
+
+The test-only Rust integer kernel checks whether a set of constraints of
+the form `left - right <= limit` can hold for Int32 inputs. Slot zero is
+the constant zero. It uses signed 64-bit edge bounds and exact wider sums,
+enforces a bounded work budget, and returns Inconclusive on exhaustion.
+Its small-grid tests compare satisfiability and returned models against
+direct enumeration. This is not yet an AIR verifier: AST translation,
+path coverage, counterexample replay, and Python/Rust AIR verdict parity
+are not wired through this kernel.
