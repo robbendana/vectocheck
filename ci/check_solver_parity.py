@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/solver_parity"
 PREFIX = "AIR_PARITY "
 EXPECTED = {
+    "early_conjunction": ("Inconclusive", "unknown", None),
+    "guarded_conjunction": ("Verified", "witnessed", None),
+    "ordered_negation": ("Verified", "witnessed", None),
+    "stopped_conjunction": ("Verified", "proved_empty", None),
+    "stopped_disjunction": ("Verified", "witnessed", None),
     "early_amount": ("Inconclusive", "unknown", None),
     "guarded_debit": ("Verified", "witnessed", None),
     "guarded_fee": ("Verified", "witnessed", None),

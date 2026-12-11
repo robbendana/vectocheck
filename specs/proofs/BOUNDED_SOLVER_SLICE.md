@@ -172,9 +172,19 @@ From the repository root, with Python and Cargo available:
 
     PYTHONPATH=tools/vectocheck:verifiers/python:runtimes/python python ci/check_solver_parity.py
 
-Both engines read the same seven synthetic fee fixtures. Check the verdict,
+Both engines read the same small set of synthetic fee fixtures. Check the verdict,
 input eligibility and failed clause against fixed expected results. For a
 refutation, the Rust test replays its witness in Rust and the runner replays
 that witness in Python; the engines need not pick the same valid witness.
 The fixtures cover the supported straight-line subset only. This uses
 a Rust test target, changes no public interface, and invokes no live tools.
+
+### Ordered conditions in the Rust test adapter (D-05f)
+
+The adapter now checks selected Boolean compositions of integer comparisons.
+The right operand of `and` is checked only where the left operand is true;
+for `or`, only where it is false. An impossible guard must be proved impossible
+before skipping that operand. Every check uses the original shared work budget.
+Negation can reverse a single integer bound; a disjunction that cannot be
+represented by one conjunction remains inconclusive. Boolean parameters and
+statement branches remain outside this slice.

@@ -69,11 +69,7 @@ impl Adapter {
 
     fn countermodel(&mut self, claim: Bound) -> Option<Option<Vec<i32>>> {
         self.step()?;
-        let opposite = Bound {
-            left: claim.right,
-            right: claim.left,
-            limit: (-1_i64).checked_sub(claim.limit)?,
-        };
+        let opposite = opposite(claim)?;
         self.assumptions.push(opposite);
         let outcome = solve(self.slots, &self.assumptions, &mut self.budget);
         let checked = match outcome {
@@ -171,26 +167,83 @@ impl Adapter {
     }
 
     fn claim(&mut self, expr: &Expr, env: &Env) -> Option<Vec<Bound>> {
+        self.boolean(expr, env, true)
+    }
+
+    // A returned conjunction is equivalent to the requested truth value
+    // under the current assumptions. None means that equivalence or safe
+    // evaluation could not be established, never that the path is empty.
+    fn boolean(&mut self, expr: &Expr, env: &Env, want: bool) -> Option<Vec<Bound>> {
         self.step()?;
         match expr {
+            Expr::Unary { op: "not", operand, .. } => self.boolean(operand, env, !want),
+            Expr::Binary { op, left, right, .. } if matches!(*op, "and" | "or") => {
+                let rhs_when = *op == "and";
+                let left_guard = self.boolean(left, env, rhs_when)?;
+                let mark = self.assumptions.len();
+                self.assumptions.extend_from_slice(&left_guard);
+                // Only a contradiction can justify skipping evaluation of the
+                // right operand. Arithmetic in it is checked under this guard.
+                let guarded = match solve(self.slots, &self.assumptions, &mut self.budget) {
+                    Outcome::Contradiction => Some((false, Vec::new())),
+                    Outcome::Feasible(_) => self.boolean(right, env, want).map(|rhs| (true, rhs)),
+                    Outcome::Inconclusive => None,
+                };
+                self.assumptions.truncate(mark);
+                let (reachable, rhs) = guarded?;
+                if !reachable {
+                    return truth_bounds(want != rhs_when);
+                }
+                if want == rhs_when {
+                    return Some(left_guard.into_iter().chain(rhs).collect());
+                }
+                // The other truth value is a disjunction. Collapse it only
+                // when the left guard is already forced by the outer context.
+                for bound in left_guard {
+                    if !self.proves(bound)? {
+                        return None;
+                    }
+                }
+                Some(rhs)
+            }
             Expr::Binary { op, left, right, .. } => {
                 let (a, b) = (self.value(left, env)?, self.value(right, env)?);
-                match (a, b, *op) {
-                    (Value::Int(a), Value::Int(b), "<") => Some(vec![a.le(b, -1)?]),
-                    (Value::Int(a), Value::Int(b), "<=") => Some(vec![a.le(b, 0)?]),
-                    (Value::Int(a), Value::Int(b), ">") => Some(vec![b.le(a, -1)?]),
-                    (Value::Int(a), Value::Int(b), ">=") => Some(vec![b.le(a, 0)?]),
+                let bounds = match (a, b, *op) {
+                    (Value::Int(a), Value::Int(b), "<") => vec![a.le(b, -1)?],
+                    (Value::Int(a), Value::Int(b), "<=") => vec![a.le(b, 0)?],
+                    (Value::Int(a), Value::Int(b), ">") => vec![b.le(a, -1)?],
+                    (Value::Int(a), Value::Int(b), ">=") => vec![b.le(a, 0)?],
                     (Value::Int(a), Value::Int(b), "==")
-                    | (Value::OkInt(a), Value::OkInt(b), "==") => Some(vec![a.le(b, 0)?, b.le(a, 0)?]),
-                    _ => None,
+                    | (Value::OkInt(a), Value::OkInt(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
+                    _ => return None,
+                };
+                if want {
+                    Some(bounds)
+                } else if let [bound] = bounds.as_slice() {
+                    Some(vec![opposite(*bound)?])
+                } else {
+                    None
                 }
             }
-            Expr::Lit { value: LitVal::Bool(true), .. } => Some(vec![]),
-            Expr::Lit { value: LitVal::Bool(false), .. } => {
-                Some(vec![Term::literal(0).le(Term::literal(0), -1)?])
-            }
+            Expr::Lit { value: LitVal::Bool(value), .. } => truth_bounds(*value == want),
             _ => None,
         }
+    }
+}
+
+fn opposite(bound: Bound) -> Option<Bound> {
+    Some(Bound {
+        left: bound.right,
+        right: bound.left,
+        limit: (-1_i64).checked_sub(bound.limit)?,
+    })
+}
+
+fn truth_bounds(is_true: bool) -> Option<Vec<Bound>> {
+    if is_true {
+        Some(vec![])
+    } else {
+        Some(vec![Term::literal(0).le(Term::literal(0), -1)?])
     }
 }
 
@@ -305,6 +358,29 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn ordered_conditions_share_budget_and_restore_scope() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/guarded_conjunction.air");
+        for budget in 0..250 {
+            let report = check(source, "quote", budget);
+            assert_ne!(report.eligibility, Eligibility::ProvedEmpty);
+            assert!(matches!(report.verdict, Verdict::Verified | Verdict::Inconclusive));
+        }
+        assert_eq!(check(source, "quote", 0).verdict, Verdict::Inconclusive);
+        assert_eq!(check(source, "quote", 50_000).verdict, Verdict::Verified);
+        let module = parse_module(source).unwrap();
+        let entry = Env::from([("x".to_owned(), Value::Int(Term { slot: 1, offset: 0 }))]);
+        let expr = &module.functions[0].requires[0];
+        for budget in [1, 10, 30, 100, 1_000, 50_000] {
+            let mut adapter = Adapter { slots: 1, assumptions: vec![], budget };
+            let result = adapter.claim(expr, &entry);
+            assert!(adapter.assumptions.is_empty(), "guard leaked at budget {budget}");
+            if budget == 50_000 {
+                assert!(result.is_some());
+            }
+        }
+    }
+
+    #[test]
     fn report_parity_fixtures() {
         macro_rules! fixtures {
             ($($name:literal),+ $(,)?) => {
@@ -315,6 +391,8 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
         }
         for (name, source) in fixtures!(
             "early_amount", "guarded_debit", "guarded_fee", "impossible_limit",
+            "guarded_conjunction", "early_conjunction", "stopped_conjunction",
+            "stopped_disjunction", "ordered_negation",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
