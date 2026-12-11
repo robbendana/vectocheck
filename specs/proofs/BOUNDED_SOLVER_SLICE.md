@@ -121,3 +121,16 @@ Failure to find a candidate is not proof. Symbolic needles, string transformatio
 and string-length arithmetic are outside this slice.
 
     PYTHONPATH=tools/vectocheck python -m unittest discover -s tools/vectocheck/tests -p test_label_verification.py -v
+
+### Checked Int32 arithmetic in offline proof hints
+
+The independent checker supports adding or subtracting literals from one
+Int32 value, and checked literal-only addition and subtraction. For each
+evaluated operation it derives any tighter Int32 endpoint from the source.
+The proof-map key is `(route, expression_address, "lo" | "hi")`; proof
+hints can cite the bound at the expression address extended with that
+endpoint. The opposite endpoint can follow from the input's Int32 type.
+Each intermediate operation is checked even when later offsets cancel.
+A bound can use only assumptions that hold at its evaluation point,
+including sequential clauses and short-circuit conditions. This support
+does not modify the AIR language, runtime, CLI, or gateway.

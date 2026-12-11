@@ -54,6 +54,12 @@ class _Int:
 
 
 @dataclass(frozen=True)
+class _Shift:
+    base: _Int
+    offset: int
+
+
+@dataclass(frozen=True)
 class _Str:
     path: tuple
 
@@ -130,6 +136,53 @@ class _Checker:
             return v
         raise _Unknown("unsupported Boolean value")
 
+    @staticmethod
+    def numeric(value):
+        return type(value) is int or isinstance(value, (_Int, _Shift))
+
+    def comparison(self, op, a, b, k, ref):
+        # Canonical form: a - b <= k, or a - b == k.
+        if isinstance(a, _Shift):
+            k -= a.offset
+            a = a.base
+        if isinstance(b, _Shift):
+            k += b.offset
+            b = b.base
+        if type(a) is type(b) is int:
+            return a - b == k if op == "eq" else a - b <= k
+        return self.atom(ref, (op, a, b, k))
+
+    def arithmetic(self, op, a, b, ref, frames):
+        if op == "+" and type(a) is int and type(b) is not int:
+            a, b = b, a
+        if not self.numeric(a) or type(b) is not int:
+            raise _Unknown("arithmetic outside one-variable Int32 scope")
+        shift = b if op == "+" else -b
+        if type(a) is int:
+            value = a + shift
+        elif isinstance(a, _Shift):
+            value = _Shift(a.base, a.offset + shift)
+        else:
+            value = _Shift(a, shift)
+        if type(value) is int:
+            if not INT32_MIN <= value <= INT32_MAX:
+                raise _Unknown("constant arithmetic outside Int32 range")
+            return value
+        # An offset that weakens one endpoint is already covered by the
+        # Int32 type of the base. Every tighter endpoint needs evidence
+        # from the route where this exact operation is evaluated.
+        for end, tighter, left, right in (
+            ("lo", value.offset < 0, INT32_MIN, value),
+            ("hi", value.offset > 0, value, INT32_MAX),
+        ):
+            if tighter:
+                address = (*ref, end)
+                claim = self.comparison("le", left, right, 0, address)
+                for route, assumptions in frames:
+                    self.step()
+                    self.obligations[(route, ref, end)] = (assumptions, claim)
+        return value
+
     def equal(self, a, b, ref):
         self.step()
         if isinstance(a, _Ctor) and isinstance(b, _Ctor):
@@ -141,8 +194,8 @@ class _Checker:
             return expr
         if type(a) is type(b) and type(a) in (str, int, bool):
             return a == b
-        if all(type(v) is int or isinstance(v, _Int) for v in (a, b)):
-            return self.atom(ref, ("eq", a, b, 0))
+        if all(self.numeric(v) for v in (a, b)):
+            return self.comparison("eq", a, b, 0, ref)
         if isinstance(b, _Str) and type(a) is str:
             a, b = b, a
         if isinstance(a, _Str) and type(b) is str:
@@ -154,7 +207,7 @@ class _Checker:
             return a if b else _Bool("not", a)
         return _Bool("or", _Bool("and", a, b), _Bool("and", _Bool("not", a), _Bool("not", b)))
 
-    def expr(self, e, env, ref):
+    def expr(self, e, env, ref, frames):
         self.step()
         if len(ref) > _MAX_DEPTH:
             raise _Unknown("source nesting outside certificate scope")
@@ -169,44 +222,45 @@ class _Checker:
             if e.ident in self.variants and e.ident not in self.module.consts:
                 return _Ctor(e.ident, ())
         elif isinstance(e, Field):
-            obj = self.expr(e.obj, env, (*ref, "obj"))
+            obj = self.expr(e.obj, env, (*ref, "obj"), frames)
             if type(obj) is dict and e.name in obj:
                 return obj[e.name]
         elif isinstance(e, Unary) and e.op == "not":
-            return _Bool("not", self.boolean(self.expr(e.operand, env, (*ref, "arg"))))
+            return _Bool("not", self.boolean(self.expr(e.operand, env, (*ref, "arg"), frames)))
         elif (isinstance(e, Unary) and e.op == "-" and isinstance(e.operand, Lit)
               and type(e.operand.value) is int and 0 <= e.operand.value <= INT32_MAX):
             self.step()  # literal operand
             return -e.operand.value
         elif isinstance(e, Binary):
-            a = self.expr(e.left, env, (*ref, "l"))
-            # Only total expressions in the supported subset; a literal
-            # short circuit still need not translate an unevaluated operand.
-            if (e.op == "and" and a is False) or (e.op == "or" and a is True):
-                return a
-            b = self.expr(e.right, env, (*ref, "r"))
+            a = self.expr(e.left, env, (*ref, "l"), frames)
             if e.op in ("and", "or"):
-                return _Bool(e.op, self.boolean(a), self.boolean(b))
+                a = self.boolean(a)
+                if (e.op == "and" and a is False) or (e.op == "or" and a is True):
+                    return a
+                guard = a if e.op == "and" else _Bool("not", a)
+                self.step(len(frames))
+                right_frames = [(route, (*assumptions, guard)) for route, assumptions in frames]
+                b = self.expr(e.right, env, (*ref, "r"), right_frames)
+                return _Bool(e.op, a, self.boolean(b))
+            b = self.expr(e.right, env, (*ref, "r"), frames)
+            if e.op in ("+", "-"):
+                return self.arithmetic(e.op, a, b, ref, frames)
             if e.op in ("==", "!="):
                 value = self.equal(a, b, ref)
                 return value if e.op == "==" else _Bool("not", value)
-            if e.op in ("<", "<=", ">", ">=") and all(
-                type(v) is int or isinstance(v, _Int) for v in (a, b)
-            ):
+            if e.op in ("<", "<=", ">", ">=") and all(self.numeric(v) for v in (a, b)):
                 if e.op in (">", ">="):
                     a, b = b, a
                 k = -int(e.op in ("<", ">"))
-                if type(a) is type(b) is int:
-                    return a - b <= k
-                return self.atom(ref, ("le", a, b, k))
+                return self.comparison("le", a, b, k, ref)
         elif isinstance(e, Call) and isinstance(e.callee, Name):
             n = e.callee.ident
             if n in ("Ok", "Err") and n not in self.module.functions and len(e.args) == 1:
-                return _Ctor(n, (self.expr(e.args[0], env, (*ref, "arg")),))
+                return _Ctor(n, (self.expr(e.args[0], env, (*ref, "arg"), frames),))
             if (n in PREDICATES and n not in env and n not in self.module.functions
                     and n not in self.module.caps and len(e.args) == 2):
-                a = self.expr(e.args[0], env, (*ref, "arg", 0))
-                b = self.expr(e.args[1], env, (*ref, "arg", 1))
+                a = self.expr(e.args[0], env, (*ref, "arg", 0), frames)
+                b = self.expr(e.args[1], env, (*ref, "arg", 1), frames)
                 if type(b) is str:
                     if type(a) is str:
                         return holds(n, a, b)
@@ -224,10 +278,11 @@ class _Checker:
             if not routes:
                 break
             pos = (*path, index)
+            frames = [(route, self.requires + guards) for route, guards in routes]
             if isinstance(s, Let):
-                env[s.name] = self.expr(s.value, env, (*pos, "let"))
+                env[s.name] = self.expr(s.value, env, (*pos, "let"), frames)
             elif isinstance(s, Return):
-                v = self.expr(s.value, env, (*pos, "value"))
+                v = self.expr(s.value, env, (*pos, "value"), frames)
                 if not isinstance(v, _Ctor):
                     raise _Unknown("return is outside constructor scope")
                 post_env = {**self.entry, "result": v}
@@ -236,12 +291,14 @@ class _Checker:
                     for j, clause in enumerate(self.fn.ensures):
                         self.step()
                         # Include the return coordinate because 'result' is bound here.
-                        claim = self.boolean(self.expr(clause, post_env, (*pos, "ensures", j)))
-                        self.obligations[(route, pos, j)] = (self.requires + guards + previous, claim)
+                        assumptions = self.requires + guards + previous
+                        claim = self.boolean(self.expr(clause, post_env, (*pos, "ensures", j),
+                                                       [(route, assumptions)]))
+                        self.obligations[(route, pos, j)] = (assumptions, claim)
                         previous = (*previous, claim)
                 return []
             elif isinstance(s, If):
-                g = self.boolean(self.expr(s.cond, env, (*pos, "if")))
+                g = self.boolean(self.expr(s.cond, env, (*pos, "if"), frames))
                 if any(len(route) >= _MAX_ROUTE for route, _ in routes):
                     raise _Unknown("route length outside certificate scope")
                 yes = [(r + ((pos, True),), f + (g,)) for r, f in routes]
@@ -253,7 +310,7 @@ class _Checker:
                     routes = y + n
                 # Both branches completed without a return or escaping binding.
             elif isinstance(s, MatchExpr) and self.tier_path is not None:
-                tag = self.expr(s.scrutinee, env, (*pos, "match"))
+                tag = self.expr(s.scrutinee, env, (*pos, "match"), frames)
                 if not isinstance(tag, _Ctor) or tag.args or tag.name not in self.variants:
                     raise _Unknown("unsupported match value")
                 index, arm = select_tier_arm(s, tag.name, self.variants, self.step)
@@ -294,7 +351,7 @@ class _Checker:
                 if not choices[ref] or direction not in ("eq_le", "eq_ge"):
                     return False
                 if direction == "eq_ge":
-                    a, b = b, a
+                    a, b, k = b, a, -k
             elif direction != "comparison":
                 return False
             elif not choices[ref]:
@@ -378,8 +435,10 @@ class _Checker:
         self.atoms.clear()
         self.obligations.clear()
         self.entry = {p.name: self.ty(p.type, (p.name,), param=True) for p in self.fn.params}
-        self.requires = tuple(self.boolean(self.expr(e, self.entry, ("requires", i)))
-                              for i, e in enumerate(self.fn.requires))
+        self.requires = ()
+        for i, expr in enumerate(self.fn.requires):
+            value = self.boolean(self.expr(expr, self.entry, ("requires", i), [((), self.requires)]))
+            self.requires = (*self.requires, value)
         if self.walk(self.fn.body, self.entry, ("body",), [((), ())]) or not self.obligations:
             raise _Unknown("unsupported path without a return")
         if type(certificate) is not dict:

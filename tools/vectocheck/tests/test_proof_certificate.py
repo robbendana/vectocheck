@@ -59,7 +59,7 @@ class CertificateTests(unittest.TestCase):
         self.assertEqual(verify_certificate(changed, "quote", PROOF).verdict, "Rejected")
 
     def test_unsupported_computation_and_budget(self):
-        changed = QUOTE.replace("let floor = 500", "let floor = 250 + 250")
+        changed = QUOTE.replace("let floor = 500", "let floor = 250 * 2")
         outside = verify_certificate(changed, "quote", PROOF)
         self.assertEqual(outside.verdict, "Inconclusive")
         self.assertIn("unsupported expression", outside.reason)

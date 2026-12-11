@@ -107,7 +107,7 @@ class TierTests(unittest.TestCase):
         sources = (
             QUOTE.replace("Express =>", "_ =>"),
             QUOTE.replace("fn quote(q: Quote)", "fn quote(q: Quote, other: Tier)"),
-            QUOTE.replace("q.fee < 1500", "q.fee + 1 < 1500"),
+            QUOTE.replace("q.fee < 1500", "(q.fee * 2) < 1500"),
         )
         for source in sources:
             with self.subTest(source=source):
@@ -119,7 +119,7 @@ class TierTests(unittest.TestCase):
     def test_neutral_shift_does_not_change_delivery_rule(self):
         source = QUOTE.replace("q.fee < 1500", "q.fee + 0 < 1500")
         self.assertEqual(check_function(self.checked(source), "quote").verdict, "Verified")
-        self.assertEqual(verify_certificate(source, "quote", example_proof()).verdict, "Inconclusive")
+        self.assertEqual(verify_certificate(source, "quote", example_proof()).verdict, "Certified")
 
     def test_budget_exhaustion_is_not_a_proof(self):
         air = self.checked(QUOTE)
