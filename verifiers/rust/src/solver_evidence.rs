@@ -11,6 +11,9 @@ const MAX_SLOTS: usize = 32;
 const MAX_AIR_BYTES: usize = 16_384;
 // 3 routes × 32 promise sites fit below this disjoint range.
 const RANGE_SITE_BASE: u32 = 128;
+const MAX_RETURN_OPS: usize = 2;
+// Each operation has two checks per route, and at most three routes.
+const RANGE_SITES_PER_OP: u32 = 6;
 
 // Opaque IDs assigned by the caller; translation and source addressing are
 // separate. Atom IDs are local to an obligation, not relaxation positions.
@@ -150,7 +153,7 @@ impl IntTerm {
         Bound {
             left: self.slot,
             right: right.slot,
-            // Offsets are at most the sum/difference of two Int32 values.
+            // At most three Int32 terms contribute to an offset.
             limit: right.offset - self.offset - i64::from(strict),
         }
     }
@@ -186,27 +189,32 @@ fn direct_ok(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm>
     direct_int(ok_arg(expr, parameters)?, parameters)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ReturnValue {
     term: IntTerm,
-    check_range: bool,
+    steps: Vec<IntTerm>,
 }
 
-fn return_value(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<ReturnValue> {
-    let arg = ok_arg(expr, parameters)?;
+fn checked_return_term(
+    arg: &Expr, parameters: &BTreeMap<&str, usize>, remaining: usize,
+) -> Option<ReturnValue> {
     if let Some(term) = direct_int(arg, parameters) {
-        return Some(ReturnValue { term, check_range: false });
+        return Some(ReturnValue { term, steps: Vec::new() });
     }
+    let remaining = remaining.checked_sub(1)?;
     let Expr::Binary { op, left, right, .. } = arg else { return None };
-    let IntTerm { slot, offset } = direct_int(left, parameters)?;
     let Expr::Lit { value: LitVal::Int(constant), .. } = right.as_ref() else { return None };
     let constant = i64::from(i32::try_from(*constant).ok()?);
-    let offset = match *op {
-        "+" => offset + constant,
-        "-" => offset - constant,
+    let delta = match *op {
+        "+" => constant,
+        "-" => -constant,
         _ => return None,
     };
-    Some(ReturnValue { term: IntTerm { slot, offset }, check_range: true })
+    let mut value = checked_return_term(left, parameters, remaining)?;
+    value.term.offset += delta;
+    // Preserve the actual intermediate, even if a later operation undoes it.
+    value.steps.push(value.term);
+    Some(value)
 }
 
 fn comparison(
@@ -246,7 +254,7 @@ fn complement(bound: Bound) -> Bound {
 
 fn only_return(body: &[Stmt], parameters: &BTreeMap<&str, usize>) -> Option<ReturnValue> {
     let [Stmt::Return { value, .. }] = body else { return None };
-    return_value(value, parameters)
+    checked_return_term(ok_arg(value, parameters)?, parameters, MAX_RETURN_OPS)
 }
 
 // Route zero takes the branch. For an equality, the fallback is split into
@@ -270,7 +278,7 @@ fn return_routes(
         [guard] => vec![(vec![*guard], yes), (vec![complement(*guard)], no)],
         [le, ge] => vec![
             (vec![*le, *ge], yes),
-            (vec![complement(*ge)], no),
+            (vec![complement(*ge)], no.clone()),
             (vec![complement(*le)], no),
         ],
         _ => return None,
@@ -317,15 +325,16 @@ impl AirManifest {
             for (side, guard) in guards.into_iter().enumerate() {
                 route_atoms.push((64 + 2 * route + u32::try_from(side).ok()?, guard));
             }
-            if result.check_range {
+            for (step, term) in result.steps.iter().copied().enumerate() {
                 // These obligations depend on entry and route conditions only,
                 // never on the promised result or on any assumed safe arithmetic.
                 let min = IntTerm { slot: 0, offset: i64::from(i32::MIN) };
                 let max = IntTerm { slot: 0, offset: i64::from(i32::MAX) };
-                for (side, bound) in [min.le(result.term, false), result.term.le(max, false)]
+                for (side, bound) in [min.le(term, false), term.le(max, false)]
                     .into_iter().enumerate()
                 {
-                    let id = 2 * route + u32::try_from(side).ok()?;
+                    let id = RANGE_SITES_PER_OP * u32::try_from(step).ok()?
+                        + 2 * route + u32::try_from(side).ok()?;
                     let mut atoms = route_atoms.clone();
                     atoms.push((96 + id, complement(bound)));
                     obligations.push((RANGE_SITE_BASE + id, atoms));
@@ -382,7 +391,7 @@ fn derives_each_same_line_promise_and_equality_half_from_air() {
     assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
     let changed = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(0)");
     assert!(check_air_implication(&changed, "quote", &hints, &mut 4096).is_none());
-    let unknown = SIMPLE_AIR.replace("return Ok(amount)", "return Ok((amount + 1) + 1)");
+    let unknown = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(((amount + 1) + 1) + 1)");
     assert!(AirManifest::derive(&unknown, "quote").is_none());
 }
 
@@ -675,4 +684,54 @@ fn equality_at_int32_max_still_checks_impossible_greater_route() {
     missing.hints.retain(|hint| hint.site != RANGE_SITE_BASE + 5);
     assert_eq!(missing.check(&quote, "quote", &mut 16384),
         Err(SnapshotError::UnprovedImplication));
+}
+
+#[test]
+fn checks_every_arithmetic_step_even_when_final_value_is_unchanged() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    for (ops, requirement, last_safe, adjacent) in [
+        ("(amount + 1) - 1", "requires amount < 2147483647", i32::MAX - 1, i32::MAX),
+        ("(amount - 1) + 1", "requires amount >= 0", 0, i32::MIN),
+    ] {
+        let quote = SIMPLE_AIR.replace("requires amount >= 0 requires amount <= 100", requirement)
+            .replace(" ensures amount <= 100", "")
+            .replace("return Ok(amount)", &format!("return Ok({ops})"));
+        let proof = AirProofArtifact::produce(&quote, "quote", &mut 8192).unwrap();
+        let checked = proof.check(&quote, "quote", &mut 8192).unwrap();
+        let sites = proof.hints.iter().map(|hint| hint.site).collect::<Vec<_>>();
+        assert_eq!(sites, vec![128, 129, 134, 135, 0, 1]);
+        for site in &sites[..4] {
+            let mut missing = proof.clone();
+            missing.hints.retain(|hint| hint.site != *site);
+            assert_eq!(missing.check(&quote, "quote", &mut 8192),
+                Err(SnapshotError::UnprovedImplication));
+        }
+        let unguarded = quote.replace(requirement, "");
+        let manifest = AirManifest::derive(&unguarded, "quote").unwrap();
+        for rest in manifest.view().filter(|o| ![128, 129].contains(&o.site)) {
+            assert!(rest.produce(&mut 8192).is_some());
+        }
+        assert!(manifest.produce(&mut 8192).is_none());
+        for (source, amount, expect_ok) in [(checked.source, last_safe, true),
+                                            (unguarded.as_str(), adjacent, false)] {
+            let engine = Rc::new(Engine::load(source).unwrap());
+            let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+            let actual = runner.call("quote", vec![Value::Int(i64::from(amount))]);
+            if expect_ok {
+                assert!(matches!(actual.as_variant(), Some(("Ok", [Value::Int(n)]))
+                    if *n == i64::from(amount)));
+            } else {
+                assert!(matches!(actual.as_variant(), Some(("Err", _))));
+            }
+            assert_eq!(runner.root_false_postcondition(), None);
+        }
+    }
+}
+
+#[test]
+fn right_nested_arithmetic_stays_outside_the_supported_return_subset() {
+    let quote = SIMPLE_AIR.replace("return Ok(amount)", "return Ok(amount + (2 - 1))");
+    assert!(verify_air_source(&quote).is_ok());
+    assert!(AirManifest::derive(&quote, "quote").is_none());
 }
