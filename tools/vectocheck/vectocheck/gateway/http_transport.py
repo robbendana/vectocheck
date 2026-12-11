@@ -381,8 +381,10 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                     pol = gw.policy
                     act_source = gw._activation_source
                     act_durable = gw._durable
-                return self._send(200, {
-                    "ok": True,
+                    rec_req = gw._recovery_required
+                    rec_reason = gw._recovery_reason
+                payload: dict[str, Any] = {
+                    "ok": not rec_req,
                     "gateway": gw.cfg.name,
                     "policy_sha256": pol.sha256,
                     "policy_version": pol.version,
@@ -390,7 +392,11 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                     "proof_status": pol.proof_info.get("proof_status"),
                     "activation_source": act_source,
                     "durable": act_durable,
-                })
+                    "recovery_required": rec_req,
+                }
+                if rec_req:
+                    payload["recovery_reason"] = rec_reason
+                return self._send(503 if rec_req else 200, payload)
             if p == base_path:
                 return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE, OPTIONS"})
             if p == admin_base and admin_tokens:

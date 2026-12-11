@@ -900,7 +900,7 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         _prove_to(pol_b_src, proof_b)
 
         # Case 1: Double fault (process stops after Phase 1 pending_audit write A -> B and before PolicyReloaded,
-        # even if immediate unlink also fails). Next startup rolls back cleanly to boot config A.
+        # and immediate restore also fails). Live gateway enters recovery_required; next startup reconciles to boot config A.
         gw1 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
         state_path = gw1.active_state_path
         audit_path = gw1.cfg.state_dir / "audit.jsonl"
@@ -912,9 +912,16 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         finally:
             gw1.audit = orig_audit
         self.assertFalse(res_crash1.ok)
-        self.assertEqual(res_crash1.reason_code, "AUDIT_WRITE_FAILED")
+        self.assertEqual(res_crash1.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(res_crash1.recovery_required)
+        self.assertIn("recovery required", res_crash1.reason.lower())
         self.assertEqual(gw1.policy.version, "1.0.0")
         self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        self.assertEqual(
+            gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})["structuredContent"]["reason_code"],
+            "RECOVERY_REQUIRED",
+        )
+        self.assertEqual(gw1.reload_policy(pol_b, proof_b, actor="op-blocked").reason_code, "RECOVERY_REQUIRED")
         gw1.close()
 
         gw2 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
@@ -959,7 +966,7 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         rec_fwd = next(e for e in reversed(evs3) if e["event"] == "PolicyPromotionRecovered")
         self.assertEqual(rec_fwd["outcome"], "rolled_forward")
 
-        # Case 3: Crash during durable B -> A swap after Phase 1 pending_audit but before PolicyReloaded(promotion_id).
+        # Case 3: Double fault during durable B -> A swap after Phase 1 pending_audit when audit and restore both fail.
         gw3.audit = lambda ev: False
         try:
             with mock.patch.object(gw3, "_restore_active_state", side_effect=OSError("crash during durable rollback")):
@@ -967,9 +974,15 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         finally:
             pass
         self.assertFalse(res_crash3.ok)
+        self.assertEqual(res_crash3.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(res_crash3.recovery_required)
         self.assertEqual(gw3.policy.version, "2.0.0")
         self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["policy_version"], "1.0.0")
         self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        self.assertEqual(
+            gw3.call_tool(Session(), "pay__refund_payment", {"amount_cents": 29999})["structuredContent"]["reason_code"],
+            "RECOVERY_REQUIRED",
+        )
         gw3.close()
 
         gw4 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
@@ -1002,6 +1015,362 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
                 self.assertEqual(ctx_bad.exception.reason_code, "ACTIVE_STATE_CORRUPT")
         finally:
             state_path.write_text(valid_committed, encoding="utf-8", newline="\n")
+
+    def test_audit_checkpoint_failure_requires_recovery_and_rolls_back_on_restart(self):
+        import os
+
+        d, cfg_path = self._setup_dir("checkpoint_fail")
+        pol_a = d / "policy_a.air"
+        proof_a = d / "policy_a.proof.json"
+        pol_a_src = pol_a.read_bytes()
+        pol_a_sha = hashlib.sha256(pol_a_src).hexdigest()
+        pol_b = d / "policy_b.air"
+        pol_b_src = _read_acc("gateway_refund_policy_b.air")
+        pol_b.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b)
+        pol_b_sha = hashlib.sha256(pol_b.read_bytes()).hexdigest()
+
+        gw1 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        audit_path = gw1.cfg.state_dir / "audit.jsonl"
+        anchor_path = audit_path.with_name("audit.jsonl.head")
+        state_path = gw1.active_state_path
+
+        # Hold a pending $500 approval under Policy A before triggering checkpoint failure.
+        held = gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 50000})
+        aid = held["structuredContent"]["approval_id"]
+        calls_before = len(self.clients["pay"].calls)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw1, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def http_req(method: str, path: str, body=None, *, token: str | None = ADMIN, sid: str | None = None):
+            hdrs = {}
+            if token:
+                hdrs["Authorization"] = f"Bearer {token}"
+            if sid:
+                hdrs["Mcp-Session-Id"] = sid
+            raw = None
+            if body is not None:
+                raw = json.dumps(body).encode("utf-8")
+                hdrs["Content-Type"] = "application/json"
+            r = urllib.request.Request(f"{base}{path}", data=raw, method=method, headers=hdrs)
+            try:
+                with urllib.request.urlopen(r, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8")), dict(resp.headers)
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8")), dict(e.headers)
+
+        st_init, _, hdrs_init = http_req(
+            "POST",
+            "/mcp",
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+            token=TOKEN,
+        )
+        self.assertEqual(st_init, 200)
+        sid = hdrs_init["Mcp-Session-Id"]
+
+        # 1. Inject failure when saving the audit checkpoint (audit.jsonl.head) during HTTP POST /admin/reload (A -> B).
+        real_replace = os.replace
+
+        def fail_anchor_replace(src, dst):
+            if Path(dst) == anchor_path:
+                raise OSError("simulated disk error updating audit checkpoint")
+            return real_replace(src, dst)
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.replace", side_effect=fail_anchor_replace):
+            st, body, _ = http_req("POST", "/admin/reload", {"policy": "policy_b.air", "proof": "policy_b.proof.json"})
+        self.assertEqual(st, 409)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(body["recovery_required"])
+        self.assertIn("recovery required", body["reason"].lower())
+        self.assertNotIn("active policy unchanged", body["reason"].lower())
+
+        # /healthz reports 503 recovery_required; MCP actions, approval decisions, and further reloads are ALL blocked.
+        hz_st, hz_body, _ = http_req("GET", "/healthz", token=None)
+        self.assertEqual(hz_st, 503)
+        self.assertFalse(hz_body["ok"])
+        self.assertTrue(hz_body["recovery_required"])
+
+        mcp_st, mcp_res, _ = http_req(
+            "POST",
+            "/mcp",
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "pay__refund_payment", "arguments": {"amount_cents": 40000}}},
+            token=TOKEN,
+            sid=sid,
+        )
+        self.assertEqual(mcp_st, 200)
+        self.assertTrue(mcp_res["result"]["isError"])
+        self.assertEqual(mcp_res["result"]["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(len(self.clients["pay"].calls), calls_before)
+
+        with self.assertRaises(ValueError):
+            gw1.decide_approval(aid, True, "op")
+        app_st, app_body, _ = http_req("POST", f"/admin/approvals/{aid}", {"approve": True})
+        self.assertEqual(app_st, 409)
+        self.assertIn("recovery required", app_body["error"].lower())
+
+        st2, body2, _ = http_req("POST", "/admin/reload", {"policy": "policy_a.air", "proof": "policy_a.proof.json"})
+        self.assertEqual(st2, 409)
+        self.assertEqual(body2["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(body2["recovery_required"])
+
+        disk_rec = json.loads(state_path.read_text(encoding="utf-8"))
+        self.assertEqual(disk_rec["commit_state"], "recovery_required")
+        self.assertEqual(disk_rec["recovery_cause"], "audit_checkpoint_failed")
+
+        # Audit log on disk actually contains the unanchored PolicyReloaded for 2.0.0 (1 ahead of .head).
+        raw_evs = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+        reloaded_ev = next(e for e in raw_evs if e["event"] == "PolicyReloaded")
+        self.assertEqual(reloaded_ev["policy_version"], "2.0.0")
+        unanchored_seq = reloaded_ev["seq"]
+
+        srv.shutdown()
+        srv.server_close()
+        gw1.close()
+
+        # Startup MUST verify exact Policy A & proof before resuming; tampered Policy A refuses fail closed.
+        pol_a.write_bytes(pol_b_src.encode("utf-8"))
+        with self.assertRaises(PolicyActivationError) as ctx_tamper:
+            Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(ctx_tamper.exception.reason_code, "SOURCE_MISMATCH")
+        pol_a.write_bytes(pol_a_src)
+
+        # Fresh process reconciles cleanly to Policy A (NOT silently promoting Policy B!) and resumes operations.
+        gw2 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(gw2.policy.version, "1.0.0")
+        self.assertEqual(gw2.policy.sha256, pol_a_sha)
+        self.assertFalse(gw2._durable)
+        self.assertFalse(gw2._recovery_required)
+        self.assertFalse(state_path.exists())
+        self.assertFalse(gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
+        evs2 = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+        rec1 = next(e for e in evs2 if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec1["outcome"], "rolled_back")
+        self.assertEqual(rec1["cause"], "audit_checkpoint_failed")
+        self.assertEqual(rec1["reverted_to"], "boot_config")
+        self.assertEqual(rec1["active_policy_version"], "1.0.0")
+        self.assertEqual(rec1["active_policy_sha256"], pol_a_sha)
+        self.assertEqual(rec1["superseded_audit_seq"], unanchored_seq)
+        started_after = next(e for e in evs2 if e["event"] == "GatewayStarted" and e["seq"] > rec1["seq"])
+        self.assertEqual(started_after["policy_version"], "1.0.0")
+
+        # Follow-up reload to Policy B succeeds cleanly now that state and audit are reconciled.
+        ok_b = gw2.reload_policy(pol_b, proof_b, actor="op-promote-b")
+        self.assertTrue(ok_b.ok, ok_b)
+        self.assertEqual(ok_b.active_policy_version, "2.0.0")
+
+        # 2. Subcase: On durable Policy B (2.0.0) -> A, fail BOTH .head checkpoint AND marking recovery_required
+        # (state file stays pending_audit on disk); startup MUST still detect unanchored seq and roll back to B!
+        state_replaces = {"n": 0}
+
+        def fail_anchor_and_second_state_replace(src, dst):
+            if Path(dst) == anchor_path:
+                raise OSError("simulated disk error updating audit checkpoint")
+            if Path(dst) == state_path:
+                state_replaces["n"] += 1
+                if state_replaces["n"] == 2:
+                    raise OSError("simulated second disk error marking recovery_required")
+            return real_replace(src, dst)
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.replace", side_effect=fail_anchor_and_second_state_replace), \
+             mock.patch("vectocheck.gateway.core.os.replace", side_effect=fail_anchor_and_second_state_replace):
+            res_sub = gw2.reload_policy(pol_a, proof_a, actor="op-subcase-b-to-a")
+        self.assertFalse(res_sub.ok)
+        self.assertEqual(res_sub.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(res_sub.recovery_required)
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        self.assertEqual(gw2.reload_policy(pol_a, proof_a, actor="op-blocked-2").reason_code, "RECOVERY_REQUIRED")
+        self.assertEqual(
+            gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 29999})["structuredContent"]["reason_code"],
+            "RECOVERY_REQUIRED",
+        )
+        gw2.close()
+
+        # Verify tampered previous Policy B fails closed during rollback recovery (pinned hash in previous_state).
+        pol_b.write_bytes(pol_a_src)
+        with self.assertRaises(PolicyActivationError) as ctx_tamper_b:
+            Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(ctx_tamper_b.exception.reason_code, "POLICY_HASH_MISMATCH")
+        pol_b.write_text(pol_b_src, encoding="utf-8", newline="\n")
+
+        # Restart rolls back to durable Policy B (2.0.0) rather than silently promoting unanchored A!
+        gw3 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw3.close)
+        self.assertEqual(gw3.policy.version, "2.0.0")
+        self.assertEqual(gw3.policy.sha256, pol_b_sha)
+        self.assertTrue(gw3._durable)
+        self.assertEqual(gw3._activation_source, "promoted_state")
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "committed")
+        self.assertEqual(gw3.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})["structuredContent"]["verdict"], "pending")
+        evs3 = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+        rec2 = next(e for e in reversed(evs3) if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec2["outcome"], "rolled_back")
+        self.assertEqual(rec2["cause"], "audit_checkpoint_failed")
+        self.assertEqual(rec2["reverted_to"], "2.0.0")
+        self.assertEqual(rec2["active_policy_version"], "2.0.0")
+        self.assertEqual(rec2["active_policy_sha256"], pol_b_sha)
+        self.assertIn("superseded_audit_seq", rec2)
+
+        # Follow-up reload after durable recovery succeeds and survives restart.
+        rb_ok = gw3.reload_policy(pol_a, proof_a, actor="op-after-checkpoint-recovery")
+        self.assertTrue(rb_ok.ok, rb_ok)
+        self.assertEqual(rb_ok.active_policy_version, "1.0.0")
+        gw3.close()
+        gw4 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw4.close)
+        self.assertEqual(gw4.policy.version, "1.0.0")
+
+    def test_audit_and_restore_double_failure_requires_recovery_and_blocks_until_reconciled(self):
+        import os
+
+        d, cfg_path = self._setup_dir("audit_restore_dbl")
+        pol_a = d / "policy_a.air"
+        proof_a = d / "policy_a.proof.json"
+        proof_a_orig = proof_a.read_bytes()
+        pol_b = d / "policy_b.air"
+        pol_b_src = _read_acc("gateway_refund_policy_b.air")
+        pol_b.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b)
+        pol_b_sha = hashlib.sha256(pol_b.read_bytes()).hexdigest()
+
+        gw1 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        audit_path = gw1.cfg.state_dir / "audit.jsonl"
+        state_path = gw1.active_state_path
+        held = gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 50000})
+        aid = held["structuredContent"]["approval_id"]
+        calls_before = len(self.clients["pay"].calls)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw1, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        real_open = os.open
+        real_unlink = Path.unlink
+        real_replace = os.replace
+
+        def fail_audit_open(path, flags, mode=0o777, *args, **kwargs):
+            if Path(path) == audit_path:
+                raise OSError("simulated audit log I/O failure")
+            return real_open(path, flags, mode, *args, **kwargs)
+
+        def fail_state_unlink(self_path, missing_ok=False):
+            if self_path == state_path:
+                raise PermissionError("simulated unlink failure during rollback")
+            return real_unlink(self_path, missing_ok=missing_ok)
+
+        # 1. Inject both audit.jsonl failure and rollback unlink failure on initial A -> B via HTTP /admin/reload.
+        with mock.patch("vectocheck_runtime.agent_harness.os.open", side_effect=fail_audit_open), \
+             mock.patch.object(Path, "unlink", fail_state_unlink):
+            req = urllib.request.Request(
+                f"{base}/admin/reload",
+                data=json.dumps({"policy": "policy_b.air", "proof": "policy_b.proof.json"}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {ADMIN}"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_http:
+                urllib.request.urlopen(req, timeout=10)
+        self.assertEqual(ctx_http.exception.code, 409)
+        body = json.loads(ctx_http.exception.read().decode("utf-8"))
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(body["recovery_required"])
+        self.assertIn("recovery required", body["reason"].lower())
+        self.assertIn("simulated unlink failure during rollback", body["reason"])
+        self.assertNotIn("active policy unchanged", body["reason"].lower())
+
+        # Disk preserves pending_audit evidence; /healthz returns 503; actions, approvals, and reloads are blocked.
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        with self.assertRaises(urllib.error.HTTPError) as ctx_hz:
+            urllib.request.urlopen(f"{base}/healthz", timeout=10)
+        self.assertEqual(ctx_hz.exception.code, 503)
+        self.assertTrue(json.loads(ctx_hz.exception.read().decode("utf-8"))["recovery_required"])
+
+        blocked_call = gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+        self.assertTrue(blocked_call["isError"])
+        self.assertEqual(blocked_call["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(len(self.clients["pay"].calls), calls_before)
+        with self.assertRaises(ValueError):
+            gw1.decide_approval(aid, False, "op")
+        self.assertEqual(gw1.reload_policy(pol_a, proof_a, actor="op-blocked").reason_code, "RECOVERY_REQUIRED")
+
+        srv.shutdown()
+        srv.server_close()
+        gw1.close()
+
+        # Tampered Policy A proof must refuse startup BEFORE deleting recovery evidence.
+        proof_a.write_text("{}", encoding="utf-8")
+        with self.assertRaises(PolicyActivationError):
+            Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertTrue(state_path.exists())
+        proof_a.write_bytes(proof_a_orig)
+
+        # Restart reconciles cleanly back to verified Policy A (1.0.0) and logs accurate PolicyPromotionRecovered.
+        gw2 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(gw2.policy.version, "1.0.0")
+        self.assertFalse(gw2._durable)
+        self.assertFalse(state_path.exists())
+        self.assertFalse(gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+        evs2 = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+        self.assertEqual([e for e in evs2 if e["event"] == "PolicyReloaded"], [])
+        rec1 = next(e for e in reversed(evs2) if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec1["outcome"], "rolled_back")
+        self.assertEqual(rec1["cause"], "audit_not_recorded")
+        self.assertEqual(rec1["reverted_to"], "boot_config")
+        self.assertEqual(rec1["active_policy_version"], "1.0.0")
+
+        # Promote B cleanly, then test durable B -> A double failure (audit open + rollback os.replace both fail).
+        self.assertTrue(gw2.reload_policy(pol_b, proof_b, actor="op-b").ok)
+        state_replaces = {"n": 0}
+
+        def fail_restore_replace(src, dst):
+            if Path(dst) == state_path:
+                state_replaces["n"] += 1
+                if state_replaces["n"] == 2:
+                    raise OSError("simulated restore replace failure")
+            return real_replace(src, dst)
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.open", side_effect=fail_audit_open), \
+             mock.patch("vectocheck.gateway.core.os.replace", side_effect=fail_restore_replace):
+            res_dbl_b = gw2.reload_policy(pol_a, proof_a, actor="op-dbl-b")
+        self.assertFalse(res_dbl_b.ok)
+        self.assertEqual(res_dbl_b.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(res_dbl_b.recovery_required)
+        self.assertIn("simulated restore replace failure", res_dbl_b.reason)
+        self.assertNotIn("active policy unchanged", res_dbl_b.reason.lower())
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        self.assertEqual(gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 29999})["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(gw2.reload_policy(pol_a, proof_a, actor="op-blocked-b").reason_code, "RECOVERY_REQUIRED")
+        gw2.close()
+
+        gw3 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw3.close)
+        self.assertEqual(gw3.policy.version, "2.0.0")
+        self.assertEqual(gw3.policy.sha256, pol_b_sha)
+        self.assertTrue(gw3._durable)
+        self.assertEqual(json.loads(state_path.read_text(encoding="utf-8"))["commit_state"], "committed")
+        self.assertEqual(gw3.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})["structuredContent"]["verdict"], "pending")
+        evs3 = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+        rec2 = next(e for e in reversed(evs3) if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec2["outcome"], "rolled_back")
+        self.assertEqual(rec2["cause"], "audit_not_recorded")
+        self.assertEqual(rec2["reverted_to"], "2.0.0")
+        self.assertEqual(rec2["active_policy_version"], "2.0.0")
+        self.assertEqual(rec2["active_policy_sha256"], pol_b_sha)
+
+        # Subsequent valid reload succeeds cleanly after durable recovery.
+        rb = gw3.reload_policy(pol_a, proof_a, actor="op-post-recovery")
+        self.assertTrue(rb.ok, rb)
+        self.assertEqual(rb.active_policy_version, "1.0.0")
+        gw3.close()
+        gw4 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw4.close)
+        self.assertEqual(gw4.policy.version, "1.0.0")
+        self.assertFalse(gw4.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
 
 
 if __name__ == "__main__":

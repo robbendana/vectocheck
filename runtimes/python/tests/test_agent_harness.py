@@ -718,9 +718,12 @@ class TestAuditHardening(unittest.TestCase):
         # Initial event (seq=0) anchor failure: in-memory state does NOT commit,
         # and restart recovers the 1-event-ahead record using initial count=0 anchor.
         log = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(log.unanchored_tail)
+        self.assertIsNone(log.recovered_unanchored_seq)
         with mock.patch.object(log, "_write_anchor", return_value=Err("AuditAnchorIOError: disk full")):
             res = log.append({"event": "First"})
         self.assertIsInstance(res, Err)
+        self.assertTrue(log.unanchored_tail)
         self.assertEqual(log.head(), (0, "0" * 64))
         self.assertEqual(log.events(), [])
         # Further appends on the desynchronized instance refuse to drift multi-record lag.
@@ -731,7 +734,13 @@ class TestAuditHardening(unittest.TestCase):
         self.assertIsInstance(recovered, Ok)
         self.assertEqual(len(recovered.value), 1)
         reopened = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(reopened.unanchored_tail)
+        self.assertEqual(reopened.recovered_unanchored_seq, 0)
         self.assertEqual(reopened.head()[0], 1)
+
+        # Normal reopen when anchor already matches reports no unanchored tail recovery.
+        reopened_clean = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertIsNone(reopened_clean.recovered_unanchored_seq)
 
         # Multi-record lag (anchor 2+ behind log) MUST be refused.
         anchor_path = self.path.with_name(self.path.name + ".head")

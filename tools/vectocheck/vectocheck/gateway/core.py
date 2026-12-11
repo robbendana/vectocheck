@@ -279,6 +279,7 @@ class ReloadResult:
     proof_engine_version: str | None = None
     activation_source: str = "boot_config"
     durable: bool = False
+    recovery_required: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -296,6 +297,7 @@ class ReloadResult:
             "proof_engine_version": self.proof_engine_version,
             "activation_source": self.activation_source,
             "durable": self.durable,
+            "recovery_required": self.recovery_required,
         }
 
 
@@ -319,6 +321,9 @@ class Gateway:
         self._lock = threading.RLock()
         self._reload_lock = threading.Lock()
         self._active_state_lock = _FileLock(cfg.state_dir / "active_policy.lock")
+        self._recovery_required: bool = False
+        self._recovery_reason: str = ""
+        self._recovery_promotion_id: str | None = None
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         if audit_key is None:
             key_hex = os.environ.get(AUDIT_KEY_ENV, "").strip()
@@ -496,6 +501,15 @@ class Gateway:
 
     def _call(self, session: Session, name: Any, args: Any, ask_human: AskHuman | None) -> dict:
         session.last_seen = time.time()
+        with self._lock:
+            if self._recovery_required:
+                return text_result(
+                    f"Blocked: recovery required ({self._recovery_reason}); "
+                    "policy-controlled actions are paused until state and audit are reconciled.",
+                    verdict="blocked",
+                    reason_code="RECOVERY_REQUIRED",
+                    recovery_required=True,
+                )
         if not isinstance(name, str) or SEP not in name:
             return text_result(f"Unknown tool {str(name)[:80]!r}.")
         if args is None:
@@ -664,24 +678,28 @@ class Gateway:
             proof_path = self._resolve_state_path(raw_proof, "proof_path") if raw_proof is not None else None
 
         commit_state = data.get("commit_state", "committed")
-        allowed_states = ("committed", "pending_audit") if allow_pending else ("committed",)
+        allowed_states = ("committed", "pending_audit", "recovery_required") if allow_pending else ("committed",)
         if type(commit_state) is not str or commit_state not in allowed_states:
             raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state invalid commit_state {commit_state!r}")
 
         prom_id = data.get("promotion_id")
-        if commit_state == "pending_audit":
+        if commit_state in ("pending_audit", "recovery_required"):
             if type(prom_id) is not str or not prom_id.strip():
-                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "pending_audit state missing valid promotion_id")
+                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"{commit_state} state missing valid promotion_id")
         elif prom_id is not None and (type(prom_id) is not str or not prom_id.strip()):
             raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "durable active state invalid promotion_id")
 
         raw_prev = data.get("previous_state")
         prev_parsed: _ActivePolicyState | None = None
-        if commit_state == "pending_audit":
+        if commit_state in ("pending_audit", "recovery_required"):
             if raw_prev is not None:
                 prev_parsed = self._parse_state_record(raw_prev, allow_pending=False)
         elif raw_prev is not None:
             raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "committed active state must not carry previous_state")
+
+        recovery_cause = data.get("recovery_cause")
+        if recovery_cause is not None and (type(recovery_cause) is not str or not recovery_cause.strip()):
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "durable active state invalid recovery_cause")
 
         clean_dict: dict[str, Any] = {
             "schema": ACTIVE_POLICY_SCHEMA,
@@ -695,6 +713,8 @@ class Gateway:
         }
         if prom_id is not None:
             clean_dict["promotion_id"] = prom_id
+        if recovery_cause is not None:
+            clean_dict["recovery_cause"] = recovery_cause
         for meta_k in ("promoted_by", "promoted_at"):
             if meta_k in data:
                 clean_dict[meta_k] = data[meta_k]
@@ -725,6 +745,7 @@ class Gateway:
         promotion_id: str | None,
         commit_state: str,
         previous_state: dict[str, Any] | None = None,
+        recovery_cause: str | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "schema": ACTIVE_POLICY_SCHEMA,
@@ -740,6 +761,8 @@ class Gateway:
         }
         if promotion_id is not None:
             payload["promotion_id"] = promotion_id
+        if recovery_cause is not None:
+            payload["recovery_cause"] = recovery_cause
         if previous_state is not None:
             payload["previous_state"] = previous_state
         return payload
@@ -801,12 +824,18 @@ class Gateway:
                 (
                     e
                     for e in self.audit_log.events()
-                    if e.get("event") == "PolicyReloaded" and e.get("promotion_id") == state.promotion_id
+                    if e.get("event") == "PolicyReloaded"
+                    and e.get("promotion_id") == state.promotion_id
+                    and e.get("policy_sha256") == state.policy_sha256
+                    and e.get("policy_version") == state.policy_version
                 ),
                 None,
             )
-            if committed_ev is not None:
-                # Roll forward: audit already recorded PolicyReloaded(promotion_id); finalize committed state.
+            unanchored_seq = getattr(self.audit_log, "recovered_unanchored_seq", None)
+            unanchored_commit = committed_ev is not None and committed_ev.get("seq") == unanchored_seq
+
+            if state.commit_state == "pending_audit" and committed_ev is not None and not unanchored_commit:
+                # Roll forward ONLY when PolicyReloaded(promotion_id) was cleanly checkpointed in audit log.
                 load_verified_policy(
                     state.policy_path,
                     proof_required=self.cfg.proof_required,
@@ -818,6 +847,7 @@ class Gateway:
                 committed = dict(state.raw_dict)
                 committed["commit_state"] = "committed"
                 committed.pop("previous_state", None)
+                committed.pop("recovery_cause", None)
                 try:
                     self._write_state_bytes((json.dumps(committed, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
                 except OSError as exc:
@@ -833,7 +863,22 @@ class Gateway:
                     raise RuntimeError("could not write recovery audit record; refusing to start")
                 return self._parse_state_record(committed, allow_pending=False)
 
-            # Roll back: state stopped before PolicyReloaded(promotion_id) was finalized in audit log.
+            # Roll back: either audit checkpoint failed on the PolicyReloaded record, state recorded recovery_required,
+            # or state stopped before PolicyReloaded(promotion_id) was persisted to audit log.
+            if unanchored_commit and state.commit_state != "recovery_required":
+                # Persist recovery_required before verifying previous policy so even an aborted recovery cannot roll forward later.
+                marked = dict(state.raw_dict)
+                marked["commit_state"] = "recovery_required"
+                marked["recovery_cause"] = "audit_checkpoint_failed"
+                try:
+                    self._write_state_bytes((json.dumps(marked, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+
+            cause = (
+                state.raw_dict.get("recovery_cause")
+                or ("audit_checkpoint_failed" if (state.commit_state == "recovery_required" or unanchored_commit) else "audit_not_recorded")
+            )
             prev_state = state.previous_state
             if prev_state is not None:
                 load_verified_policy(
@@ -848,32 +893,52 @@ class Gateway:
                     self._write_state_bytes((json.dumps(prev_state.raw_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
                 except OSError as exc:
                     raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not restore previous state: {exc}") from None
-                if not self.audit({
+                rec_ev: dict[str, Any] = {
                     "event": "PolicyPromotionRecovered",
                     "gateway": self.cfg.name,
                     "outcome": "rolled_back",
+                    "cause": cause,
                     "promotion_id": state.promotion_id,
                     "candidate_version": state.policy_version,
                     "candidate_sha256": state.policy_sha256,
                     "reverted_to": prev_state.policy_version,
                     "reverted_to_sha256": prev_state.policy_sha256,
-                }):
+                    "active_policy_version": prev_state.policy_version,
+                    "active_policy_sha256": prev_state.policy_sha256,
+                }
+                if committed_ev is not None:
+                    rec_ev["superseded_audit_seq"] = committed_ev["seq"]
+                if not self.audit(rec_ev):
                     raise RuntimeError("could not write recovery audit record; refusing to start")
                 return prev_state
 
+            boot_pol = load_verified_policy(
+                self.cfg.policy_path,
+                proof_required=self.cfg.proof_required,
+                proof_path=self.cfg.proof_path,
+                expected_engine_version=self.cfg.proof_engine_version,
+                entry=self.cfg.proof_entry,
+                policy_sha256=self.cfg.policy_sha256,
+            )
             try:
                 self._remove_state_file()
             except OSError as exc:
                 raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not clear un-audited pending state: {exc}") from None
-            if not self.audit({
+            rec_boot: dict[str, Any] = {
                 "event": "PolicyPromotionRecovered",
                 "gateway": self.cfg.name,
                 "outcome": "rolled_back",
+                "cause": cause,
                 "promotion_id": state.promotion_id,
                 "candidate_version": state.policy_version,
                 "candidate_sha256": state.policy_sha256,
                 "reverted_to": "boot_config",
-            }):
+                "active_policy_version": boot_pol.version,
+                "active_policy_sha256": boot_pol.sha256,
+            }
+            if committed_ev is not None:
+                rec_boot["superseded_audit_seq"] = committed_ev["seq"]
+            if not self.audit(rec_boot):
                 raise RuntimeError("could not write recovery audit record; refusing to start")
             return None
 
@@ -904,6 +969,7 @@ class Gateway:
         prev: Policy,
         activation_source: str,
         durable: bool,
+        recovery_required: bool = False,
     ) -> ReloadResult:
         return ReloadResult(
             ok=False,
@@ -920,6 +986,7 @@ class Gateway:
             proof_engine_version=prev.proof_info.get("proof_engine_version"),
             activation_source=activation_source,
             durable=durable,
+            recovery_required=recovery_required,
         )
 
     def reload_policy(
@@ -939,6 +1006,19 @@ class Gateway:
                 cur_proof_path = self._active_proof_path
                 cur_source = self._activation_source
                 cur_durable = self._durable
+                rec_req = self._recovery_required
+                rec_reason = self._recovery_reason
+            if rec_req:
+                return self._failed_reload_result(
+                    reason_code="RECOVERY_REQUIRED",
+                    reason=(
+                        f"recovery required: {rec_reason}; further reloads are blocked until state and audit are reconciled"
+                    ),
+                    prev=prev,
+                    activation_source=cur_source,
+                    durable=cur_durable,
+                    recovery_required=True,
+                )
             target_policy = Path(policy_path) if policy_path is not None else cur_pol_path
             target_proof = Path(proof_path) if proof_path is not None else cur_proof_path
             target_engine = expected_engine_version or self.cfg.proof_engine_version
@@ -1009,12 +1089,27 @@ class Gateway:
                 prev_committed_dict: dict[str, Any] | None = None
                 try:
                     if self.active_state_path.exists():
-                        prev_state_bytes = self.active_state_path.read_bytes()
                         parsed_prev = self._read_active_state_unlocked()
-                        if parsed_prev is not None:
+                        if (
+                            parsed_prev is not None
+                            and parsed_prev.commit_state == "committed"
+                            and parsed_prev.policy_sha256 == prev.sha256
+                        ):
+                            prev_state_bytes = self.active_state_path.read_bytes()
                             prev_committed_dict = dict(parsed_prev.raw_dict)
-                            prev_committed_dict["commit_state"] = "committed"
                             prev_committed_dict.pop("previous_state", None)
+                            prev_committed_dict.pop("recovery_cause", None)
+                        elif cur_durable:
+                            prev_committed_dict = self._encode_payload(
+                                cur_pol_path,
+                                cur_proof_path,
+                                prev.sha256,
+                                prev.version,
+                                actor="previous",
+                                promotion_id=None,
+                                commit_state="committed",
+                            )
+                            prev_state_bytes = (json.dumps(prev_committed_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
                     elif cur_durable:
                         prev_committed_dict = self._encode_payload(
                             cur_pol_path,
@@ -1061,7 +1156,8 @@ class Gateway:
                 except OSError as exc:
                     return _reject_write(exc)
 
-                # Phase 2: Record PolicyReloaded(promotion_id). Failure rolls active_policy.json back.
+                # Phase 2: Record PolicyReloaded(promotion_id). Distinguish checkpoint failure from un-recorded write.
+                was_unanchored = bool(getattr(self.audit_log, "unanchored_tail", False))
                 if not self.audit({
                     "event": "PolicyReloaded",
                     "promotion_id": promotion_id,
@@ -1081,10 +1177,62 @@ class Gateway:
                     "activation_source": "promoted_state",
                     "durable": True,
                 }):
+                    checkpoint_failed = bool(getattr(self.audit_log, "unanchored_tail", False)) and not was_unanchored
+                    if checkpoint_failed:
+                        recovery_bytes = (json.dumps(
+                            self._encode_payload(
+                                target_policy,
+                                target_proof,
+                                new_pol.sha256,
+                                new_pol.version,
+                                actor,
+                                promotion_id=promotion_id,
+                                commit_state="recovery_required",
+                                previous_state=prev_committed_dict,
+                                recovery_cause="audit_checkpoint_failed",
+                            ),
+                            indent=2,
+                            ensure_ascii=False,
+                        ) + "\n").encode("utf-8")
+                        try:
+                            self._write_state_bytes(recovery_bytes)
+                        except OSError:
+                            pass
+                        rec_reason = "PolicyReloaded was written to the audit log, but saving the audit checkpoint failed"
+                        self._recovery_required = True
+                        self._recovery_reason = rec_reason
+                        self._recovery_promotion_id = promotion_id
+                        return self._failed_reload_result(
+                            reason_code="RECOVERY_REQUIRED",
+                            reason=(
+                                f"recovery required: {rec_reason}; policy-controlled actions and further reloads "
+                                "are blocked until state and audit are reconciled"
+                            ),
+                            prev=prev,
+                            activation_source=cur_source,
+                            durable=cur_durable,
+                            recovery_required=True,
+                        )
                     try:
                         self._restore_active_state(prev_state_bytes)
-                    except OSError:
-                        pass
+                    except OSError as restore_exc:
+                        rec_reason = (
+                            f"audit write failed and restoring previous active policy state failed ({restore_exc})"
+                        )
+                        self._recovery_required = True
+                        self._recovery_reason = rec_reason
+                        self._recovery_promotion_id = promotion_id
+                        return self._failed_reload_result(
+                            reason_code="RECOVERY_REQUIRED",
+                            reason=(
+                                f"recovery required: {rec_reason}; policy-controlled actions and further reloads "
+                                "are blocked until state and audit are reconciled"
+                            ),
+                            prev=prev,
+                            activation_source=cur_source,
+                            durable=cur_durable,
+                            recovery_required=True,
+                        )
                     return self._failed_reload_result(
                         reason_code="AUDIT_WRITE_FAILED",
                         reason="could not write PolicyReloaded audit record; active policy unchanged",
@@ -1136,6 +1284,12 @@ class Gateway:
             )
 
     def decide_approval(self, aid: str, approve: bool, by: str) -> dict:
+        with self._lock:
+            if self._recovery_required:
+                raise ValueError(
+                    f"recovery required: {self._recovery_reason}; "
+                    "policy-controlled actions are paused until state and audit are reconciled"
+                )
         v = self.approvals.decide(aid, approve, by)
         if not self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
                            "approved": approve, "by": by}):

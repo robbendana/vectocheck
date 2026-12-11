@@ -205,6 +205,7 @@ class HashChainedAuditLog:
         self._on_head = on_head
         self._lock = threading.Lock()
         self._unanchored_tail = False
+        self._recovered_unanchored_seq: int | None = None
         self._events: list[dict[str, Any]] = []
         self._prev_hash: str = "0" * 64
         # Resolve the directory but NOT the final component: a symlinked log must be seen as one.
@@ -228,6 +229,8 @@ class HashChainedAuditLog:
                     raise RuntimeError(f"Audit anchor for '{self._jsonl_path}' is unreadable: {anchor.error}")
                 # If we recovered a 1-event-ahead tail (or an empty log with no anchor yet), sync the anchor.
                 if anchor.value is None or anchor.value[0] < len(self._events):
+                    if anchor.value is not None and anchor.value[0] < len(self._events):
+                        self._recovered_unanchored_seq = len(self._events) - 1
                     synced = self._write_anchor(len(self._events), self._prev_hash)
                     if isinstance(synced, Err):
                         raise RuntimeError(f"Could not sync audit anchor for '{self._jsonl_path}': {synced.error}")
@@ -326,6 +329,18 @@ class HashChainedAuditLog:
         """(number of events, hash of the last one). Export this to anchor the log externally."""
         with self._lock:
             return len(self._events), self._prev_hash
+
+    @property
+    def unanchored_tail(self) -> bool:
+        """True if this instance appended to JSONL on disk cleanly but failed to update its checkpoint."""
+        with self._lock:
+            return self._unanchored_tail
+
+    @property
+    def recovered_unanchored_seq(self) -> int | None:
+        """Sequence number of a 1-event-ahead unanchored tail synced during __init__, if any."""
+        with self._lock:
+            return self._recovered_unanchored_seq
 
     def append(self, event: dict[str, Any]) -> Result[None, str]:
         if not isinstance(event, dict):
