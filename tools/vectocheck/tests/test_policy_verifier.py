@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import io
 import json
 import tempfile
@@ -14,6 +15,8 @@ from vectocheck.air import INT32_MAX, Interpreter, Record, Variant, check_contra
 from vectocheck.policy_verifier import verify_policy_source
 from vectocheck.proof_bundle import (
     MAX_PROOF_BYTES,
+    MAX_PROOF_FILE_BYTES,
+    MAX_SOURCE_BYTES,
     PROOF_ENGINE_VERSION,
     PROOF_SCHEMA,
     PROOF_SCOPE,
@@ -25,7 +28,7 @@ ACCEPTANCE = REPO_ROOT / "tests" / "acceptance" / "v0_7"
 
 
 def _read_acc(name: str) -> str:
-    return (ACCEPTANCE / name).read_text(encoding="utf-8")
+    return (ACCEPTANCE / name).read_bytes().decode("utf-8")
 
 
 def _run_cli(*argv: str) -> tuple[int, str, str]:
@@ -372,8 +375,8 @@ fn quote(m: Map[String, String]) -> Result[Int32, String] effects []
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "m.air"
             bp = Path(tmp) / "m.proof.json"
-            p.write_text(map_policy, encoding="utf-8")
-            bp.write_text(json.dumps(tampered), encoding="utf-8")
+            p.write_text(map_policy, encoding="utf-8", newline="\n")
+            bp.write_text(json.dumps(tampered), encoding="utf-8", newline="\n")
             rc_m, out_m, err_m = _run_cli("prove", str(p), "--verify-proof", str(bp), "--json")
             self.assertEqual(rc_m, 1)
             self.assertEqual(err_m, "")
@@ -399,6 +402,75 @@ fn quote(opt: Option[Int32]) -> Result[Int32, String] effects []
         r_shadow = verify_policy_source(shadowed_match, "quote")
         self.assertEqual((r_shadow.verdict, r_shadow.reason_code, r_shadow.activation_eligible),
                          ("Verified", "VERIFIED_WITNESSED", True))
+
+    def test_crlf_raw_utf8_identity_and_predecode_limits(self):
+        lf_bytes = _read_acc("shipping_quote_ok.air").replace("\r\n", "\n").encode("utf-8")
+        crlf_bytes = lf_bytes.replace(b"\n", b"\r\n")
+        crlf_sha = hashlib.sha256(crlf_bytes).hexdigest()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            td = Path(tmp)
+            crlf_air = td / "ship_crlf.air"
+            lf_air = td / "ship_lf.air"
+            proof_path = td / "ship_crlf.proof.json"
+            crlf_air.write_bytes(crlf_bytes)
+            lf_air.write_bytes(lf_bytes)
+
+            rc, out, err = _run_cli("prove", str(crlf_air), "--out", str(proof_path), "--json")
+            self.assertEqual(rc, 0, err)
+            pdata = json.loads(out)
+            self.assertEqual(pdata["verdict"], "Verified")
+            self.assertEqual(pdata["source_sha256"], crlf_sha)
+
+            rc_v, out_v, _ = _run_cli(
+                "prove", str(crlf_air), "--verify-proof", str(proof_path), "--require-non-vacuous", "--json"
+            )
+            self.assertEqual(rc_v, 0)
+            self.assertEqual(json.loads(out_v)["source_sha256"], crlf_sha)
+
+            # LF file differs on exact bytes and is rejected cleanly with SOURCE_MISMATCH.
+            rc_lf, out_lf, _ = _run_cli(
+                "prove", str(lf_air), "--verify-proof", str(proof_path), "--require-non-vacuous", "--json"
+            )
+            self.assertEqual(rc_lf, 1)
+            self.assertEqual(json.loads(out_lf)["reason_code"], "SOURCE_MISMATCH")
+
+            # Pretty-printed proof > MAX_PROOF_BYTES on disk (<= MAX_PROOF_FILE_BYTES) is accepted when compact JSON fits.
+            padded_proof = td / "ship_pretty.proof.json"
+            compact_len = len(proof_path.read_bytes())
+            pad_spaces = " " * max(1, (MAX_PROOF_BYTES + 1024) - compact_len)
+            padded_proof.write_bytes((proof_path.read_text(encoding="utf-8") + pad_spaces).encode("utf-8"))
+            self.assertGreater(padded_proof.stat().st_size, MAX_PROOF_BYTES)
+            self.assertLess(padded_proof.stat().st_size, MAX_PROOF_FILE_BYTES)
+            rc_p, out_p, _ = _run_cli("prove", str(crlf_air), "--verify-proof", str(padded_proof), "--json")
+            self.assertEqual(rc_p, 0)
+            self.assertTrue(json.loads(out_p)["ok"])
+
+            # Invalid UTF-8 in source or proof fails pre-parse.
+            bad_utf8_air = td / "bad_utf8.air"
+            bad_utf8_air.write_bytes(b"\xff\xfe\x00not_utf8")
+            rc_u, out_u, _ = _run_cli("prove", str(bad_utf8_air), "--json")
+            self.assertEqual(rc_u, 2)
+            self.assertEqual(json.loads(out_u)["reason_code"], "BAD_AIR")
+
+            bad_utf8_proof = td / "bad_utf8.proof.json"
+            bad_utf8_proof.write_bytes(b"\xff\xfe{")
+            rc_up, out_up, _ = _run_cli("prove", str(crlf_air), "--verify-proof", str(bad_utf8_proof), "--json")
+            self.assertEqual(rc_up, 2)
+            self.assertEqual(json.loads(out_up)["reason_code"], "MALFORMED_PROOF")
+
+            # Oversized source & raw proof fail with BUDGET_EXHAUSTED before UTF-8/JSON decoding.
+            big_air = td / "big.air"
+            big_air.write_bytes(b"\xff" * (MAX_SOURCE_BYTES + 1))
+            rc_ba, out_ba, _ = _run_cli("prove", str(big_air), "--json")
+            self.assertEqual(rc_ba, 2)
+            self.assertEqual(json.loads(out_ba)["reason_code"], "BUDGET_EXHAUSTED")
+
+            big_proof = td / "big.proof.json"
+            big_proof.write_bytes(b" " * (MAX_PROOF_FILE_BYTES + 1))
+            rc_bp, out_bp, _ = _run_cli("prove", str(crlf_air), "--verify-proof", str(big_proof), "--json")
+            self.assertEqual(rc_bp, 2)
+            self.assertEqual(json.loads(out_bp)["reason_code"], "BUDGET_EXHAUSTED")
 
 
 if __name__ == "__main__":

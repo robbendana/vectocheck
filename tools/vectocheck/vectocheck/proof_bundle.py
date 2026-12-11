@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+from pathlib import Path
+import stat
 from typing import Any
 
 from ._literal_text import PREDICATES, STRING_ATOMS, contradicts, holds
@@ -50,9 +52,10 @@ PROOF_SCHEMA = "vectocheck-proof/1"
 PROOF_ENGINE_VERSION = "0.7.0"
 PROOF_SCOPE = "bounded-air-v0.7"
 
-# Explicit published limits enforced identically by extraction and checking.
+# Explicit published limits enforced identically by extraction, bounded file reads, and checking.
 MAX_SOURCE_BYTES = 65_536
-MAX_PROOF_BYTES = 524_288
+MAX_PROOF_BYTES = 524_288        # canonical compact UTF-8 JSON logical proof limit
+MAX_PROOF_FILE_BYTES = 1_048_576 # raw on-disk UTF-8 .proof.json read cap before decoding/parsing
 MAX_ENTRY_BYTES = 256
 MAX_PARAMS = 16
 MAX_SLOTS = 32
@@ -75,6 +78,55 @@ class ExtractionError(Exception):
         super().__init__(reason)
         self.reason_code = reason_code
         self.reason = reason
+
+
+class BoundedReadError(Exception):
+    """File exceeds published read caps, is non-regular, or is not valid UTF-8."""
+
+    def __init__(self, reason_code: str, reason: str):
+        super().__init__(reason)
+        self.reason_code = reason_code
+        self.reason = reason
+
+
+def read_bounded_utf8_file(
+    path: Path | str,
+    *,
+    max_bytes: int,
+    label: str = "file",
+    missing_code: str = "MISSING_TARGET",
+    unreadable_code: str = "UNREADABLE",
+    oversize_code: str = "BUDGET_EXHAUSTED",
+) -> tuple[str, str]:
+    """Read a regular file as raw bytes (preserving exact line endings), bound-check before UTF-8 decode, and return (text, sha256)."""
+    p = Path(path)
+    try:
+        st = p.stat()
+    except FileNotFoundError:
+        raise BoundedReadError(missing_code, f"{label} not found: {p}") from None
+    except OSError as e:
+        raise BoundedReadError(unreadable_code, f"{label} unreadable ({p}): {e}") from None
+
+    if not stat.S_ISREG(st.st_mode):
+        raise BoundedReadError(unreadable_code, f"{label} path must be a regular file ({p})")
+    if st.st_size > max_bytes:
+        raise BoundedReadError(oversize_code, f"{label} exceeds {max_bytes} bytes ({p})")
+
+    try:
+        with p.open("rb") as fh:
+            raw = fh.read(max_bytes + 1)
+    except OSError as e:
+        raise BoundedReadError(unreadable_code, f"{label} unreadable ({p}): {e}") from None
+
+    if len(raw) > max_bytes:
+        raise BoundedReadError(oversize_code, f"{label} exceeds {max_bytes} bytes ({p})")
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise BoundedReadError(unreadable_code, f"{label} is not valid UTF-8 ({p}): {e}") from None
+
+    return text, hashlib.sha256(raw).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -1650,8 +1702,14 @@ def verify_proof_bundle(
     expected_engine_version: str = PROOF_ENGINE_VERSION,
     require_non_vacuous: bool = False,
     budget: int = DEFAULT_BUDGET,
+    raw_proof_bytes: int | None = None,
 ) -> ProofCheckResult:
     """Independently verify a `vectocheck-proof/1` bundle against exact candidate source and entry."""
+    if raw_proof_bytes is not None and (type(raw_proof_bytes) is not int or raw_proof_bytes > MAX_PROOF_FILE_BYTES):
+        return ProofCheckResult(
+            False, "BUDGET_EXHAUSTED",
+            f"proof file exceeds raw read limit ({MAX_PROOF_FILE_BYTES} bytes)",
+        )
     if not isinstance(bundle, dict):
         return ProofCheckResult(False, "MALFORMED_PROOF", "proof bundle must be a JSON object")
     if type(candidate_source) is not str or type(candidate_entry) is not str:

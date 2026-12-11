@@ -390,6 +390,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             if p == "/healthz":
                 with gw._lock:
                     pol = gw.policy
+                    act_source = gw._activation_source
+                    act_durable = gw._durable
                 return self._send(200, {
                     "ok": True,
                     "gateway": gw.cfg.name,
@@ -397,6 +399,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                     "policy_version": pol.version,
                     "proof_required": gw.cfg.proof_required,
                     "proof_status": pol.proof_info.get("proof_status"),
+                    "activation_source": act_source,
+                    "durable": act_durable,
                 })
             if p == base_path:
                 return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE, OPTIONS"})

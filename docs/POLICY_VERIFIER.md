@@ -14,7 +14,7 @@ In plain English: VectoCheck checks policy rules **before they ever run on a liv
 The gateway never trusts a `Verified` claim at face value (`verify_proof_bundle` does not import `policy_verifier` or `solver`). To be accepted into runtime (`CheckedProofSnapshot`), every check below must pass:
 
 1. **Schema, Version, & Scope:** `schema == "vectocheck-proof/1"`, `engine_version == "0.7.0"` (matched against `proof_engine_version` in gateway config), and `scope == "bounded-air-v0.7"`.
-2. **Exact-Source & Entry Binding:** Bundle `source` bytes match the candidate `.air` bytes byte-for-byte, `source_sha256` matches SHA-256 of those exact bytes (no TOCTOU reload swap), and `entry` matches the target function (default `"decide"` for gateway). Runtime `Policy` is built directly from `CheckedProofSnapshot.source`, not by re-reading disk later.
+2. **Exact-Source & Entry Binding:** All CLI and loader file reads operate in binary UTF-8 mode (`read_bounded_utf8_file`) with zero `\r\n` newline normalization and enforce raw read caps before decoding or JSON parsing (`MAX_SOURCE_BYTES = 65_536` for `.air`, `MAX_PROOF_FILE_BYTES = 1_048_576` for `.proof.json` disk files). Bundle `source` bytes match the candidate `.air` bytes byte-for-byte, `source_sha256` matches SHA-256 of those exact raw bytes (CRLF and LF are distinct), and `entry` matches the target function (default `"decide"` for gateway). Runtime `Policy` is built directly from `CheckedProofSnapshot.source`, not by re-reading disk later.
 3. **Zero-Trust Obligation Replay:** `proof_bundle.extract_obligations` re-parses the exact source bytes independently, derives every `ensures`, `range`, and call obligation from the AST, and checks that the bundle's `certificate` closes every single obligation key using negative-cycle difference-constraint checking and string/choice finite case splits.
 4. **Non-Vacuous Activation Witness:** Under `require_non_vacuous=True` (enforced whenever gateway `"proof_required": true`), `proved_empty` (`VERIFIED_VACUOUS`) rules are refused (`VACUOUS_POLICY`). An admitted input witness (`admitted_witness`) must replay cleanly through the real AIR interpreter (`_Replay`) to a normal `Ok(...)` value with zero postcondition violations.
 
@@ -34,7 +34,7 @@ The offline checker targets pure AIR functions (`effects []` with at least one `
 
 Note on witness JSON encoding: Python counterexample/witness bundles serialize records as `{"record": "<Name>", "fields": {...}}`, whereas the Rust CLI `--prove` witness serializer emits `{"type": "<Name>", "fields": {...}}`; `ci/check_solver_parity.py` decodes both cleanly for AIR replay.
 
-**Explicit resource caps (`proof_bundle.py`):** `MAX_SOURCE_BYTES = 65_536`, `MAX_PROOF_BYTES = 524_288`, `MAX_ENTRY_BYTES = 256`, `MAX_PARAMS = 16`, `MAX_SLOTS = 32`, `MAX_RECORD_FIELDS = 8`, `MAX_ENUM_VARIANTS = 8`, `MAX_NESTING_DEPTH = 48`, `MAX_ROUTE_DECISIONS = 48`, `MAX_CONDITION_ROUTES = 64`, `MAX_TOTAL_PATHS = 256`, `MAX_OBLIGATIONS = 512`, `DEFAULT_BUDGET = 100_000` (`MAX_BUDGET = 1_000_000`).
+**Explicit resource caps (`proof_bundle.py`):** `MAX_SOURCE_BYTES = 65_536` (enforced before UTF-8 decode on `.air` files), `MAX_PROOF_FILE_BYTES = 1_048_576` (raw on-disk UTF-8 `.proof.json` read limit enforced before decoding or JSON parsing, allowing pretty-printed whitespace), `MAX_PROOF_BYTES = 524_288` (canonical compact UTF-8 JSON logical bundle cap checked in `verify_proof_bundle`), `MAX_ENTRY_BYTES = 256`, `MAX_PARAMS = 16`, `MAX_SLOTS = 32`, `MAX_RECORD_FIELDS = 8`, `MAX_ENUM_VARIANTS = 8`, `MAX_NESTING_DEPTH = 48`, `MAX_ROUTE_DECISIONS = 48`, `MAX_CONDITION_ROUTES = 64`, `MAX_TOTAL_PATHS = 256`, `MAX_OBLIGATIONS = 512`, `DEFAULT_BUDGET = 100_000` (`MAX_BUDGET = 1_000_000`). Both raw-file and logical byte overruns fail closed with `BUDGET_EXHAUSTED`.
 
 **Explicit non-claims:**
 * Bounded arithmetic only: nonlinear arithmetic (`*`, `/`, `%`, non-constant `x + y`) returns `Inconclusive` (`UNSUPPORTED_CONSTRUCT`), except when dead on a proved-unreachable branch or bypassed by a sibling branch with a confirmed counterexample.
@@ -59,7 +59,7 @@ Offline CLI exit codes (`vectocheck prove` and `vectocheck-check --prove`): `0` 
 | `Inconclusive` | `NO_NORMAL_RESULT` | All obligations passed on empty/error branches without finding a replayed `Ok(...)` witness |
 | `Inconclusive` | `EXECUTION_FAULT_OBSERVED` / `UNRESOLVED_OBLIGATION` | Replay hit a runtime fault (other than overflow range check) or unclosed obligation |
 
-**Proof checker & gateway reload rejection codes:** `PROOF_ACCEPTED`, `SCHEMA_MISMATCH`, `VERSION_MISMATCH`, `SCOPE_MISMATCH`, `SOURCE_MISMATCH`, `SOURCE_HASH_MISMATCH`, `ENTRY_MISMATCH`, `MALFORMED_PROOF`, `PROOF_CHECK_FAILED`, `INVALID_ELIGIBILITY`, `INVALID_WITNESS`, `WITNESS_REPLAY_FAILED`, `VACUOUS_POLICY`, `BAD_CANDIDATE`, `POLICY_ACTIVATED`, `POLICY_MISSING` / `POLICY_UNREADABLE`, `POLICY_HASH_MISMATCH`, `PROOF_MISSING`, `PROOF_MALFORMED`, `POLICY_INVALID`, `AUDIT_WRITE_FAILED`.
+**Proof checker & gateway reload rejection codes:** `PROOF_ACCEPTED`, `SCHEMA_MISMATCH`, `VERSION_MISMATCH`, `SCOPE_MISMATCH`, `SOURCE_MISMATCH`, `SOURCE_HASH_MISMATCH`, `ENTRY_MISMATCH`, `MALFORMED_PROOF`, `PROOF_CHECK_FAILED`, `INVALID_ELIGIBILITY`, `INVALID_WITNESS`, `WITNESS_REPLAY_FAILED`, `VACUOUS_POLICY`, `BAD_CANDIDATE`, `POLICY_ACTIVATED`, `POLICY_MISSING` / `POLICY_UNREADABLE`, `POLICY_HASH_MISMATCH`, `PROOF_MISSING`, `PROOF_MALFORMED`, `POLICY_INVALID`, `AUDIT_WRITE_FAILED`, `ACTIVE_STATE_CORRUPT`, `ACTIVE_STATE_WRITE_FAILED`.
 
 ## End-to-End Walkthrough (Change -> Replay -> Fix -> Reload -> Rollback)
 
@@ -77,10 +77,16 @@ Offline CLI exit codes (`vectocheck prove` and `vectocheck-check --prove`): `0` 
    python -m vectocheck gateway prove vectocheck-gateway.json --out policy_a.proof.json
    ```
 3. **Note on `vectocheck export-tests`:** `vectocheck export-tests` emits conventional host-language regression tests from recorded examples so external Python/Node/Go apps stay aligned with a contract. It does **not** prove universal `ensures` compliance across all inputs and is distinct from `vectocheck prove` / `vectocheck-proof/1`, which check the AIR contract itself.
-4. **Atomic reload & failed-reload rollback:** When a running gateway swaps from Policy A (`50,000` ask threshold) to Policy B (`30,000` ask threshold) via `Gateway.reload_policy(...)` or `POST /admin/reload`:
-   * If Candidate B is paired with Policy A's stale proof bundle, `load_verified_policy` rejects it (`SOURCE_MISMATCH`), logs `PolicyReloadRejected` fail-closed, leaves Policy A active (`40,000` cents stays `allow`), and preserves pending approvals.
-   * Once Candidate B is paired with `policy_b.proof.json`, `PolicyReloaded` is written ahead to the hash-chained audit log and `self.policy` swaps atomically (`40,000` cents immediately becomes `ask`).
-   * Rolling back is reloading Policy A with `policy_a.proof.json` under the same verified gate. If the audit log cannot be persisted during a reload, the swap aborts (`AUDIT_WRITE_FAILED`) and the existing active policy stays intact.
+4. **Atomic reload, durable promotion & explicit rollback:** When a running gateway swaps from Policy A (`50,000` ask threshold) to Policy B (`30,000` ask threshold) via `Gateway.reload_policy(...)` or `POST /admin/reload`:
+   * If Candidate B is paired with Policy A's stale proof bundle, `load_verified_policy` rejects it (`SOURCE_MISMATCH`), logs `PolicyReloadRejected` fail-closed, leaves Policy A and `active_policy.json` intact (`40,000` cents stays `allow`), and preserves pending approvals.
+   * Once Candidate B is paired with `policy_b.proof.json`, the gateway stages and `fsync`s `state_dir/active_policy.json` (`vectocheck-gateway-active/1`), logs `PolicyReloaded` to `audit.jsonl`, atomically replaces `active_policy.json`, and swaps `self.policy` (`40,000` cents immediately becomes `ask`). A subsequent process restart loads Policy B from `active_policy.json` (reporting `activation_source: "promoted_state"`, `durable: true` on `/healthz`) and refuses closed (`ACTIVE_STATE_CORRUPT` / `POLICY_HASH_MISMATCH`) if durable state is tampered with rather than falling back to A.
+   * Rolling back is reloading Policy A with `policy_a.proof.json` under the same verified gate, which atomically updates `active_policy.json` back to Policy A so future restarts stay on A. If the audit log cannot be persisted during a reload, the swap aborts (`AUDIT_WRITE_FAILED`) and both active memory and durable disk state stay intact.
+
+## Packaging & Standalone CLI Installation (`v0.7.0`)
+
+Repo-root `pyproject.toml` (`version = "0.7.0"`, `dependencies = []`) packages all five modules (`vectocheck`, `vectocheck.gateway`, `vectocheck_py`, `vectocheck_runtime`, `vectocheck_runtime.lang`) with the `vectocheck` console script. Clean `.whl` and `.tar.gz` installs outside a checkout support `vectocheck --version`, `doctor`, `prove`, and `gateway prove` / `gateway check` / `run` / `serve`. Checkout-scoped authoring and repository evaluation commands (`vectocheck new`, `vectocheck change`, `vectocheck bench`) expect a source checkout containing `specs/`, `examples/expense_approver/`, and `benchmark/`.
+
+See [tools/vectocheck/examples/interview_demo/PRESENTER_SCRIPT.md](../tools/vectocheck/examples/interview_demo/PRESENTER_SCRIPT.md) for a repeatable 90-second local demo using the locked shipping and refund fixtures (`python tools/vectocheck/examples/interview_demo/run_demo.py`).
 
 ## Migrating an Existing Gateway (`proof_required: false` -> `true`)
 
@@ -120,12 +126,11 @@ Measured on `Windows-11-10.0.26300-SP0`, `AMD64`, `12` CPUs, Python `3.12.10` (`
 
 | Metric | Recorded Scope | Observed Result | Source |
 | :--- | :--- | :--- | :--- |
-| Full benchmark suite (`benchmark/README.md`) | 11 tasks, 547 total checks (no third-party solvers) | `546 / 547` passing baseline; `1` open `v0.7.0` target (`gateway-mail-and-payments::refuses/frontier_policy_ensures_broken.air`) | [benchmark/README.md](../benchmark/README.md) |
-| Local `vectocheck bench check --engines none` | Core Python suite checks without external engine binaries | `519 of 520` checks pass (`27` engine checks skipped by `--engines none`); matches `BASELINE.json` with zero regressions | `python -m vectocheck bench check --engines none` |
+| Full benchmark suite (`benchmark/README.md`) | 11 tasks, 547 total checks (no third-party solvers, native/wasm/ctypes engines) | **`547 / 547` passing baseline on `v0.7.0`** (solves `frontier_policy_ensures_broken.air` while keeping `proof_required=False` default opt-in) | [benchmark/README.md](../benchmark/README.md) |
 | Python <-> Rust verifier parity (`ci/check_solver_parity.py`) | Slice-1 50 arithmetic/enum/record cases + 65 interpreter boundaries + v0.7 60-case Track 1 parity | `50 / 50` Slice-1 agree + `65 / 65` boundaries match + `60 / 60` (`50` parity + `10` acceptance) Python/Rust/Replay agree | `python ci/check_solver_parity.py` |
 | Direct Z3 / external SMT comparison | Not claimed | Deliberately zero external solvers (`ci/check_zero_deps.py`) | [ci/check_zero_deps.py](../ci/check_zero_deps.py) |
 
-Note: On `frontier_policy_ensures_broken.air` (used by the open frontier check above), offline `vectocheck prove` now refutes clause `1` (`bulk_delete_inbox`); `proof_required` remains opt-in (`false` by default) in gateway configs so `benchmark/BASELINE.json` stays untouched unless intentionally bumped via `vectocheck bench record`.
+Note: `Policy.__init__` automatically refutes unproved gateway policies only when the policy explicitly declares non-empty `ensures` clauses that fail offline verification (`Refuted`), preserving full backward compatibility (`proof_required=False`) for legacy policies without `ensures`. See [RELEASE_EVIDENCE_v0.7.0.md](RELEASE_EVIDENCE_v0.7.0.md) for the full release gate ledger.
 
 ## Acceptance Matrix & Evidence (`tests/acceptance/v0_7/ACCEPTANCE_MANIFEST.json`)
 

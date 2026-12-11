@@ -192,8 +192,9 @@ class TestMutationCheck(unittest.TestCase):
 class TestPackaging(unittest.TestCase):
     def test_versions_are_pinned_together(self):
         self.assertEqual(set(plugin_versions(REPO).values()), {__version__})
-        toml = (FORGE / "pyproject.toml").read_text()
+        toml = (REPO / "pyproject.toml").read_text(encoding="utf-8")
         self.assertIn(f'version = "{__version__}"', toml)
+        self.assertFalse((FORGE / "pyproject.toml").exists())
 
     def test_doctor_is_one_line_and_ok(self):
         ok, line, details = doctor(REPO)

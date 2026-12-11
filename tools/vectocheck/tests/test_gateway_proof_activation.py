@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import shutil
@@ -21,7 +22,7 @@ from vectocheck.gateway.core import Gateway, Session
 from vectocheck.gateway.http_transport import make_handler
 from vectocheck.gateway.policy import PolicyActivationError, load_verified_policy
 from vectocheck.policy_verifier import verify_policy_source
-from vectocheck.proof_bundle import PROOF_ENGINE_VERSION
+from vectocheck.proof_bundle import MAX_PROOF_BYTES, MAX_PROOF_FILE_BYTES, MAX_SOURCE_BYTES, PROOF_ENGINE_VERSION
 from vectocheck_runtime.agent_harness import HashChainedAuditLog
 
 HERE = Path(__file__).resolve().parents[1]
@@ -59,7 +60,7 @@ def _make_fake_connect(clients: dict[str, FakePayClient]):
 
 
 def _read_acc(name: str) -> str:
-    return (ACCEPTANCE / name).read_text(encoding="utf-8")
+    return (ACCEPTANCE / name).read_bytes().decode("utf-8")
 
 
 def _prove_to(src: str, proof_path: Path) -> dict:
@@ -173,8 +174,8 @@ class GatewayProofActivationTests(unittest.TestCase):
         # Cold start with Policy B + A's proof (no prior active policy) must activate nothing
         cold_dir = self.tmp / "cold_stale"
         cold_dir.mkdir()
-        (cold_dir / "policy.air").write_text(pol_b.read_text(encoding="utf-8"), encoding="utf-8")
-        (cold_dir / "proof.json").write_text((d / "policy_a.proof.json").read_text(encoding="utf-8"), encoding="utf-8")
+        (cold_dir / "policy.air").write_text(pol_b.read_bytes().decode("utf-8"), encoding="utf-8", newline="\n")
+        (cold_dir / "proof.json").write_text((d / "policy_a.proof.json").read_bytes().decode("utf-8"), encoding="utf-8", newline="\n")
         cold_cfg = cold_dir / "vectocheck-gateway.json"
         cold_cfg.write_text(json.dumps({
             "name": "cold-stale",
@@ -193,7 +194,7 @@ class GatewayProofActivationTests(unittest.TestCase):
 
         # Locked Case 5: fresh proof for Candidate B activates v2.0.0; 40,000 now asks
         proof_b = d / "policy_b.proof.json"
-        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+        _prove_to(pol_b.read_bytes().decode("utf-8"), proof_b)
         ok_res = gw.reload_policy(pol_b, proof_b, actor="op-1")
         self.assertTrue(ok_res.ok, ok_res)
         self.assertEqual(ok_res.reason_code, "POLICY_ACTIVATED")
@@ -225,7 +226,7 @@ class GatewayProofActivationTests(unittest.TestCase):
         self.addCleanup(gw.close)
 
         # Editing the file on disk AFTER startup does NOT mutate the active runtime policy
-        (d / "policy_a.air").write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        (d / "policy_a.air").write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8", newline="\n")
         r_40k = gw.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
         self.assertFalse(r_40k.get("isError"), r_40k)
 
@@ -239,7 +240,7 @@ class GatewayProofActivationTests(unittest.TestCase):
         d.mkdir()
         pol_a_src = _read_acc("gateway_refund_policy_a.air")
         pol_a = d / "pol.air"
-        pol_a.write_text(pol_a_src, encoding="utf-8")
+        pol_a.write_text(pol_a_src, encoding="utf-8", newline="\n")
         proof_a = d / "pol.proof.json"
         _prove_to(pol_a_src, proof_a)
 
@@ -276,12 +277,12 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
   ensures result == Ok(Allow)
 { return Ok(Block("never")) }
 """
-        vac_pol.write_text(vac_src, encoding="utf-8")
+        vac_pol.write_text(vac_src, encoding="utf-8", newline="\n")
         vac_res = verify_policy_source(vac_src, "decide")
         self.assertEqual(vac_res.verdict, "Verified")
         self.assertFalse(vac_res.activation_eligible)
         vac_proof = d / "vac.proof.json"
-        vac_proof.write_text(json.dumps(vac_res.proof_bundle), encoding="utf-8")
+        vac_proof.write_text(json.dumps(vac_res.proof_bundle), encoding="utf-8", newline="\n")
         with self.assertRaises(PolicyActivationError) as cm:
             load_verified_policy(vac_pol, proof_required=True, proof_path=vac_proof)
         self.assertEqual(cm.exception.reason_code, "VACUOUS_POLICY")
@@ -300,9 +301,9 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         gw.list_tools()
 
         pol_b = d / "policy_b.air"
-        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8", newline="\n")
         proof_b = d / "policy_b.proof.json"
-        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+        _prove_to(pol_b.read_bytes().decode("utf-8"), proof_b)
 
         errors: list[Exception] = []
         outcomes: list[tuple[str, bool]] = []
@@ -363,9 +364,9 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         gw = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
         self.addCleanup(gw.close)
         pol_b = d / "policy_b.air"
-        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8")
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8", newline="\n")
         proof_b = d / "policy_b.proof.json"
-        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+        _prove_to(pol_b.read_bytes().decode("utf-8"), proof_b)
 
         handler = make_handler(gw, [TOKEN.encode()], [ADMIN.encode()], True, [])
         srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -559,6 +560,183 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         self.assertEqual(rc_bad, 1)
         self.assertEqual(json.loads(out_bad)["reason_code"], "POLICY_INVALID")
         self.assertFalse((d2 / "bad_iface.proof.json").exists())
+
+    def test_crlf_file_identity_and_predecode_limits_in_gateway(self):
+        d = self.tmp / "bounds"
+        d.mkdir()
+        lf_bytes = _read_acc("gateway_refund_policy_a.air").replace("\r\n", "\n").encode("utf-8")
+        crlf_bytes = lf_bytes.replace(b"\n", b"\r\n")
+        crlf_sha = hashlib.sha256(crlf_bytes).hexdigest()
+        crlf_pol = d / "policy_crlf.air"
+        lf_pol = d / "policy_lf.air"
+        crlf_pol.write_bytes(crlf_bytes)
+        lf_pol.write_bytes(lf_bytes)
+
+        proof_path = d / "policy_crlf.proof.json"
+        cfg_path = d / "vectocheck-gateway.json"
+        cfg_path.write_text(json.dumps({
+            "policy": "policy_crlf.air",
+            "policy_sha256": crlf_sha,
+            "proof_required": True,
+            "proof": "policy_crlf.proof.json",
+            "servers": {"pay": {"command": ["python", "unused.py"]}},
+        }), encoding="utf-8")
+
+        rc_gp, out_gp, err_gp = _run_cli("gateway", "prove", str(cfg_path), "--json")
+        self.assertEqual(rc_gp, 0, err_gp)
+        self.assertEqual(json.loads(out_gp)["source_sha256"], crlf_sha)
+
+        pol = load_verified_policy(
+            crlf_pol, proof_required=True, proof_path=proof_path, policy_sha256=crlf_sha
+        )
+        self.assertEqual(pol.sha256, crlf_sha)
+
+        # Line-ending change breaks identity.
+        with self.assertRaises(PolicyActivationError) as ctx_lf:
+            load_verified_policy(lf_pol, proof_required=True, proof_path=proof_path)
+        self.assertEqual(ctx_lf.exception.reason_code, "SOURCE_MISMATCH")
+
+        # Invalid UTF-8 & oversize files fail before decode / parse.
+        bad_pol = d / "bad_utf8.air"
+        bad_pol.write_bytes(b"\xff\xfe\x00")
+        with self.assertRaises(PolicyActivationError) as ctx_u:
+            load_verified_policy(bad_pol, proof_required=True, proof_path=proof_path)
+        self.assertEqual(ctx_u.exception.reason_code, "POLICY_UNREADABLE")
+
+        big_pol = d / "big.air"
+        big_pol.write_bytes(b"\xff" * (MAX_SOURCE_BYTES + 1))
+        with self.assertRaises(PolicyActivationError) as ctx_bs:
+            load_verified_policy(big_pol, proof_required=True, proof_path=proof_path)
+        self.assertEqual(ctx_bs.exception.reason_code, "BUDGET_EXHAUSTED")
+
+        # Gateway prove refuses oversized policy pre-decode.
+        big_cfg = d / "big_cfg.json"
+        big_cfg.write_text(json.dumps({
+            "policy": "big.air",
+            "proof_required": True,
+            "servers": {"pay": {"command": ["python", "unused.py"]}},
+        }), encoding="utf-8")
+        rc_bg, out_bg, _ = _run_cli("gateway", "prove", str(big_cfg), "--json")
+        self.assertEqual(rc_bg, 2)
+        self.assertEqual(json.loads(out_bg)["reason_code"], "BUDGET_EXHAUSTED")
+
+        # Oversized raw proof (> MAX_PROOF_FILE_BYTES) and invalid UTF-8 proof fail cleanly.
+        bad_utf8_proof = d / "bad_utf8.proof.json"
+        bad_utf8_proof.write_bytes(b"\xff\xfe{")
+        with self.assertRaises(PolicyActivationError) as ctx_pu:
+            load_verified_policy(crlf_pol, proof_required=True, proof_path=bad_utf8_proof)
+        self.assertEqual(ctx_pu.exception.reason_code, "PROOF_MALFORMED")
+
+        big_proof = d / "big.proof.json"
+        big_proof.write_bytes(b"{" * (MAX_PROOF_FILE_BYTES + 1))
+        with self.assertRaises(PolicyActivationError) as ctx_bp:
+            load_verified_policy(crlf_pol, proof_required=True, proof_path=big_proof)
+        self.assertEqual(ctx_bp.exception.reason_code, "BUDGET_EXHAUSTED")
+
+        # Valid JSON within MAX_PROOF_FILE_BYTES but exceeding logical MAX_PROOF_BYTES is also rejected.
+        bundle = json.loads(proof_path.read_text(encoding="utf-8"))
+        bundle["extra_pad"] = "a" * (MAX_PROOF_BYTES + 1024)
+        logical_big = d / "logical_big.proof.json"
+        logical_big.write_text(json.dumps(bundle), encoding="utf-8")
+        self.assertLess(logical_big.stat().st_size, MAX_PROOF_FILE_BYTES)
+        with self.assertRaises(PolicyActivationError) as ctx_lb:
+            load_verified_policy(crlf_pol, proof_required=True, proof_path=logical_big)
+        self.assertEqual(ctx_lb.exception.reason_code, "BUDGET_EXHAUSTED")
+
+    def test_durable_policy_promotion_survives_restart_and_explicit_rollback(self):
+        d, cfg_path = self._setup_dir()
+        gw1 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(gw1._activation_source, "boot_config")
+        self.assertFalse(gw1._durable)
+        self.assertFalse(gw1.active_state_path.exists())
+        self.assertFalse(gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
+        pol_b = d / "policy_b.air"
+        pol_b_src = _read_acc("gateway_refund_policy_b.air")
+        pol_b.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        pol_b_sha = hashlib.sha256(pol_b.read_bytes()).hexdigest()
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b)
+
+        rr = gw1.reload_policy(pol_b, proof_b, actor="op-promote")
+        self.assertTrue(rr.ok, rr)
+        self.assertEqual(rr.activation_source, "promoted_state")
+        self.assertTrue(rr.durable)
+        self.assertTrue(gw1.active_state_path.is_file())
+        saved = json.loads(gw1.active_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["schema"], "vectocheck-gateway-active/1")
+        self.assertEqual(saved["policy_sha256"], pol_b_sha)
+        self.assertEqual(saved["policy_version"], "2.0.0")
+
+        # Subsequent rejected reload must leave durable active_policy.json pointing at B.
+        bad_pol = d / "bad_c.air"
+        bad_pol.write_text(pol_b_src.replace("30000", "25000"), encoding="utf-8", newline="\n")
+        bad_rr = gw1.reload_policy(bad_pol, proof_b, actor="op-bad")
+        self.assertFalse(bad_rr.ok)
+        self.assertEqual(bad_rr.reason_code, "SOURCE_MISMATCH")
+        self.assertEqual(json.loads(gw1.active_state_path.read_text(encoding="utf-8"))["policy_sha256"], pol_b_sha)
+        gw1.close()
+
+        # Simulate process restart with unchanged vectocheck-gateway.json: must load Policy B.
+        gw2 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw2.close)
+        self.assertEqual(gw2.policy.version, "2.0.0")
+        self.assertEqual(gw2.policy.sha256, pol_b_sha)
+        self.assertEqual(gw2._activation_source, "promoted_state")
+        self.assertTrue(gw2._durable)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw2, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/healthz", timeout=10) as resp:
+            hz = json.loads(resp.read())
+        self.assertEqual(hz["policy_version"], "2.0.0")
+        self.assertEqual(hz["activation_source"], "promoted_state")
+        self.assertTrue(hz["durable"])
+
+        r_40k = gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+        self.assertTrue(r_40k["isError"])
+        self.assertEqual(r_40k["structuredContent"]["verdict"], "pending")
+        started_ev = [e for e in gw2.audit_log.events() if e["event"] == "GatewayStarted"][-1]
+        self.assertEqual(started_ev["activation_source"], "promoted_state")
+        self.assertTrue(started_ev["durable"])
+
+        state_path = gw2.active_state_path
+        audit_path = gw2.cfg.state_dir / "audit.jsonl"
+        valid_raw = state_path.read_bytes()
+        gw2.close()
+
+        # Tampered active_policy.json must fail closed on restart and never silently fall back to A.
+        try:
+            for label, mut, expected_code in (
+                ("bad json", b"{bad", "ACTIVE_STATE_CORRUPT"),
+                ("escape", json.dumps({**saved, "policy_path": "../escape.air"}).encode(), "ACTIVE_STATE_CORRUPT"),
+                ("null proof", json.dumps({**saved, "proof_path": None}).encode(), "ACTIVE_STATE_CORRUPT"),
+                ("bad sha", json.dumps({**saved, "policy_sha256": "0" * 64}).encode(), "POLICY_HASH_MISMATCH"),
+            ):
+                state_path.write_bytes(mut)
+                with self.subTest(case=label), self.assertRaises(PolicyActivationError) as ctx_t:
+                    Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+                self.assertEqual(ctx_t.exception.reason_code, expected_code)
+            disk_events = HashChainedAuditLog.verify_and_load_jsonl(audit_path).value
+            rej_ev = disk_events[-1]
+            self.assertEqual(rej_ev["event"], "PolicyActivationRejected")
+        finally:
+            state_path.write_bytes(valid_raw)
+
+        # Explicit rollback to Policy A updates durable state; next restart loads Policy A cleanly.
+        gw2b = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.assertEqual(gw2b.policy.version, "2.0.0")
+        rb = gw2b.reload_policy(d / "policy_a.air", d / "policy_a.proof.json", actor="op-rollback")
+        self.assertTrue(rb.ok, rb)
+        self.assertEqual(rb.active_policy_version, "1.0.0")
+        gw2b.close()
+
+        gw3 = Gateway(load_config(cfg_path), connect_fn=self.connect_fn)
+        self.addCleanup(gw3.close)
+        self.assertEqual(gw3.policy.version, "1.0.0")
+        self.assertTrue(gw3._durable)
+        self.assertFalse(gw3.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
 
 
 if __name__ == "__main__":

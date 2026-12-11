@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..air import sha256_text  # first: puts the verifier and runtime on sys.path if needed
+from ..proof_bundle import BoundedReadError, MAX_SOURCE_BYTES, read_bounded_utf8_file  # noqa: E402
 from vectocheck_runtime.agent_harness import Err as RtErr  # noqa: E402
 from vectocheck_runtime.agent_harness import HashChainedAuditLog  # noqa: E402
 from .config import SEP, GatewayConfig
@@ -30,6 +31,7 @@ from .downstream import DownstreamError, connect
 from .policy import (
     Decision,
     Policy,
+    PolicyActivationError,
     PolicyError,
     call_fingerprint,
     load_verified_policy,
@@ -37,6 +39,9 @@ from .policy import (
 
 TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}\Z")
 PINS_FILE = "vectocheck-gateway.pins.json"
+ACTIVE_POLICY_FILE = "active_policy.json"
+ACTIVE_POLICY_SCHEMA = "vectocheck-gateway-active/1"
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
 CLIP = 300
 AUDIT_KEY_ENV = "VECTOCHECK_AUDIT_KEY"
 
@@ -251,6 +256,8 @@ class ReloadResult:
     proof_status: str
     proof_scope: str | None = None
     proof_engine_version: str | None = None
+    activation_source: str = "boot_config"
+    durable: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -266,7 +273,19 @@ class ReloadResult:
             "proof_status": self.proof_status,
             "proof_scope": self.proof_scope,
             "proof_engine_version": self.proof_engine_version,
+            "activation_source": self.activation_source,
+            "durable": self.durable,
         }
+
+
+@dataclass(frozen=True)
+class _ActivePolicyState:
+    policy_path: Path
+    proof_path: Path | None
+    policy_sha256: str
+    policy_version: str
+    proof_required: bool
+    proof_engine_version: str
 
 
 class Gateway:
@@ -274,34 +293,51 @@ class Gateway:
         self.cfg = cfg
         self._lock = threading.RLock()
         self._reload_lock = threading.Lock()
+        self._active_state_lock = _FileLock(cfg.state_dir / "active_policy.lock")
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         if audit_key is None:
             key_hex = os.environ.get(AUDIT_KEY_ENV, "").strip()
             audit_key = bytes.fromhex(key_hex) if key_hex else None
         self.audit_log = HashChainedAuditLog(cfg.state_dir / "audit.jsonl", hmac_key=audit_key)
+        boot_policy_path = cfg.policy_path
+        boot_proof_path = cfg.proof_path
+        boot_policy_sha256 = cfg.policy_sha256
+        boot_source = "boot_config"
+        boot_durable = False
         try:
+            promoted = self._load_active_state()
+            if promoted is not None:
+                boot_policy_path = promoted.policy_path
+                boot_proof_path = promoted.proof_path
+                boot_policy_sha256 = promoted.policy_sha256
+                boot_source = "promoted_state"
+                boot_durable = True
             self.policy: Policy = load_verified_policy(
-                cfg.policy_path,
+                boot_policy_path,
                 proof_required=cfg.proof_required,
-                proof_path=cfg.proof_path,
+                proof_path=boot_proof_path,
                 expected_engine_version=cfg.proof_engine_version,
                 entry=cfg.proof_entry,
-                policy_sha256=cfg.policy_sha256,
+                policy_sha256=boot_policy_sha256,
             )
         except PolicyError as exc:
             rcode = getattr(exc, "reason_code", "POLICY_INVALID")
             self.audit({
                 "event": "PolicyActivationRejected",
                 "gateway": cfg.name,
-                "policy_file": cfg.policy_path.name,
+                "policy_file": boot_policy_path.name,
                 "proof_required": cfg.proof_required,
+                "activation_source": boot_source,
+                "durable": boot_durable,
                 "reason_code": rcode,
                 "reason": _clip(str(exc)),
             })
             raise
         self.approvals = ApprovalStore(cfg.state_dir, cfg.approval_ttl)
-        self._active_policy_path: Path = cfg.policy_path
-        self._active_proof_path: Path | None = cfg.proof_path
+        self._active_policy_path: Path = boot_policy_path
+        self._active_proof_path: Path | None = boot_proof_path
+        self._activation_source: str = boot_source
+        self._durable: bool = boot_durable
         self._connect = connect_fn
         self._clients: dict[str, Any] = {}
         self._catalog: dict[str, tuple[str, str, dict]] = {}
@@ -318,6 +354,8 @@ class Gateway:
             "proof_scope": self.policy.proof_info.get("proof_scope"),
             "proof_engine_version": self.policy.proof_info.get("proof_engine_version"),
             "obligation_count": self.policy.proof_info.get("obligation_count", 0),
+            "activation_source": self._activation_source,
+            "durable": self._durable,
             "servers": sorted(cfg.servers),
             "approval": cfg.approval,
             "pinned": self.pins is not None,
@@ -544,7 +582,109 @@ class Gateway:
             return text_result("The call ran, but the audit log could not be written; treat this session as failed.")
         return res
 
-    # -- admin & policy reload
+    # -- admin & policy reload / durable promotion
+    @property
+    def active_state_path(self) -> Path:
+        return self.cfg.state_dir / ACTIVE_POLICY_FILE
+
+    def _allowed_policy_roots(self) -> list[Path]:
+        roots = [self.cfg.path.parent.resolve(), self.cfg.policy_path.resolve().parent]
+        if self.cfg.proof_path is not None:
+            roots.append(self.cfg.proof_path.resolve().parent)
+        return roots
+
+    def _encode_state_path(self, p: Path) -> str:
+        config_root = self.cfg.path.parent.resolve()
+        rp = p.resolve()
+        if rp == config_root or config_root in rp.parents:
+            return rp.relative_to(config_root).as_posix()
+        return str(rp)
+
+    def _resolve_state_path(self, raw: Any, label: str) -> Path:
+        if type(raw) is not str or not raw.strip() or "\x00" in raw:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state invalid {label}")
+        config_root = self.cfg.path.parent.resolve()
+        cand = Path(raw)
+        try:
+            if not cand.is_absolute():
+                resolved = (config_root / cand).resolve()
+                allowed = [config_root]
+            else:
+                resolved = cand.resolve()
+                allowed = self._allowed_policy_roots()
+        except (OSError, ValueError) as e:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state invalid {label}: {e}") from None
+        if not any(resolved == r or r in resolved.parents for r in allowed):
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state {label} escapes allowed directory: {raw}")
+        return resolved
+
+    def _load_active_state(self) -> _ActivePolicyState | None:
+        p = self.active_state_path
+        with self._active_state_lock:
+            try:
+                text, _ = read_bounded_utf8_file(
+                    p,
+                    max_bytes=MAX_SOURCE_BYTES,
+                    label="durable active policy state",
+                    missing_code="ACTIVE_STATE_MISSING",
+                    unreadable_code="ACTIVE_STATE_CORRUPT",
+                    oversize_code="ACTIVE_STATE_CORRUPT",
+                )
+            except BoundedReadError as e:
+                if e.reason_code == "ACTIVE_STATE_MISSING":
+                    return None
+                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", e.reason) from None
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state is not valid JSON: {e}") from None
+        if not isinstance(data, dict) or data.get("schema") != ACTIVE_POLICY_SCHEMA:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", f"durable active state schema must be {ACTIVE_POLICY_SCHEMA!r}")
+        sha = data.get("policy_sha256")
+        if type(sha) is not str or not _HEX64_RE.match(sha):
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "durable active state missing valid 64-hex policy_sha256")
+        ver = data.get("policy_version")
+        eng = data.get("proof_engine_version")
+        pr = data.get("proof_required")
+        if type(ver) is not str or not ver or type(eng) is not str or not eng or type(pr) is not bool:
+            raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "durable active state missing required metadata fields")
+        pol_path = self._resolve_state_path(data.get("policy_path"), "policy_path")
+        raw_proof = data.get("proof_path")
+        if self.cfg.proof_required:
+            if not pr or raw_proof is None:
+                raise PolicyActivationError("ACTIVE_STATE_CORRUPT", "proof_required is enabled, but durable active state has no proof_path")
+            proof_path: Path | None = self._resolve_state_path(raw_proof, "proof_path")
+        else:
+            proof_path = self._resolve_state_path(raw_proof, "proof_path") if raw_proof is not None else None
+        return _ActivePolicyState(
+            policy_path=pol_path,
+            proof_path=proof_path,
+            policy_sha256=sha,
+            policy_version=ver,
+            proof_required=pr,
+            proof_engine_version=eng,
+        )
+
+    def _stage_active_state(self, pol_path: Path, proof_path: Path | None, pol: Policy, actor: str) -> Path:
+        payload = {
+            "schema": ACTIVE_POLICY_SCHEMA,
+            "policy_path": self._encode_state_path(pol_path),
+            "proof_path": self._encode_state_path(proof_path) if proof_path is not None else None,
+            "policy_sha256": pol.sha256,
+            "policy_version": pol.version,
+            "proof_required": self.cfg.proof_required,
+            "proof_engine_version": self.cfg.proof_engine_version,
+            "promoted_by": actor,
+            "promoted_at": round(time.time(), 6),
+        }
+        tmp = self.active_state_path.with_suffix(".tmp")
+        raw = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        return tmp
+
     def reload_policy(
         self,
         policy_path: Path | str | None = None,
@@ -554,12 +694,14 @@ class Gateway:
         expected_engine_version: str | None = None,
         actor: str = "operator",
     ) -> ReloadResult:
-        """Atomically validate and swap the active policy, keeping the previous approved policy on any failure."""
+        """Atomically validate, durably persist, and swap the active policy, keeping the previous approved policy on any failure."""
         with self._reload_lock:
             with self._lock:
                 prev = self.policy
                 cur_pol_path = self._active_policy_path
                 cur_proof_path = self._active_proof_path
+                cur_source = self._activation_source
+                cur_durable = self._durable
             target_policy = Path(policy_path) if policy_path is not None else cur_pol_path
             target_proof = Path(proof_path) if proof_path is not None else cur_proof_path
             target_engine = expected_engine_version or self.cfg.proof_engine_version
@@ -599,9 +741,43 @@ class Gateway:
                     proof_status=str(prev.proof_info.get("proof_status") or ""),
                     proof_scope=prev.proof_info.get("proof_scope"),
                     proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                    activation_source=cur_source,
+                    durable=cur_durable,
                 )
 
-            with self._lock:
+            with self._active_state_lock, self._lock:
+                try:
+                    tmp_state = self._stage_active_state(target_policy, target_proof, new_pol, actor)
+                except OSError as exc:
+                    self.audit({
+                        "event": "PolicyReloadRejected",
+                        "gateway": self.cfg.name,
+                        "actor": actor,
+                        "previous_policy": prev.module_name,
+                        "previous_policy_version": prev.version,
+                        "previous_policy_sha256": prev.sha256,
+                        "candidate_file": target_policy.name,
+                        "proof_required": self.cfg.proof_required,
+                        "reason_code": "ACTIVE_STATE_WRITE_FAILED",
+                        "reason": _clip(str(exc)),
+                    })
+                    return ReloadResult(
+                        ok=False,
+                        reason_code="ACTIVE_STATE_WRITE_FAILED",
+                        reason=f"could not persist durable active policy state: {exc}",
+                        active_policy=prev.module_name,
+                        active_policy_version=prev.version,
+                        active_policy_sha256=prev.sha256,
+                        previous_policy_version=prev.version,
+                        previous_policy_sha256=prev.sha256,
+                        proof_required=self.cfg.proof_required,
+                        proof_status=str(prev.proof_info.get("proof_status") or ""),
+                        proof_scope=prev.proof_info.get("proof_scope"),
+                        proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                        activation_source=cur_source,
+                        durable=cur_durable,
+                    )
+
                 if not self.audit({
                     "event": "PolicyReloaded",
                     "gateway": self.cfg.name,
@@ -617,7 +793,13 @@ class Gateway:
                     "proof_scope": new_pol.proof_info.get("proof_scope"),
                     "proof_engine_version": new_pol.proof_info.get("proof_engine_version"),
                     "obligation_count": new_pol.proof_info.get("obligation_count", 0),
+                    "activation_source": "promoted_state",
+                    "durable": True,
                 }):
+                    try:
+                        tmp_state.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                     return ReloadResult(
                         ok=False,
                         reason_code="AUDIT_WRITE_FAILED",
@@ -631,11 +813,16 @@ class Gateway:
                         proof_status=str(prev.proof_info.get("proof_status") or ""),
                         proof_scope=prev.proof_info.get("proof_scope"),
                         proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                        activation_source=cur_source,
+                        durable=cur_durable,
                     )
 
+                os.replace(tmp_state, self.active_state_path)
                 self.policy = new_pol
                 self._active_policy_path = target_policy
                 self._active_proof_path = target_proof
+                self._activation_source = "promoted_state"
+                self._durable = True
             return ReloadResult(
                 ok=True,
                 reason_code="POLICY_ACTIVATED",
@@ -649,6 +836,8 @@ class Gateway:
                 proof_status=str(new_pol.proof_info.get("proof_status") or ""),
                 proof_scope=new_pol.proof_info.get("proof_scope"),
                 proof_engine_version=new_pol.proof_info.get("proof_engine_version"),
+                activation_source="promoted_state",
+                durable=True,
             )
 
     def decide_approval(self, aid: str, approve: bool, by: str) -> dict:

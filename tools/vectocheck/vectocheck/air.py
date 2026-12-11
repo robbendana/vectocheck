@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-_REPO = Path(__file__).resolve().parents[3]
+_PARENTS = Path(__file__).resolve().parents
+_REPO = _PARENTS[3] if len(_PARENTS) > 3 else _PARENTS[-1]
 for _sub in ("verifiers/python", "runtimes/python"):
     _p = _REPO / _sub
     if _p.is_dir() and str(_p) not in sys.path:
@@ -40,7 +41,7 @@ Err = _interp.Err
 INT32_MIN = getattr(_interp, "INT32_MIN", -(2**31))
 INT32_MAX = getattr(_interp, "INT32_MAX", 2**31 - 1)
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = _REPO
 
 
 @dataclass(frozen=True)

@@ -9,4 +9,5 @@ target/
 *.jsonl.head
 tools/vectocheck/examples/*/.vectocheck/
 tools/vectocheck/examples/*/.vectocheck-gateway/
+tools/vectocheck/examples/interview_demo/.demo_state/
 .vercel/

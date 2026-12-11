@@ -16,7 +16,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](LICENSE)
 [![Dependencies: Zero](https://img.shields.io/badge/Dependencies-Zero-10B981.svg)](ci/check_zero_deps.py)
 [![Hosted MCP: Live](https://img.shields.io/badge/Hosted%20MCP-Live-0f766e.svg)](https://vectocheck.vercel.app)
-[![Benchmark: 546/547](https://img.shields.io/badge/Benchmark-546%2F547-10B981.svg)](benchmark/README.md)
+[![Benchmark: 547/547](https://img.shields.io/badge/Benchmark-547%2F547-10B981.svg)](benchmark/README.md)
 
 [In Plain English](#in-plain-english) · [Two Modes](#two-ways-to-use-vectocheck) · [A-to-Z Workflows](#how-both-tracks-work-from-a-to-z) · [Case Studies](#case-studies-and-real-proof) · [10 Real-World Use Cases](#who-can-use-vectocheck-10-real-world-sectors-and-use-cases) · [Point MCP at Your Code](#how-to-point-any-ai-harness-at-your-code-and-what-you-get) · [When to Use It](#when-to-use-it-vs-when-to-skip-it) · [Live Gateway Setup](#track-2-guard-live-agent-calls-with-the-mcp-gateway) · [Architecture](#under-the-hood)
 
@@ -278,7 +278,7 @@ Cloning the repository (Python 3.11+, zero external packages) unlocks all 17 loc
   ```
   Verify with `bin/vectocheck doctor` (or ask Claude to call `vectocheck_doctor`):
   ```text
-  VectoCheck 0.6.0: OK (Python 3.12, verifier and runtime load, plugin pinned 0.6.0); hooks ON (...)
+  VectoCheck 0.7.0: OK (Python 3.12, verifier and runtime load, plugin pinned 0.7.0); hooks ON (...)
   ```
   Hooks re-verify whenever a contract, manifest, or examples file changes and block finishing while a contract fails. Set `VECTOCHECK_HOOKS=off` to disable hooks.
 * **Codex and Antigravity:** Copy-paste local MCP and skill commands (including Windows PowerShell) are in [`docs/SETUP.md`](docs/SETUP.md).
@@ -305,7 +305,7 @@ The contract is the program: `specs/contracts/agent_harness.air` is verified fir
 | `inspector/dashboard/` | `vectocheck_dashboard` loopback trace inspector (per-write approval UI showing exact `title`, `body`, and SHA-256 before writes execute) |
 | `tools/vectocheck/` | `vectocheck` CLI, scanner, mutator, test exporter, drift guard, hosted/local MCP server |
 | `tools/vectocheck/vectocheck/gateway/` | Track 2 runtime MCP safety gateway (stdio and Streamable HTTP); demo in `tools/vectocheck/examples/gateway_demo/` |
-| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`546/547` on `v0.6.0`: solved static expression typing `E_TYPE_MISMATCH` and property-based `ensures` falsification `X_ENSURES_VIOLATED`; 1 open `v0.7.0` frontier check) |
+| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`547/547` on `v0.7.0`: offline `vectocheck-proof/1` verifier, proof-required gateway activation/reload, and gateway `ensures` falsification) |
 | `api/`, `vercel.json`, `deploy/vercel/` | Vercel entry points for Track 1 hosted tools (`/`, `/mcp-tools`, `/api/tools`, `/healthz`) and Track 2 token-gated gateway demo (`/mcp`, `/admin`, `/api/mcp`, `/api/mock`) |
 | `.claude-plugin/`, `skills/`, `commands/`, `hooks/`, `bin/` | Claude Code plugin, marketplace, auto-verify hooks, and 4 portable `SKILL.md` playbooks |
 | `tests/redteam/` | End-to-end red-team tests, 250-iteration property fuzzer, Python/Rust verifier and runtime differential fuzzers |

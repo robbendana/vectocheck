@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=65.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vectocheck"
+version = "0.7.0"
+description = "VectoCheck AIR policy verifier, proof bundle checker, and MCP safety gateway"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+vectocheck = "vectocheck.cli:main"
+
+[tool.setuptools]
+packages = [
+    "vectocheck",
+    "vectocheck.gateway",
+    "vectocheck_py",
+    "vectocheck_runtime",
+    "vectocheck_runtime.lang",
+]
+
+[tool.setuptools.package-dir]
+"vectocheck" = "tools/vectocheck/vectocheck"
+"vectocheck_py" = "verifiers/python/vectocheck_py"
+"vectocheck_runtime" = "runtimes/python/vectocheck_runtime"

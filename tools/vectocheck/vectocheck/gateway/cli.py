@@ -66,6 +66,7 @@ def cmd_check(args) -> int:
 def cmd_prove(args) -> int:
     from ..air import check_contract
     from ..policy_verifier import verify_policy_source
+    from ..proof_bundle import BoundedReadError, MAX_SOURCE_BYTES, read_bounded_utf8_file
     from .policy import check_interface
 
     if args.budget <= 0:
@@ -78,13 +79,19 @@ def cmd_prove(args) -> int:
 
     cfg = _cfg(args, resolve_env=False)
     try:
-        source = cfg.policy_path.read_text(encoding="utf-8")
-    except OSError as e:
-        msg = f"policy file unreadable ({cfg.policy_path}): {e}"
+        source, _ = read_bounded_utf8_file(
+            cfg.policy_path,
+            max_bytes=MAX_SOURCE_BYTES,
+            label="policy file",
+            missing_code="POLICY_UNREADABLE",
+            unreadable_code="POLICY_UNREADABLE",
+            oversize_code="BUDGET_EXHAUSTED",
+        )
+    except BoundedReadError as e:
         if args.json:
-            print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": "POLICY_UNREADABLE", "reason": msg}, indent=2))
+            print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": e.reason_code, "reason": e.reason}, indent=2))
         else:
-            print(msg, file=sys.stderr)
+            print(e.reason, file=sys.stderr)
         return 2
 
     checked, prob = check_contract(source)

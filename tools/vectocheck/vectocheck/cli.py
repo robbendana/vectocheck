@@ -132,26 +132,42 @@ def cmd_explain(args) -> int:
 
 def _resolve_prove_target(target: str, entry: str | None) -> tuple[Path, str, str | None]:
     from .air import check_contract
+    from .proof_bundle import BoundedReadError, MAX_SOURCE_BYTES, read_bounded_utf8_file
     p = Path(target)
     manifest_entry = None
     if p.is_dir():
         air_path = p / "app.air"
-        if not air_path.is_file():
+        if not air_path.exists():
             raise FileNotFoundError(f"no app.air found in {p}")
         mf = p / "vectocheck.json"
         if mf.is_file():
             try:
-                eps = json.loads(mf.read_text(encoding="utf-8")).get("entrypoints", [])
+                mf_text, _ = read_bounded_utf8_file(
+                    mf,
+                    max_bytes=MAX_SOURCE_BYTES,
+                    label="manifest",
+                    missing_code="MISSING_TARGET",
+                    unreadable_code="UNREADABLE",
+                    oversize_code="BUDGET_EXHAUSTED",
+                )
+                eps = json.loads(mf_text).get("entrypoints", [])
                 if isinstance(eps, list) and len(eps) == 1 and isinstance(eps[0], str):
                     manifest_entry = eps[0]
-            except (OSError, json.JSONDecodeError):
+            except (BoundedReadError, json.JSONDecodeError):
                 pass
-    elif p.is_file():
+    elif p.exists():
         air_path = p
     else:
         raise FileNotFoundError(f"{p} not found")
 
-    source = air_path.read_text(encoding="utf-8")
+    source, _ = read_bounded_utf8_file(
+        air_path,
+        max_bytes=MAX_SOURCE_BYTES,
+        label="AIR source",
+        missing_code="MISSING_TARGET",
+        unreadable_code="BAD_AIR",
+        oversize_code="BUDGET_EXHAUSTED",
+    )
     if entry is not None:
         return air_path, source, entry
     if manifest_entry is not None:
@@ -168,7 +184,15 @@ def _resolve_prove_target(target: str, entry: str | None) -> tuple[Path, str, st
 
 def cmd_prove(args) -> int:
     from .policy_verifier import VerificationResult, verify_policy_source
-    from .proof_bundle import PROOF_ENGINE_VERSION, PROOF_SCHEMA, PROOF_SCOPE, verify_proof_bundle
+    from .proof_bundle import (
+        BoundedReadError,
+        MAX_PROOF_FILE_BYTES,
+        PROOF_ENGINE_VERSION,
+        PROOF_SCHEMA,
+        PROOF_SCOPE,
+        read_bounded_utf8_file,
+        verify_proof_bundle,
+    )
 
     if args.budget <= 0:
         msg = f"invalid --budget {args.budget}: must be a positive integer"
@@ -181,16 +205,47 @@ def cmd_prove(args) -> int:
     try:
         _, source, entry = _resolve_prove_target(args.target, args.entry)
     except FileNotFoundError as e:
+        payload = (
+            {"ok": False, "reason_code": "MISSING_TARGET", "reason": str(e)}
+            if args.verify_proof
+            else {"verdict": "Inconclusive", "reason_code": "MISSING_TARGET", "reason": str(e)}
+        )
         if args.json:
-            print(json.dumps({"verdict": "Inconclusive", "reason_code": "MISSING_TARGET", "reason": str(e)}, indent=2))
+            print(json.dumps(payload, indent=2))
         else:
             print(str(e), file=sys.stderr)
+        return 2
+    except BoundedReadError as e:
+        payload = (
+            {"ok": False, "reason_code": e.reason_code, "reason": e.reason}
+            if args.verify_proof
+            else {"verdict": "Inconclusive", "reason_code": e.reason_code, "reason": e.reason}
+        )
+        if args.json:
+            print(json.dumps(payload, indent=2))
+        else:
+            print(e.reason, file=sys.stderr)
         return 2
 
     if args.verify_proof:
         try:
-            bundle = json.loads(Path(args.verify_proof).read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as e:
+            bundle_text, _ = read_bounded_utf8_file(
+                args.verify_proof,
+                max_bytes=MAX_PROOF_FILE_BYTES,
+                label="proof bundle",
+                missing_code="MALFORMED_PROOF",
+                unreadable_code="MALFORMED_PROOF",
+                oversize_code="BUDGET_EXHAUSTED",
+            )
+            bundle = json.loads(bundle_text)
+            raw_proof_len = len(bundle_text.encode("utf-8"))
+        except BoundedReadError as e:
+            if args.json:
+                print(json.dumps({"ok": False, "reason_code": e.reason_code, "reason": e.reason}, indent=2))
+            else:
+                print(e.reason, file=sys.stderr)
+            return 2
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
             msg = f"cannot read proof bundle '{args.verify_proof}': {e}"
             if args.json:
                 print(json.dumps({"ok": False, "reason_code": "MALFORMED_PROOF", "reason": msg}, indent=2))
@@ -211,6 +266,7 @@ def cmd_prove(args) -> int:
             expected_engine_version=PROOF_ENGINE_VERSION,
             require_non_vacuous=args.require_non_vacuous,
             budget=args.budget,
+            raw_proof_bytes=raw_proof_len,
         )
         payload = {
             "ok": chk.ok,
@@ -705,8 +761,10 @@ def cmd_skills(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from . import __version__
     from .llm import DEFAULT_MODEL
     ap = argparse.ArgumentParser(prog="vectocheck", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def llm_opts(p):
