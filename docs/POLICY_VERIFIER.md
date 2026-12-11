@@ -18,19 +18,21 @@ The gateway never trusts a `Verified` claim at face value (`verify_proof_bundle`
 3. **Zero-Trust Obligation Replay:** `proof_bundle.extract_obligations` re-parses the exact source bytes independently, derives every `ensures`, `range`, and call obligation from the AST, and checks that the bundle's `certificate` closes every single obligation key using negative-cycle difference-constraint checking and string/choice finite case splits.
 4. **Non-Vacuous Activation Witness:** Under `require_non_vacuous=True` (enforced whenever gateway `"proof_required": true`), `proved_empty` (`VERIFIED_VACUOUS`) rules are refused (`VACUOUS_POLICY`). An admitted input witness (`admitted_witness`) must replay cleanly through the real AIR interpreter (`_Replay`) to a normal `Ok(...)` value with zero postcondition violations.
 
-In Rust, `Int32ReturnProof::try_prove_non_vacuous(source, entry)` enforces the same non-vacuous requirement before returning a `CheckedInt32Return` snapshot, and `verify_policy(source, entry, budget)` sets `activation_eligible: true` only when a replayed normal `Ok(...)` witness succeeds.
+In Rust, `Int32ReturnProof::try_prove_non_vacuous(source, entry)` enforces the same non-vacuous requirement before returning a `CheckedInt32Return` snapshot (covering the Slice-1 positive-literal single-conditional `Int32` subset), and `verify_policy(source, entry, budget)` covers the common `bounded-air-v0.7` parity subset, setting `activation_eligible: true` only when a replayed normal `Ok(...)` witness succeeds.
 
 ## Supported Scope & Explicit Non-Claims
 
-The offline checker covers `bounded-air-v0.7` pure AIR functions (`effects []` with at least one `ensures` clause):
+The offline checker targets pure AIR functions (`effects []` with at least one `ensures` clause). The table below distinguishes the **Common Python + Rust parity scope** from **Python-only extensions** (`Inconclusive / UNSUPPORTED_CONSTRUCT` in Rust):
 
-| Feature | Offline Support & Parity |
-| :--- | :--- |
-| Scalars & `Result` | `Int32` (`+`/`-` with constants; strict checked intermediate & return range bounds), `Bool`, `String` (`==`, `!=`), `Result[OkTy, String]` |
-| Bounded Algebraic Types | Nullary `Union` (`<= 8` variants) and payload `Union` equality/matching; `Option[Int32 \| Bool \| Enum]`; one-level `Record` (`<= 8` fields, `<= 32` modeled slots) |
-| Gateway Call Probes (Python) | `Map[String, String]` via `get_or(map, "key", default)` and `parse_int(get_or(map, "key", ""))` |
-| Pure Helper Inlining (Python) | DAG calls up to depth `MAX_HELPER_DEPTH` (`4`), including `?` propagation (`let x = helper(...)?`) and helper `requires` obligations |
-| Control Flow & Formulas | `if`/`else`, `match` statements and expressions (including `match` inside `ensures`), `let`, early `return`, `and`/`or`/`not` |
+| Feature | Common Python + Rust Parity (`bounded-air-v0.7`) | Python Verifier Extensions (`Inconclusive` in Rust) |
+| :--- | :--- | :--- |
+| Scalars & `Result` | `Int32` (`+`/`-` with constants; checked intermediate & return ranges), `Bool`, `Result[Int32 \| Bool \| Enum, String]` (`Ok` return values as variables/literals/`+`/`-` terms) | Scalar `String` (`==`, `!=`), `const` declarations, computed `Bool` value returns (`Ok(x > 0)`) |
+| Bounded Algebraic Types | Nullary `Union` (`<= 8` variants); `Option[Int32 \| Bool \| Enum]` (`opt == None`, `match` with `None` / `Some(bind\|_)` / `_`); one-level `Record` (`<= 8` fields, `<= 32` modeled slots) | `Option` `== Some(...)` / `Option == Option`, literal `Some(lit)` patterns, payload `Union` equality/matching |
+| Gateway Call Probes | — | `Map[String, String]` via `get_or(map, "key", default)` and `parse_int(get_or(map, "key", ""))` |
+| Pure Helper Inlining | — | DAG calls up to depth `MAX_HELPER_DEPTH` (`4`), including `?` propagation (`let x = helper(...)?`), `requires`, and `ensures` |
+| Control Flow & Formulas | `if`/`else`, `match` statements and `match` boolean conditions (inside `requires`/`if`/`ensures`), `let`, early `return`, `and`/`or`/`not` | Value-producing `match` expressions (`let v = match ...`), `with` record updates |
+
+Note on witness JSON encoding: Python counterexample/witness bundles serialize records as `{"record": "<Name>", "fields": {...}}`, whereas the Rust CLI `--prove` witness serializer emits `{"type": "<Name>", "fields": {...}}`; `ci/check_solver_parity.py` decodes both cleanly for AIR replay.
 
 **Explicit resource caps (`proof_bundle.py`):** `MAX_SOURCE_BYTES = 65_536`, `MAX_PROOF_BYTES = 524_288`, `MAX_ENTRY_BYTES = 256`, `MAX_PARAMS = 16`, `MAX_SLOTS = 32`, `MAX_RECORD_FIELDS = 8`, `MAX_ENUM_VARIANTS = 8`, `MAX_NESTING_DEPTH = 48`, `MAX_ROUTE_DECISIONS = 48`, `MAX_CONDITION_ROUTES = 64`, `MAX_TOTAL_PATHS = 256`, `MAX_OBLIGATIONS = 512`, `DEFAULT_BUDGET = 100_000` (`MAX_BUDGET = 1_000_000`).
 
@@ -41,7 +43,7 @@ The offline checker covers `bounded-air-v0.7` pure AIR functions (`effects []` w
 
 ## Verdicts & Reason Codes
 
-Offline CLI exit codes: `0` = `Verified` (`activation_eligible` may still be `false` on `VERIFIED_VACUOUS` unless `--require-non-vacuous` is passed), `1` = `Refuted`, `2` = `Inconclusive` (or `--require-non-vacuous` rejection).
+Offline CLI exit codes (`vectocheck prove` and `vectocheck-check --prove`): `0` = `Verified` (`1` when rejected by `--require-non-vacuous`), `1` = `Refuted`, `2` = `Inconclusive` (or I/O / usage error). Note `vectocheck gateway prove` also exits `1` if the file does not implement the gateway `decide(call: GatewayCall) -> Result[Verdict, String]` interface.
 
 | Verdict | Code | Meaning |
 | :--- | :--- | :--- |

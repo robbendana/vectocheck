@@ -83,36 +83,61 @@ class Session:
 
 
 # ------------------------------------------------------------------ approvals (file, cross-process)
+_FILE_LOCKS_GUARD = threading.Lock()
+_FILE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _thread_lock_for(path: Path) -> threading.Lock:
+    key = os.path.normcase(os.path.abspath(os.fspath(path)))
+    with _FILE_LOCKS_GUARD:
+        lk = _FILE_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _FILE_LOCKS[key] = lk
+        return lk
+
+
 class _FileLock:
     """O_EXCL lock file: works on Linux, macOS and Windows with the standard library only."""
 
     def __init__(self, path: Path, stale: float = 30.0):
         self.path = path
         self.stale = stale
+        self._tlock = _thread_lock_for(path)
 
     def __enter__(self):
+        self._tlock.acquire()
         deadline = time.time() + 10
-        while True:
-            try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.close(fd)
-                return self
-            except FileExistsError:
+        try:
+            while True:
                 try:
-                    if time.time() - self.path.stat().st_mtime > self.stale:
-                        self.path.unlink()
-                        continue
-                except FileNotFoundError:
-                    continue
-                if time.time() > deadline:
-                    raise TimeoutError(f"could not lock {self.path}")
-                time.sleep(0.02)
+                    fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    os.close(fd)
+                    return self
+                except (FileExistsError, PermissionError) as exc:
+                    try:
+                        if time.time() - self.path.stat().st_mtime > self.stale:
+                            self.path.unlink()
+                            continue
+                    except (FileNotFoundError, PermissionError):
+                        pass
+                    if time.time() > deadline:
+                        if isinstance(exc, PermissionError):
+                            raise
+                        raise TimeoutError(f"could not lock {self.path}")
+                    time.sleep(0.02)
+        except BaseException:
+            self._tlock.release()
+            raise
 
     def __exit__(self, *exc):
         try:
-            self.path.unlink()
-        except FileNotFoundError:
-            pass
+            try:
+                self.path.unlink()
+            except FileNotFoundError:
+                pass
+        finally:
+            self._tlock.release()
 
 
 class ApprovalStore:
@@ -275,6 +300,8 @@ class Gateway:
             })
             raise
         self.approvals = ApprovalStore(cfg.state_dir, cfg.approval_ttl)
+        self._active_policy_path: Path = cfg.policy_path
+        self._active_proof_path: Path | None = cfg.proof_path
         self._connect = connect_fn
         self._clients: dict[str, Any] = {}
         self._catalog: dict[str, tuple[str, str, dict]] = {}
@@ -531,8 +558,10 @@ class Gateway:
         with self._reload_lock:
             with self._lock:
                 prev = self.policy
-            target_policy = Path(policy_path) if policy_path is not None else self.cfg.policy_path
-            target_proof = Path(proof_path) if proof_path is not None else self.cfg.proof_path
+                cur_pol_path = self._active_policy_path
+                cur_proof_path = self._active_proof_path
+            target_policy = Path(policy_path) if policy_path is not None else cur_pol_path
+            target_proof = Path(proof_path) if proof_path is not None else cur_proof_path
             target_engine = expected_engine_version or self.cfg.proof_engine_version
             try:
                 new_pol = load_verified_policy(
@@ -572,39 +601,41 @@ class Gateway:
                     proof_engine_version=prev.proof_info.get("proof_engine_version"),
                 )
 
-            if not self.audit({
-                "event": "PolicyReloaded",
-                "gateway": self.cfg.name,
-                "actor": actor,
-                "previous_policy": prev.module_name,
-                "previous_policy_version": prev.version,
-                "previous_policy_sha256": prev.sha256,
-                "policy": new_pol.module_name,
-                "policy_version": new_pol.version,
-                "policy_sha256": new_pol.sha256,
-                "proof_required": self.cfg.proof_required,
-                "proof_status": new_pol.proof_info.get("proof_status"),
-                "proof_scope": new_pol.proof_info.get("proof_scope"),
-                "proof_engine_version": new_pol.proof_info.get("proof_engine_version"),
-                "obligation_count": new_pol.proof_info.get("obligation_count", 0),
-            }):
-                return ReloadResult(
-                    ok=False,
-                    reason_code="AUDIT_WRITE_FAILED",
-                    reason="could not write PolicyReloaded audit record; active policy unchanged",
-                    active_policy=prev.module_name,
-                    active_policy_version=prev.version,
-                    active_policy_sha256=prev.sha256,
-                    previous_policy_version=prev.version,
-                    previous_policy_sha256=prev.sha256,
-                    proof_required=self.cfg.proof_required,
-                    proof_status=str(prev.proof_info.get("proof_status") or ""),
-                    proof_scope=prev.proof_info.get("proof_scope"),
-                    proof_engine_version=prev.proof_info.get("proof_engine_version"),
-                )
-
             with self._lock:
+                if not self.audit({
+                    "event": "PolicyReloaded",
+                    "gateway": self.cfg.name,
+                    "actor": actor,
+                    "previous_policy": prev.module_name,
+                    "previous_policy_version": prev.version,
+                    "previous_policy_sha256": prev.sha256,
+                    "policy": new_pol.module_name,
+                    "policy_version": new_pol.version,
+                    "policy_sha256": new_pol.sha256,
+                    "proof_required": self.cfg.proof_required,
+                    "proof_status": new_pol.proof_info.get("proof_status"),
+                    "proof_scope": new_pol.proof_info.get("proof_scope"),
+                    "proof_engine_version": new_pol.proof_info.get("proof_engine_version"),
+                    "obligation_count": new_pol.proof_info.get("obligation_count", 0),
+                }):
+                    return ReloadResult(
+                        ok=False,
+                        reason_code="AUDIT_WRITE_FAILED",
+                        reason="could not write PolicyReloaded audit record; active policy unchanged",
+                        active_policy=prev.module_name,
+                        active_policy_version=prev.version,
+                        active_policy_sha256=prev.sha256,
+                        previous_policy_version=prev.version,
+                        previous_policy_sha256=prev.sha256,
+                        proof_required=self.cfg.proof_required,
+                        proof_status=str(prev.proof_info.get("proof_status") or ""),
+                        proof_scope=prev.proof_info.get("proof_scope"),
+                        proof_engine_version=prev.proof_info.get("proof_engine_version"),
+                    )
+
                 self.policy = new_pol
+                self._active_policy_path = target_policy
+                self._active_proof_path = target_proof
             return ReloadResult(
                 ok=True,
                 reason_code="POLICY_ACTIVATED",

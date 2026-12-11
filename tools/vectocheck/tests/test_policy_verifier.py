@@ -321,6 +321,85 @@ class ProveCliTests(unittest.TestCase):
             self.assertEqual(rc_dir, 0)
             self.assertIn("Verified [VERIFIED_WITNESSED]", out_dir)
 
+    def test_swarm_regressions_helper_prev_map_cap_and_shadowed_match(self):
+        # 1. Helper branching ensures must not leak unguarded prev assumptions across arms.
+        leaky_helper = """
+module test.soundness_natural version "1.0.0"
+
+fn helper(x: Int32, o: Option[Int32]) -> Result[Int32, String] effects []
+  ensures match o { Some(_) => x == 5, None => x == 5 }
+{
+  if o == None { return Ok(0) }
+  if x == 5 { return Ok(0) }
+  return Err("bad")
+}
+
+fn main(x: Int32, o: Option[Int32]) -> Result[Int32, String] effects []
+  requires x >= 0
+  ensures x == 0 or o != None or result == Ok(0)
+{
+  if x == 0 { return Ok(1) }
+  if o == None {
+    let v = helper(x, o)?
+    return Ok(v)
+  }
+  return Ok(0)
+}
+"""
+        r_helper = verify_policy_source(leaky_helper, "main")
+        self.assertEqual(r_helper.verdict, "Refuted")
+        self.assertEqual(r_helper.reason_code, "REFUTED_POSTCONDITION")
+        self.assertEqual(r_helper.failed_clause, 1)
+        self.assertFalse(r_helper.activation_eligible)
+
+        # 2. Oversized Map witness (>1024 entries) must reject cleanly with INVALID_WITNESS, not crash.
+        map_policy = """
+module test.map_cap version "1.0.0"
+fn quote(m: Map[String, String]) -> Result[Int32, String] effects []
+  ensures result == Ok(1)
+{
+  return Ok(1)
+}
+"""
+        r_map = verify_policy_source(map_policy, "quote")
+        self.assertEqual(r_map.verdict, "Verified")
+        tampered = copy.deepcopy(r_map.proof_bundle)
+        tampered["admitted_witness"] = [{"map": [[f"k{i}", "v"] for i in range(1025)]}]
+        chk_map = verify_proof_bundle(tampered, map_policy, "quote", require_non_vacuous=True)
+        self.assertFalse(chk_map.ok)
+        self.assertEqual(chk_map.reason_code, "INVALID_WITNESS")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "m.air"
+            bp = Path(tmp) / "m.proof.json"
+            p.write_text(map_policy, encoding="utf-8")
+            bp.write_text(json.dumps(tampered), encoding="utf-8")
+            rc_m, out_m, err_m = _run_cli("prove", str(p), "--verify-proof", str(bp), "--json")
+            self.assertEqual(rc_m, 1)
+            self.assertEqual(err_m, "")
+            self.assertEqual(json.loads(out_m)["reason_code"], "INVALID_WITNESS")
+
+        # 3. Dead shadowed match arm with unsupported op in ensures/body agrees with Rust Verified.
+        shadowed_match = """
+module test.shadowed_opt version "1.0.0"
+fn quote(opt: Option[Int32]) -> Result[Int32, String] effects []
+  ensures match opt {
+    None => result == Ok(0),
+    Some(a) => result == Ok(a),
+    Some(b) => result == Ok(b * 2)
+  }
+{
+  match opt {
+    None => { return Ok(0) },
+    Some(a) => { return Ok(a) },
+    Some(b) => { return Ok(b * 2) }
+  }
+}
+"""
+        r_shadow = verify_policy_source(shadowed_match, "quote")
+        self.assertEqual((r_shadow.verdict, r_shadow.reason_code, r_shadow.activation_eligible),
+                         ("Verified", "VERIFIED_WITNESSED", True))
+
 
 if __name__ == "__main__":
     unittest.main()

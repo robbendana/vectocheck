@@ -318,7 +318,7 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
                 except Exception as exc:  # pragma: no cover
                     errors.append(exc)
 
-        threads = [threading.Thread(target=worker) for _ in range(4)]
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(4)]
         for t in threads:
             t.start()
 
@@ -472,6 +472,93 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
             }), encoding="utf-8")
             with self.assertRaises(ConfigError):
                 load_config(bad_cfg)
+
+    def test_swarm_regressions_queue_concurrency_http_nul_reload_paths_and_cli_iface(self):
+        # 1. Concurrent queue-mode ask calls must not fail with Windows _FileLock PermissionError.
+        d, cfg_path = self._setup_dir("queue_conc", approval="queue")
+        pol_b = d / "policy_b.air"
+        pol_b.write_text(_read_acc("gateway_refund_policy_b.air"), encoding="utf-8", newline="\n")
+        proof_b = d / "policy_b.proof.json"
+        _prove_to(pol_b.read_text(encoding="utf-8"), proof_b)
+        cfg = load_config(cfg_path)
+        gw = Gateway(cfg, connect_fn=self.connect_fn)
+        self.addCleanup(gw.close)
+        # Switch to B so 40_000 triggers `ask` (queue approval file writes on every thread).
+        self.assertTrue(gw.reload_policy(pol_b, proof_b, actor="op").ok)
+
+        errors = []
+        verdicts = []
+        v_lock = threading.Lock()
+
+        def worker():
+            for _ in range(15):
+                r = gw.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+                with v_lock:
+                    v = (r.get("structuredContent") or {}).get("verdict")
+                    if v is None:
+                        errors.append(r)
+                    else:
+                        verdicts.append(v)
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+        self.assertFalse(errors, errors[:3])
+        self.assertEqual(len(verdicts), 60)
+        self.assertEqual(set(verdicts), {"pending"})
+
+        # 2. Empty reload preserves active Policy B path instead of reverting to cfg Policy A.
+        rr_empty = gw.reload_policy(actor="op")
+        self.assertTrue(rr_empty.ok)
+        self.assertEqual(rr_empty.active_policy_version, "2.0.0")
+
+        # 3. HTTP /admin/reload rejects NUL byte with 400 and NUL device path with 400/409 (no crash).
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            make_handler(gw, [TOKEN.encode()], [ADMIN.encode()], True, []),
+        )
+        port = server.server_address[1]
+        st = threading.Thread(target=server.serve_forever, daemon=True)
+        st.start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+
+        req_nul = urllib.request.Request(
+            f"http://127.0.0.1:{port}/admin/reload",
+            data=json.dumps({"policy": "a\x00b.air"}).encode("utf-8"),
+            method="POST",
+            headers={
+                "Host": f"127.0.0.1:{port}",
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {ADMIN}",
+            },
+        )
+        with self.assertRaises(urllib.error.HTTPError) as ctx_nul:
+            urllib.request.urlopen(req_nul, timeout=5)
+        self.assertEqual(ctx_nul.exception.code, 400)
+
+        # 4. vectocheck gateway prove refuses non-gateway decide signatures before writing proof bundles.
+        d2 = self.tmp / "non_gw"
+        d2.mkdir()
+        (d2 / "bad_iface.air").write_text(
+            'module bad.iface version "1.0.0"\n'
+            "fn decide(x: Int32) -> Result[Int32, String] effects []\n"
+            "  ensures result == Ok(x)\n"
+            "{ return Ok(x) }\n",
+            encoding="utf-8",
+        )
+        bad_cfg = d2 / "vectocheck-gateway.json"
+        bad_cfg.write_text(json.dumps({
+            "policy": "bad_iface.air",
+            "proof_required": True,
+            "proof": "bad_iface.proof.json",
+            "servers": {"pay": {"command": ["python", "unused.py"]}},
+        }), encoding="utf-8")
+        rc_bad, out_bad, _ = _run_cli("gateway", "prove", str(bad_cfg), "--json")
+        self.assertEqual(rc_bad, 1)
+        self.assertEqual(json.loads(out_bad)["reason_code"], "POLICY_INVALID")
+        self.assertFalse((d2 / "bad_iface.proof.json").exists())
 
 
 if __name__ == "__main__":

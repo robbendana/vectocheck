@@ -7,7 +7,7 @@ use std::process;
 
 const DEFAULT_POLICY_BUDGET: usize = 100_000;
 
-fn read_regular_source(path: &str) -> String {
+fn read_regular_source(path: &str, prove_mode: bool) -> String {
     // Guard against symlink escapes, FIFOs (/dev/zero), and oversized DoS files prior to reading
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -21,6 +21,13 @@ fn read_regular_source(path: &str) -> String {
         process::exit(2);
     }
     if meta.len() > MAX_SOURCE_BYTES as u64 {
+        if prove_mode {
+            println!("verdict=Inconclusive");
+            println!("eligibility=unknown");
+            println!("activation_eligible=false");
+            println!("reason_code=BUDGET_EXHAUSTED");
+            process::exit(2);
+        }
         eprintln!("REJECTED [E_SOURCE_TOO_LARGE]: '{}' exceeds {} bytes", path, MAX_SOURCE_BYTES);
         process::exit(1);
     }
@@ -39,7 +46,7 @@ fn main() {
     if args.len() == 4 && args[1] == "--prove" {
         let path = &args[2];
         let entry = &args[3];
-        let src = read_regular_source(path);
+        let src = read_regular_source(path, true);
         let report = verify_policy(&src, entry, DEFAULT_POLICY_BUDGET);
         let verdict = match report.verdict {
             PolicyVerdict::Verified => "Verified",
@@ -74,7 +81,7 @@ fn main() {
         eprintln!("       vectocheck-check --prove <file.air> <entry>");
         process::exit(2);
     }
-    let src = read_regular_source(&args[1]);
+    let src = read_regular_source(&args[1], false);
 
     match verify_air_source(&src) {
         Ok(report) => {

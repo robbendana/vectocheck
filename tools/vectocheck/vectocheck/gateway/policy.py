@@ -19,6 +19,7 @@ raw bytes it received.
 from __future__ import annotations
 
 import json
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -202,10 +203,13 @@ def load_verified_policy(
     """Load a gateway policy once, enforcing exact-source proof checking when `proof_required` is enabled."""
     p = Path(policy_path)
     try:
+        pst = p.stat()
+        if not stat.S_ISREG(pst.st_mode):
+            raise PolicyActivationError("POLICY_UNREADABLE", f"policy path must be a regular file ({p})")
         candidate_source = p.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise PolicyActivationError("POLICY_UNREADABLE", f"policy file not found: {p}") from None
-    except (OSError, UnicodeDecodeError) as e:
+    except (OSError, UnicodeDecodeError, ValueError) as e:
         raise PolicyActivationError("POLICY_UNREADABLE", f"policy file unreadable ({p}): {e}") from None
 
     cand_sha = sha256_text(candidate_source)
@@ -226,10 +230,13 @@ def load_verified_policy(
 
     pp = Path(proof_path)
     try:
+        ppst = pp.stat()
+        if not stat.S_ISREG(ppst.st_mode):
+            raise PolicyActivationError("PROOF_MALFORMED", f"proof path must be a regular file ({pp})")
         bundle_text = pp.read_text(encoding="utf-8")
     except FileNotFoundError:
         raise PolicyActivationError("PROOF_MISSING", f"proof bundle not found: {pp}") from None
-    except (OSError, UnicodeDecodeError) as e:
+    except (OSError, UnicodeDecodeError, ValueError) as e:
         raise PolicyActivationError("PROOF_MALFORMED", f"proof bundle unreadable ({pp}): {e}") from None
 
     try:

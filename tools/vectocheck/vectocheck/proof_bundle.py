@@ -44,7 +44,7 @@ from vectocheck_py.parser import (
     UnionDef,
     With,
 )
-from vectocheck_runtime.lang.interpreter import MAX_STRING_CHARS
+from vectocheck_runtime.lang.interpreter import MAX_MAP_LEN, MAX_STRING_CHARS
 
 PROOF_SCHEMA = "vectocheck-proof/1"
 PROOF_ENGINE_VERSION = "0.7.0"
@@ -271,6 +271,21 @@ def _bnot(a: Any) -> Any:
     return BoolExpr("not", (a,))
 
 
+def _conj_literals(formula: Any) -> tuple[set[Any], set[Any]]:
+    pos: set[Any] = set()
+    neg: set[Any] = set()
+    stack = [formula]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, BoolExpr) and cur.op == "and":
+            stack.extend(cur.args)
+        elif isinstance(cur, BoolExpr) and cur.op == "not" and len(cur.args) == 1:
+            neg.add(cur.args[0])
+        elif isinstance(cur, (AtomRef, BoolExpr)):
+            pos.add(cur)
+    return pos, neg
+
+
 def _band(a: Any, b: Any) -> Any:
     if a is False or b is False:
         return False
@@ -280,6 +295,10 @@ def _band(a: Any, b: Any) -> Any:
         return a
     if a == b:
         return a
+    ap, an = _conj_literals(a)
+    bp, bn = _conj_literals(b)
+    if (ap | bp) & (an | bn):
+        return False
     return BoolExpr("and", (a, b))
 
 
@@ -1042,10 +1061,21 @@ class _Extractor:
             prev: tuple[Any, ...] = ()
             for ei, ens in enumerate(callee.ensures):
                 e_bs = self._eval_expr_branches(ens, post_env, r_assump + prev, r_tag, f"cens{ei}", helper_depth=helper_depth)
-                for esuf, eextra, eclaim in e_bs:
+                if len(e_bs) == 1:
+                    esuf, eextra, eclaim = e_bs[0]
                     cb = self._as_bool_formula(eclaim)
                     self._emit_obligation(f"cens:{r_tag}:{ei}{esuf}", "requires_call", None, r_assump + prev + eextra, cb, r_tag)
-                    prev = (*prev, cb)
+                    prev = (*prev, *eextra, cb)
+                else:
+                    conj_claim: Any = True
+                    for esuf, eextra, eclaim in e_bs:
+                        cb = self._as_bool_formula(eclaim)
+                        self._emit_obligation(f"cens:{r_tag}:{ei}{esuf}", "requires_call", None, r_assump + prev + eextra, cb, r_tag)
+                        impl = cb
+                        for ex in eextra:
+                            impl = _bor(_bnot(ex), impl)
+                        conj_claim = _band(conj_claim, impl)
+                    prev = (*prev, conj_claim)
             extra = r_assump[len(assumptions):]
             collected.append((f"h{len(collected)}", extra, ret_val))
 
@@ -1377,6 +1407,8 @@ def decode_witness_args(checked: Any, fn: Any, raw: Any) -> list[Any] | None:
         if tname == "Map" and len(ty.args) == 2:
             if not isinstance(item, dict) or set(item.keys()) != {"map"} or not isinstance(item["map"], list):
                 return ...
+            if len(item["map"]) > MAX_MAP_LEN:
+                return ...
             pairs = {}
             for pair in item["map"]:
                 if not isinstance(pair, list) or len(pair) != 2:
@@ -1386,7 +1418,10 @@ def decode_witness_args(checked: Any, fn: Any, raw: Any) -> list[Any] | None:
                 if k is ... or v is ...:
                     return ...
                 pairs[k] = v
-            return FrozenMap.make(pairs)
+            try:
+                return FrozenMap.make(pairs)
+            except ValueError:
+                return ...
         if tname == "List" and len(ty.args) == 1:
             if not isinstance(item, dict) or set(item.keys()) != {"list"} or not isinstance(item["list"], list):
                 return ...

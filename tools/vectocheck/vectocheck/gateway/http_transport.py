@@ -7,10 +7,11 @@
   GET    /admin                   small approvals page (needs the admin token)
   GET    /admin/approvals         pending and decided approvals (admin token)
   POST   /admin/approvals/<id>    {"approve": true|false} (admin token)
+  POST   /admin/reload            atomic verified policy reload (admin token)
 
 Security:
   * Bearer tokens. VECTOCHECK_GATEWAY_TOKENS (comma-separated) may call tools;
-    VECTOCHECK_GATEWAY_ADMIN_TOKENS may only approve. Each token is at least 32 characters and
+    VECTOCHECK_GATEWAY_ADMIN_TOKENS may approve calls and trigger verified reloads. Each token is at least 32 characters and
     compared in constant time. Without client tokens the gateway only listens on this computer.
   * Origin is checked on every request that carries one (DNS-rebinding defence); only origins in
     `allowed_origins` pass. On loopback the Host header must be loopback too.
@@ -481,9 +482,12 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             def resolve_local(raw: Any, field: str) -> Path | None | object:
                 if raw is None:
                     return None
-                if not isinstance(raw, str) or not raw.strip() or Path(raw).is_absolute():
+                if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or Path(raw).is_absolute():
                     return ...
-                cand = (base_dir / raw).resolve()
+                try:
+                    cand = (base_dir / raw).resolve()
+                except (OSError, ValueError):
+                    return ...
                 if cand != base_dir and base_dir not in cand.parents:
                     return ...
                 return cand

@@ -126,4 +126,25 @@ fn verify_policy_matches_acceptance_matrix() {
     assert_eq!(r.verdict, PolicyVerdict::Verified);
     assert!(r.activation_eligible);
     assert_eq!(r.reason_code, "VERIFIED_WITNESSED");
+
+    let shadowed = r#"
+module test.shadowed_opt version "1.0.0"
+fn quote(opt: Option[Int32]) -> Result[Int32, String] effects []
+  ensures match opt {
+    None => result == Ok(0),
+    Some(a) => result == Ok(a),
+    Some(b) => result == Ok(b * 2)
+  }
+{
+  match opt {
+    None => { return Ok(0) },
+    Some(a) => { return Ok(a) },
+    Some(b) => { return Ok(b * 2) }
+  }
+}
+"#;
+    let r = verify_policy(shadowed, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert!(r.activation_eligible);
+    assert_eq!(r.reason_code, "VERIFIED_WITNESSED");
 }

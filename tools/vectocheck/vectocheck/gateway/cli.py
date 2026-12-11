@@ -64,7 +64,9 @@ def cmd_check(args) -> int:
 
 
 def cmd_prove(args) -> int:
+    from ..air import check_contract
     from ..policy_verifier import verify_policy_source
+    from .policy import check_interface
 
     if args.budget <= 0:
         msg = f"invalid --budget {args.budget}: must be a positive integer"
@@ -84,6 +86,17 @@ def cmd_prove(args) -> int:
         else:
             print(msg, file=sys.stderr)
         return 2
+
+    checked, prob = check_contract(source)
+    if prob is None:
+        reasons = check_interface(checked)
+        if reasons:
+            msg = f"{cfg.policy_path.name} is not a gateway policy: " + "; ".join(reasons)
+            if args.json:
+                print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": "POLICY_INVALID", "reason": msg}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 1
 
     res = verify_policy_source(source, cfg.proof_entry, budget=args.budget)
     out_path = Path(args.out).resolve() if args.out else cfg.proof_path

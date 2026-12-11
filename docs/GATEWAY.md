@@ -204,7 +204,7 @@ vectocheck gateway serve vectocheck-gateway.json --host 0.0.0.0 --port 8787
 claude mcp add --transport http my-gateway https://your-host/mcp --header "Authorization: Bearer $VECTOCHECK_GATEWAY_TOKENS"
 ```
 
-Client tokens can call tools; admin tokens can only approve (at `/admin`). A token can't be both.
+Client tokens can call tools; admin tokens can approve held calls (at `/admin`) and trigger verified policy reloads (at `/admin/reload`). A token can't be both.
 Tokens are at least 32 characters and compared in constant time; sessions are tied to the token
 that opened them and every request after `initialize` must carry its `Mcp-Session-Id`.
 
