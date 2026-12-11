@@ -1,0 +1,8 @@
+module acceptance.overflow version "1.0.0"
+
+fn quote(amount: Int32) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(amount)
+{
+  return Ok((amount + 1) - 1)
+}

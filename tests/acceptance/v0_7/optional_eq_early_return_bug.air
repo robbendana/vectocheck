@@ -1,0 +1,22 @@
+module acceptance.optional_eq version "1.0.0"
+
+type Order = Record { subtotal: Int32, coupon: Option[Int32] }
+
+fn quote(order: Order) -> Result[Int32, String]
+  effects []
+  requires order.subtotal >= 100 and order.subtotal <= 100000
+  ensures match order.coupon {
+    None => result == Ok(order.subtotal),
+    Some(c) => (c != 500 or result == Ok(order.subtotal)) and (c == 500 or result == Ok(order.subtotal + 10))
+  }
+{
+  match order.coupon {
+    None => { return Ok(order.subtotal) },
+    Some(c) => {
+      if c <= 500 {
+        return Ok(order.subtotal)
+      }
+      return Ok(order.subtotal + 10)
+    }
+  }
+}

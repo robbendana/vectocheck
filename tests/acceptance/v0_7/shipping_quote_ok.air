@@ -1,0 +1,14 @@
+module acceptance.shipping version "1.0.0"
+
+type Tier = Union { Standard, Express }
+
+fn quote(tier: Tier) -> Result[Int32, String]
+  effects []
+  ensures tier != Standard or result == Ok(800)
+  ensures tier != Express or result == Ok(1500)
+{
+  match tier {
+    Standard => { return Ok(800) },
+    Express => { return Ok(1500) }
+  }
+}

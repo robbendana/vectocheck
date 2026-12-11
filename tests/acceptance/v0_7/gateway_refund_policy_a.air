@@ -1,0 +1,52 @@
+module acceptance.gateway.refund version "1.0.0"
+
+type GatewayCall = Record {
+  server: String,
+  tool: String,
+  args: Map[String, String],
+  calls_so_far: Int32
+}
+
+type Verdict = Union {
+  Allow,
+  Block(String),
+  Ask(String)
+}
+
+fn decide(call: GatewayCall) -> Result[Verdict, String]
+  effects []
+  ensures call.server == "pay" or result != Ok(Allow)
+  ensures call.tool == "refund_payment" or call.tool == "get_balance" or result != Ok(Allow)
+  ensures call.tool != "refund_payment" or match parse_int(get_or(call.args, "amount_cents", "")) {
+    Ok(n) => n < 50000 or result != Ok(Allow),
+    Err(_) => result != Ok(Allow)
+  }
+  ensures call.tool != "refund_payment" or call.server != "pay" or call.calls_so_far < 0 or call.calls_so_far >= 10 or match parse_int(get_or(call.args, "amount_cents", "")) {
+    Ok(n) => n < 1 or n >= 50000 or result == Ok(Allow),
+    Err(_) => result != Ok(Allow)
+  }
+{
+  if call.server != "pay" {
+    return Ok(Block("unknown server"))
+  }
+  if call.tool == "get_balance" {
+    return Ok(Allow)
+  }
+  if call.tool != "refund_payment" {
+    return Ok(Block("tool not allowed"))
+  }
+  if call.calls_so_far < 0 or call.calls_so_far >= 10 {
+    return Ok(Block("too many refund calls in session"))
+  }
+  let amount = match parse_int(get_or(call.args, "amount_cents", "")) {
+    Ok(n) => n,
+    Err(_) => 0
+  }
+  if amount < 1 or amount > 100000000 {
+    return Ok(Block("amount_cents must be between 1 and 100000000"))
+  }
+  if amount >= 50000 {
+    return Ok(Ask("refund at or above 50000 cents needs human approval"))
+  }
+  return Ok(Allow)
+}

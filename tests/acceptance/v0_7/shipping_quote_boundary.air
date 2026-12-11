@@ -1,0 +1,20 @@
+module acceptance.shipping.boundary version "1.0.0"
+
+type Tier = Union { Standard, Express }
+type Order = Record { tier: Tier, order_cents: Int32 }
+
+fn quote(order: Order) -> Result[Int32, String]
+  effects []
+  requires order.order_cents >= 0 and order.order_cents <= 1000000
+  ensures order.order_cents < 10000 or result == Ok(0)
+  ensures order.order_cents >= 10000 or order.tier != Standard or result == Ok(800)
+  ensures order.order_cents >= 10000 or order.tier != Express or result == Ok(1500)
+{
+  if order.order_cents >= 10000 {
+    return Ok(0)
+  }
+  match order.tier {
+    Standard => { return Ok(800) },
+    Express => { return Ok(1500) }
+  }
+}

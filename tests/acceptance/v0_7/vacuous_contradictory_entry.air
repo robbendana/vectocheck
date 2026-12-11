@@ -1,0 +1,10 @@
+module acceptance.vacuous version "1.0.0"
+
+fn quote(amount: Int32) -> Result[Int32, String]
+  effects []
+  requires amount > 100
+  requires amount < 50
+  ensures result == Ok(0)
+{
+  return Ok(amount)
+}
