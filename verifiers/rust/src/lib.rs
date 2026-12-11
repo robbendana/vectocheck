@@ -2838,8 +2838,8 @@ pub mod runtime;
 mod sha256;
 
 mod solver;
-#[cfg(test)]
 mod solver_air;
 mod solver_evidence;
 
+pub use solver_air::{verify_policy, PolicyEligibility, PolicyReport, PolicyVerdict};
 pub use solver_evidence::{CheckedInt32Return, Int32ReturnProof};

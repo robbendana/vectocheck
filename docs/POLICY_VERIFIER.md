@@ -1,0 +1,144 @@
+# VectoCheck AIR Policy Verifier (`v0.7.0`)
+
+In plain English: VectoCheck checks policy rules **before they ever run on a live tool call**, using zero third-party solver packages. When a rule is within scope and passes, it produces a self-contained receipt (`vectocheck-proof/1`) that the gateway re-checks independently before turning the rule on. When a rule has a bug, it finds a real input example, replays it through the actual AIR interpreter to confirm the bug happens, and refuses activation. When a rule goes beyond what the bounded checker can prove cleanly (or runs out of budget), it says `Inconclusive` and refuses to gamble.
+
+## Two Tracks
+
+| Track | Role | Entry Points | Dependency Footprint |
+| :--- | :--- | :--- | :--- |
+| **Track 1 — Offline Verifier** | Prove rules, find and replay concrete counterexamples, emit `vectocheck-proof/1` bundles | `vectocheck prove`, `vectocheck-check --prove`, Python `vectocheck.policy_verifier`, Rust `vectocheck_validator::verify_policy` & `Int32ReturnProof` | Python & Rust standard libraries only (`ci/check_zero_deps.py`) |
+| **Track 2 — Live Gateway Activation** | Independently verify `vectocheck-proof/1` before starting or reloading, swap atomically, keep old policy on failure | `vectocheck gateway prove`, `vectocheck gateway check`, `proof_required: true`, `Gateway.reload_policy`, `POST /admin/reload` | No prover/solver work ever runs during `call_tool` |
+
+## Independent `vectocheck-proof/1` Verification & Activation Contract
+
+The gateway never trusts a `Verified` claim at face value (`verify_proof_bundle` does not import `policy_verifier` or `solver`). To be accepted into runtime (`CheckedProofSnapshot`), every check below must pass:
+
+1. **Schema, Version, & Scope:** `schema == "vectocheck-proof/1"`, `engine_version == "0.7.0"` (matched against `proof_engine_version` in gateway config), and `scope == "bounded-air-v0.7"`.
+2. **Exact-Source & Entry Binding:** Bundle `source` bytes match the candidate `.air` bytes byte-for-byte, `source_sha256` matches SHA-256 of those exact bytes (no TOCTOU reload swap), and `entry` matches the target function (default `"decide"` for gateway). Runtime `Policy` is built directly from `CheckedProofSnapshot.source`, not by re-reading disk later.
+3. **Zero-Trust Obligation Replay:** `proof_bundle.extract_obligations` re-parses the exact source bytes independently, derives every `ensures`, `range`, and call obligation from the AST, and checks that the bundle's `certificate` closes every single obligation key using negative-cycle difference-constraint checking and string/choice finite case splits.
+4. **Non-Vacuous Activation Witness:** Under `require_non_vacuous=True` (enforced whenever gateway `"proof_required": true`), `proved_empty` (`VERIFIED_VACUOUS`) rules are refused (`VACUOUS_POLICY`). An admitted input witness (`admitted_witness`) must replay cleanly through the real AIR interpreter (`_Replay`) to a normal `Ok(...)` value with zero postcondition violations.
+
+In Rust, `Int32ReturnProof::try_prove_non_vacuous(source, entry)` enforces the same non-vacuous requirement before returning a `CheckedInt32Return` snapshot, and `verify_policy(source, entry, budget)` sets `activation_eligible: true` only when a replayed normal `Ok(...)` witness succeeds.
+
+## Supported Scope & Explicit Non-Claims
+
+The offline checker covers `bounded-air-v0.7` pure AIR functions (`effects []` with at least one `ensures` clause):
+
+| Feature | Offline Support & Parity |
+| :--- | :--- |
+| Scalars & `Result` | `Int32` (`+`/`-` with constants; strict checked intermediate & return range bounds), `Bool`, `String` (`==`, `!=`), `Result[OkTy, String]` |
+| Bounded Algebraic Types | Nullary `Union` (`<= 8` variants) and payload `Union` equality/matching; `Option[Int32 \| Bool \| Enum]`; one-level `Record` (`<= 8` fields, `<= 32` modeled slots) |
+| Gateway Call Probes (Python) | `Map[String, String]` via `get_or(map, "key", default)` and `parse_int(get_or(map, "key", ""))` |
+| Pure Helper Inlining (Python) | DAG calls up to depth `MAX_HELPER_DEPTH` (`4`), including `?` propagation (`let x = helper(...)?`) and helper `requires` obligations |
+| Control Flow & Formulas | `if`/`else`, `match` statements and expressions (including `match` inside `ensures`), `let`, early `return`, `and`/`or`/`not` |
+
+**Explicit resource caps (`proof_bundle.py`):** `MAX_SOURCE_BYTES = 65_536`, `MAX_PROOF_BYTES = 524_288`, `MAX_ENTRY_BYTES = 256`, `MAX_PARAMS = 16`, `MAX_SLOTS = 32`, `MAX_RECORD_FIELDS = 8`, `MAX_ENUM_VARIANTS = 8`, `MAX_NESTING_DEPTH = 48`, `MAX_ROUTE_DECISIONS = 48`, `MAX_CONDITION_ROUTES = 64`, `MAX_TOTAL_PATHS = 256`, `MAX_OBLIGATIONS = 512`, `DEFAULT_BUDGET = 100_000` (`MAX_BUDGET = 1_000_000`).
+
+**Explicit non-claims:**
+* Bounded arithmetic only: nonlinear arithmetic (`*`, `/`, `%`, non-constant `x + y`) returns `Inconclusive` (`UNSUPPORTED_CONSTRUCT`), except when dead on a proved-unreachable branch or bypassed by a sibling branch with a confirmed counterexample.
+* Bounded **local** state only: a rule like `bounded_approval_state.air` proves properties of the explicit arguments/state passed to a single call (`step in 0..10`), not multi-session or external database history.
+* Single-call string probes only: dynamic string concatenation, unbounded loops, recursion (forbidden in AIR), and third-party SMT solvers (Z3/CVC5) are out of scope.
+
+## Verdicts & Reason Codes
+
+Offline CLI exit codes: `0` = `Verified` (`activation_eligible` may still be `false` on `VERIFIED_VACUOUS` unless `--require-non-vacuous` is passed), `1` = `Refuted`, `2` = `Inconclusive` (or `--require-non-vacuous` rejection).
+
+| Verdict | Code | Meaning |
+| :--- | :--- | :--- |
+| `Verified` | `VERIFIED_WITNESSED` | All obligations proved and an admitted input replayed to `Ok(...)` (`activation_eligible: true`) |
+| `Verified` | `VERIFIED_VACUOUS` | `requires` preconditions are contradictory (`proved_empty`); offline analysis passes, live gateway activation blocked (`activation_eligible: false`) |
+| `Refuted` | `REFUTED_POSTCONDITION` | Concrete counterexample broke an `ensures` clause when replayed in the real AIR interpreter |
+| `Inconclusive` | `ARITHMETIC_RANGE_UNPROVED` | Intermediate or return `Int32` arithmetic (`+`/`-`) was not proved within `[-2147483648, 2147483647]` |
+| `Inconclusive` | `BUDGET_EXHAUSTED` | Route, slot, path, proof byte, or work budget limit was reached before closure |
+| `Inconclusive` | `UNSUPPORTED_CONSTRUCT` | Construct (e.g., `*`, multi-argument enum return, dynamic string equality) is outside `bounded-air-v0.7` |
+| `Inconclusive` | `BAD_AIR` | Source failed AIR syntax/static verification (`vectocheck-check`) |
+| `Inconclusive` | `ENTRY_NOT_FOUND` | Requested function name is not declared in the `.air` module |
+| `Inconclusive` | `NOT_PURE_OR_NO_ENSURES` | Target has effects (`effects [...]`) or no `ensures` clauses |
+| `Inconclusive` | `NO_NORMAL_RESULT` | All obligations passed on empty/error branches without finding a replayed `Ok(...)` witness |
+| `Inconclusive` | `EXECUTION_FAULT_OBSERVED` / `UNRESOLVED_OBLIGATION` | Replay hit a runtime fault (other than overflow range check) or unclosed obligation |
+
+**Proof checker & gateway reload rejection codes:** `PROOF_ACCEPTED`, `SCHEMA_MISMATCH`, `VERSION_MISMATCH`, `SCOPE_MISMATCH`, `SOURCE_MISMATCH`, `SOURCE_HASH_MISMATCH`, `ENTRY_MISMATCH`, `MALFORMED_PROOF`, `PROOF_CHECK_FAILED`, `INVALID_ELIGIBILITY`, `INVALID_WITNESS`, `WITNESS_REPLAY_FAILED`, `VACUOUS_POLICY`, `BAD_CANDIDATE`, `POLICY_ACTIVATED`, `POLICY_MISSING` / `POLICY_UNREADABLE`, `POLICY_HASH_MISMATCH`, `PROOF_MISSING`, `PROOF_MALFORMED`, `POLICY_INVALID`, `AUDIT_WRITE_FAILED`.
+
+## End-to-End Walkthrough (Change -> Replay -> Fix -> Reload -> Rollback)
+
+1. **Test an edit before loading it (`vectocheck prove`):** Suppose you change the express shipping rule in [shipping_quote_express_bug.air](../tests/acceptance/v0_7/shipping_quote_express_bug.air) so `Express` returns `Ok(1400)` while the promise still says `ensures tier != Express or result == Ok(1500)`. Running:
+   ```bash
+   python -m vectocheck prove tests/acceptance/v0_7/shipping_quote_express_bug.air --entry quote
+   ```
+   exits `1` (`Refuted`, `REFUTED_POSTCONDITION`), names clause `2`, and replays `[{"variant": "Express"}]` in the real interpreter to show `Err('EnsuresViolated: quote clause 2')`.
+2. **Fix and generate a proof bundle (`shipping_quote_ok.air` / `gateway_refund_policy_b.air`):** Once `Express` returns `Ok(1500)` (or gateway threshold changes cleanly to `30,000` cents with matching `ensures` in [gateway_refund_policy_b.air](../tests/acceptance/v0_7/gateway_refund_policy_b.air)), run:
+   ```bash
+   python -m vectocheck prove tests/acceptance/v0_7/gateway_refund_policy_b.air --entry decide --out policy_b.proof.json --require-non-vacuous
+   ```
+   or, with a gateway config file:
+   ```bash
+   python -m vectocheck gateway prove vectocheck-gateway.json --out policy_a.proof.json
+   ```
+3. **Note on `vectocheck export-tests`:** `vectocheck export-tests` emits conventional host-language regression tests from recorded examples so external Python/Node/Go apps stay aligned with a contract. It does **not** prove universal `ensures` compliance across all inputs and is distinct from `vectocheck prove` / `vectocheck-proof/1`, which check the AIR contract itself.
+4. **Atomic reload & failed-reload rollback:** When a running gateway swaps from Policy A (`50,000` ask threshold) to Policy B (`30,000` ask threshold) via `Gateway.reload_policy(...)` or `POST /admin/reload`:
+   * If Candidate B is paired with Policy A's stale proof bundle, `load_verified_policy` rejects it (`SOURCE_MISMATCH`), logs `PolicyReloadRejected` fail-closed, leaves Policy A active (`40,000` cents stays `allow`), and preserves pending approvals.
+   * Once Candidate B is paired with `policy_b.proof.json`, `PolicyReloaded` is written ahead to the hash-chained audit log and `self.policy` swaps atomically (`40,000` cents immediately becomes `ask`).
+   * Rolling back is reloading Policy A with `policy_a.proof.json` under the same verified gate. If the audit log cannot be persisted during a reload, the swap aborts (`AUDIT_WRITE_FAILED`) and the existing active policy stays intact.
+
+## Migrating an Existing Gateway (`proof_required: false` -> `true`)
+
+Existing gateway configs remain backward-compatible because `proof_required` defaults to `false`:
+
+1. Keep your working `vectocheck-gateway.json` and check that your policy is pure (`effects []`), has `ensures` clauses within `bounded-air-v0.7`, and has at least one admitted `Ok(...)` input.
+2. Generate the proof bundle: `vectocheck gateway prove vectocheck-gateway.json --out policy.proof.json`.
+3. Update `vectocheck-gateway.json`:
+   ```json
+   "proof_required": true,
+   "proof": "policy.proof.json",
+   "proof_engine_version": "0.7.0",
+   "proof_entry": "decide"
+   ```
+4. Pre-flight check: `vectocheck gateway check vectocheck-gateway.json`.
+
+## Measured Local Performance (`tests/acceptance/v0_7/measure_perf.py`)
+
+Measured on `Windows-11-10.0.26300-SP0`, `AMD64`, `12` CPUs, Python `3.12.10` (`python tests/acceptance/v0_7/measure_perf.py`):
+
+| Operation / Fixture | Runs | Median (ms) | P95 (ms) | Outcome |
+| :--- | ---: | ---: | ---: | :--- |
+| `verify_policy_source` — `shipping_quote_ok.air:quote` | 15 | 1.84 | 3.49 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `shipping_quote_boundary.air:quote` | 15 | 4.16 | 5.76 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `optional_eq_early_return.air:quote` | 15 | 4.04 | 5.01 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `bounded_approval_state.air:step_guard` | 15 | 4.39 | 5.49 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `gateway_refund_policy_a.air:decide` | 10 | 14.07 | 15.94 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `gateway_refund_policy_b.air:decide` | 10 | 16.76 | 21.73 | `Verified` (`VERIFIED_WITNESSED`) |
+| `verify_policy_source` — `budget_exhausted.air:quote` | 10 | 0.71 | 1.02 | `Inconclusive` (`BUDGET_EXHAUSTED`, fails closed) |
+| `verify_proof_bundle` (`require_non_vacuous=True`) — `bounded_approval_state.air` | 15 | 1.65 | 2.04 | `PROOF_ACCEPTED` |
+| `verify_proof_bundle` (`require_non_vacuous=True`) — `gateway_refund_policy_a.air` | 15 | 4.55 | 5.54 | `PROOF_ACCEPTED` |
+| `Gateway` cold start (`proof_required=True`, stub MCP client) | 5 | 14.61 | 17.87 | Active `Policy` built from `CheckedProofSnapshot` |
+| `Gateway.reload_policy` (`proof_required=True`, A <-> B swap) | 10 | 11.91 | 21.63 | `POLICY_ACTIVATED` + audit append |
+| `Gateway.call_tool` x 1,000 (offline verifier/checker monkey-patched to raise) | 1000 | 5.81 | 6.69 | `5,746.84 ms` total (**174.0 calls/sec**), `0` solver invocations |
+
+## Benchmark Baseline (`benchmark/`) Comparison
+
+| Metric | Recorded Scope | Observed Result | Source |
+| :--- | :--- | :--- | :--- |
+| Full benchmark suite (`benchmark/README.md`) | 11 tasks, 547 total checks (no third-party solvers) | `546 / 547` passing baseline; `1` open `v0.7.0` target (`gateway-mail-and-payments::refuses/frontier_policy_ensures_broken.air`) | [benchmark/README.md](../benchmark/README.md) |
+| Local `vectocheck bench check --engines none` | Core Python suite checks without external engine binaries | `519 of 520` checks pass (`27` engine checks skipped by `--engines none`); matches `BASELINE.json` with zero regressions | `python -m vectocheck bench check --engines none` |
+| Python <-> Rust verifier parity (`ci/check_solver_parity.py`) | Slice-1 50 arithmetic/enum/record cases + 65 interpreter boundaries + v0.7 60-case Track 1 parity | `50 / 50` Slice-1 agree + `65 / 65` boundaries match + `60 / 60` (`50` parity + `10` acceptance) Python/Rust/Replay agree | `python ci/check_solver_parity.py` |
+| Direct Z3 / external SMT comparison | Not claimed | Deliberately zero external solvers (`ci/check_zero_deps.py`) | [ci/check_zero_deps.py](../ci/check_zero_deps.py) |
+
+Note: On `frontier_policy_ensures_broken.air` (used by the open frontier check above), offline `vectocheck prove` now refutes clause `1` (`bulk_delete_inbox`); `proof_required` remains opt-in (`false` by default) in gateway configs so `benchmark/BASELINE.json` stays untouched unless intentionally bumped via `vectocheck bench record`.
+
+## Acceptance Matrix & Evidence (`tests/acceptance/v0_7/ACCEPTANCE_MANIFEST.json`)
+
+| Case ID | Fixture / Entry | Expected Verdict / Gate Behavior | Verified By |
+| :--- | :--- | :--- | :--- |
+| `shipping_standard_express_ok` | `shipping_quote_ok.air` (`quote`) | `Verified` (`VERIFIED_WITNESSED`, `activation_eligible=true`), `vectocheck-proof/1` accepted | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs`, `vectocheck prove`, `vectocheck-check --prove` |
+| `shipping_express_1400_bug` | `shipping_quote_express_bug.air` (`quote`) | `Refuted` (`REFUTED_POSTCONDITION`, clause `2`, witness `[{"variant":"Express"}]` replayed) | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs`, `vectocheck prove`, `vectocheck-check --prove` |
+| `shipping_boundary_quote` | `shipping_quote_boundary.air` (`quote`) | `Verified` (`VERIFIED_WITNESSED`, `activation_eligible=true`) | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `gateway_refund_policy_a` | `gateway_refund_policy_a.air` (`decide`) | `Verified` (`VERIFIED_WITNESSED`); gateway allows `< 50000`, holds `>= 50000` for human approval | `test_policy_verifier.py`, `test_gateway_proof_activation.py` |
+| `gateway_refund_policy_b_stale_proof` | `gateway_refund_policy_b.air` + `a.proof.json` (`decide`) | Stale bundle rejected (`SOURCE_MISMATCH`); reload refused (`PolicyReloadRejected`), A stays active, cold start activates nothing | `test_gateway_proof_activation.py` |
+| `gateway_refund_policy_b_fresh_proof` | `gateway_refund_policy_b.air` (`decide`) | Fresh proof activates atomically (`PolicyReloaded`); `40000` becomes `ask`; rollback + concurrency + `/admin/reload` verified | `test_gateway_proof_activation.py` |
+| `intermediate_overflow_not_verified` | `intermediate_overflow.air` (`quote`) | `Inconclusive` (`ARITHMETIC_RANGE_UNPROVED`, `activation_eligible=false`) | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `optional_eq_early_return_ok` | `optional_eq_early_return.air` (`quote`) | `Verified` (`VERIFIED_WITNESSED`, `activation_eligible=true`) on `Option[Int32]` + `match` | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `optional_eq_early_return_bug` | `optional_eq_early_return_bug.air` (`quote`) | `Refuted` (`REFUTED_POSTCONDITION`, clause `1`) on `Some(c)` for `c < 500` | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `vacuous_contradictory_entry` | `vacuous_contradictory_entry.air` (`quote`) | `Verified` (`VERIFIED_VACUOUS`, `eligibility=proved_empty`, `activation_eligible=false`); rejected by `--require-non-vacuous` / gateway / `try_prove_non_vacuous` | `test_policy_verifier.py`, `test_gateway_proof_activation.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `unsupported_multiplication` | `unsupported_feature.air` (`quote`) | `Inconclusive` (`UNSUPPORTED_CONSTRUCT`, `activation_eligible=false`) | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `budget_exhausted_routes` | `budget_exhausted.air` (`quote`) | `Inconclusive` (`BUDGET_EXHAUSTED`, `activation_eligible=false`) | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |
+| `bounded_approval_local_state` | `bounded_approval_state.air` (`step_guard`) | `Verified` (`VERIFIED_WITNESSED`, `activation_eligible=true`), bounded local state model | `test_policy_verifier.py`, `ci/check_solver_parity.py`, `offline_int32_proof.rs` |

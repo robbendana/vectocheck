@@ -95,6 +95,10 @@ Put promised behaviour in a `policy_examples.json` next to it and `vectocheck ga
   "name": "demo",
   "policy": "policy.air",
   "policy_sha256": "optional: refuse to start if policy.air changed",
+  "proof_required": false,
+  "proof": "optional: policy.proof.json (required when proof_required is true)",
+  "proof_engine_version": "0.7.0",
+  "proof_entry": "decide",
   "examples": "policy_examples.json",
   "approval": "auto",
   "approval_ttl_seconds": 900,
@@ -207,6 +211,20 @@ that opened them and every request after `initialize` must carry its `Mcp-Sessio
 Set `VECTOCHECK_AUDIT_KEY` (hex, 32+ characters) to make the audit chain HMAC-keyed, so someone who can
 edit the log but doesn't have the key can't rewrite it.
 
+## Proof-required startup & atomic reload (v0.7.0)
+
+By default (`"proof_required": false`), gateway startup checks the `.air` syntax/types, `decide` signature, and `examples` without requiring a checked proof bundle. Setting `"proof_required": true` requires an accompanying `vectocheck-proof/1` bundle:
+
+```bash
+# 1. Prove the gateway policy offline and save its proof bundle
+vectocheck gateway prove vectocheck-gateway.json --out policy.proof.json
+
+# 2. Verify config, examples, and proof bundle together before running
+vectocheck gateway check vectocheck-gateway.json
+```
+
+When `proof_required` is `true`, the gateway verifies the bundle against the candidate `.air` bytes, `proof_entry` (`"decide"`), and `proof_engine_version` (`"0.7.0"`), requires an affirmative replayed normal (`Ok`) input witness (`VACUOUS_POLICY` is refused), and constructs the runtime `Policy` directly from the checked snapshot's immutable source bytes. During live operation, an operator can swap policies without restarting via `POST /admin/reload` (admin bearer token required; `"policy"` and `"proof"` paths must remain inside the config directory); any missing, tampered, vacuous, or wrong-version candidate fails closed with a `PolicyReloadRejected` audit event while preserving the previously active policy and pending approvals. See [POLICY_VERIFIER.md](POLICY_VERIFIER.md) for the complete specification, reason codes, and migration walkthrough.
+
 ## Deploying to Vercel (`vectocheck.vercel.app/mcp`)
 
 `https://vectocheck.vercel.app` currently serves the stateless Track 1 tools at `/`. The same `vercel.json` configuration also mounts the Track 2 gateway demo at `/mcp` (`api/mcp.py`, backed by `deploy/vercel/vectocheck-gateway.json`) and its mock downstream servers at `/api/mock` (`api/mock.py`). By design, `/mcp` fails closed with `503 gateway not configured` unless `VECTOCHECK_GATEWAY_TOKENS` and the environment variables below are configured. Releases deploy from the `release` branch (`docs/RELEASING.md`).
@@ -275,12 +293,16 @@ Not defended (by design or not yet):
 
 | Path | What it is |
 | :--- | :--- |
-| `tools/vectocheck/vectocheck/gateway/policy.py` | policy interface check, argument flattening, `decide`, examples |
-| `tools/vectocheck/vectocheck/gateway/core.py` | the gateway: tool catalog, pins, decisions, approvals, audit |
+| `tools/vectocheck/vectocheck/gateway/policy.py` | policy interface check, proof-required bundle validation, `decide`, examples |
+| `tools/vectocheck/vectocheck/policy_verifier.py` | offline policy prover (`Verified` / `Refuted` / `Inconclusive`) and `vectocheck-proof/1` emitter |
+| `tools/vectocheck/vectocheck/proof_bundle.py` | independent zero-trust AST obligation extractor and `vectocheck-proof/1` proof checker |
+| `tools/vectocheck/vectocheck/gateway/core.py` | the gateway: tool catalog, pins, decisions, atomic `reload_policy`, approvals, audit |
 | `tools/vectocheck/vectocheck/gateway/downstream.py` | MCP clients for stdio and Streamable HTTP servers |
-| `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports for clients |
+| `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports, `/healthz` proof metadata, and `/admin/reload` |
 | `tools/vectocheck/vectocheck/gateway/vercel.py`, `api/`, `vercel.json`, `deploy/vercel/` | serverless entry points and hosted config |
+| `docs/POLICY_VERIFIER.md` | bounded AIR policy verifier guide, limits, walkthrough, and acceptance evidence |
 | `tools/vectocheck/examples/gateway_demo/` | mock servers, `policy.air`, `policy_examples.json`, config |
-| `tools/vectocheck/tests/test_gateway.py` | 34 tests, including the attack cases above |
+| `tools/vectocheck/tests/test_gateway.py` | 38 core gateway tests, including attack cases |
+| `tools/vectocheck/tests/test_gateway_proof_activation.py` | local startup, reload, rollback, concurrency, and HTTP `/admin/reload` tests |
 
 Today the gateway evaluates policies using the Python VectoCheck runtime (`tools/vectocheck/vectocheck/gateway/policy.py`). The zero-dependency Rust and WebAssembly engine in `runtimes/engine/` is already built and verified for parity, so it can drop in without changing any policy files.

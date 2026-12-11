@@ -541,6 +541,20 @@ impl Int32ReturnProof {
         AirProofArtifact::produce(source, entry, &mut budget).map(Self)
     }
 
+    /// Construct evidence and additionally prove + replay a non-vacuous Ok input.
+    ///
+    /// Rejects policies whose `requires` clauses are contradictory (`VERIFIED_VACUOUS`)
+    /// or where no admitted input replays cleanly to `Ok(...)`.
+    pub fn try_prove_non_vacuous(source: &str, entry: &str) -> Option<Self> {
+        let proof = Self::try_prove(source, entry)?;
+        let report = crate::solver_air::verify_policy(source, entry, OFFLINE_PROOF_BUDGET);
+        if report.verdict == crate::solver_air::PolicyVerdict::Verified && report.activation_eligible {
+            Some(proof)
+        } else {
+            None
+        }
+    }
+
     /// Independently check the evidence against the exact candidate.
     ///
     /// A successful result borrows the proof's immutable source and entry,

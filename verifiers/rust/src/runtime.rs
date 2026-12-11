@@ -229,7 +229,6 @@ impl Engine {
         }
         Ok(Instance {
             engine: Rc::clone(self), host, max_fuel: fuel, fuel, depth: 0,
-            #[cfg(test)]
             root_false_postcondition: None,
         })
     }
@@ -272,7 +271,6 @@ pub struct Instance<H: Host> {
     max_fuel: i64,
     fuel: i64,
     depth: usize,
-    #[cfg(test)]
     root_false_postcondition: Option<usize>,
 }
 
@@ -285,8 +283,7 @@ impl<H: Host> Instance<H> {
     pub fn call(&mut self, fn_name: &str, args: Vec<Value>) -> Value {
         self.fuel = self.max_fuel;
         self.depth = 0;
-        #[cfg(test)]
-        { self.root_false_postcondition = None; }
+        self.root_false_postcondition = None;
         let engine = Rc::clone(&self.engine);
         let f = match engine.fn_index.get(fn_name) {
             Some(&i) => &engine.air.module.functions[i],
@@ -301,7 +298,6 @@ impl<H: Host> Instance<H> {
         }
     }
 
-    #[cfg(test)]
     pub(crate) fn root_false_postcondition(&self) -> Option<usize> {
         self.root_false_postcondition
     }
@@ -366,7 +362,6 @@ impl<H: Host> Instance<H> {
         for (idx, e) in f.ensures.iter().enumerate() {
             let v = self.eval(en, e, &post, None)?;
             if !as_bool(&v, "ensures")? {
-                #[cfg(test)]
                 if self.depth == 1 {
                     self.root_false_postcondition = Some(idx + 1);
                 }

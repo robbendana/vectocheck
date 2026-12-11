@@ -1,6 +1,8 @@
 use std::rc::Rc;
 use vectocheck_validator::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
-use vectocheck_validator::Int32ReturnProof;
+use vectocheck_validator::{
+    verify_policy, Int32ReturnProof, PolicyEligibility, PolicyVerdict,
+};
 
 const QUOTE: &str = r#"
 module demo.quote version "0.1.0"
@@ -49,4 +51,79 @@ fn an_implication_proof_does_not_claim_any_valid_inputs_exist() {
         let actual = runner.call(snapshot.entry(), vec![Value::Int(amount)]);
         assert!(matches!(actual.as_variant(), Some(("Err", _))));
     }
+}
+
+#[test]
+fn try_prove_non_vacuous_rejects_contradictory_entry() {
+    let vacuous = include_str!("../../../tests/acceptance/v0_7/vacuous_contradictory_entry.air");
+    assert!(Int32ReturnProof::try_prove(vacuous, "quote").is_some());
+    assert!(Int32ReturnProof::try_prove_non_vacuous(vacuous, "quote").is_none());
+
+    let valid_proof = Int32ReturnProof::try_prove_non_vacuous(QUOTE, "quote").unwrap();
+    let snap = valid_proof.check(QUOTE, "quote").unwrap();
+    assert_eq!(snap.source(), QUOTE);
+}
+
+#[test]
+fn verify_policy_matches_acceptance_matrix() {
+    let shipping_ok = include_str!("../../../tests/acceptance/v0_7/shipping_quote_ok.air");
+    let r = verify_policy(shipping_ok, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert_eq!(r.eligibility, PolicyEligibility::Witnessed);
+    assert!(r.activation_eligible);
+    assert_eq!(r.reason_code, "VERIFIED_WITNESSED");
+
+    let shipping_bug = include_str!("../../../tests/acceptance/v0_7/shipping_quote_express_bug.air");
+    let r = verify_policy(shipping_bug, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Refuted);
+    assert_eq!(r.failed_clause, Some(2));
+    assert!(!r.activation_eligible);
+    assert_eq!(r.reason_code, "REFUTED_POSTCONDITION");
+    assert_eq!(r.witness_json.as_deref(), Some(r#"[{"variant":"Express"}]"#));
+
+    let boundary = include_str!("../../../tests/acceptance/v0_7/shipping_quote_boundary.air");
+    let r = verify_policy(boundary, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert!(r.activation_eligible);
+
+    let opt_ok = include_str!("../../../tests/acceptance/v0_7/optional_eq_early_return.air");
+    let r = verify_policy(opt_ok, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert!(r.activation_eligible);
+
+    let opt_bug = include_str!("../../../tests/acceptance/v0_7/optional_eq_early_return_bug.air");
+    let r = verify_policy(opt_bug, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Refuted);
+    assert_eq!(r.failed_clause, Some(1));
+    assert!(!r.activation_eligible);
+    assert!(r.witness_json.is_some());
+
+    let overflow = include_str!("../../../tests/acceptance/v0_7/intermediate_overflow.air");
+    let r = verify_policy(overflow, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Inconclusive);
+    assert_eq!(r.reason_code, "ARITHMETIC_RANGE_UNPROVED");
+    assert!(!r.activation_eligible);
+
+    let vacuous = include_str!("../../../tests/acceptance/v0_7/vacuous_contradictory_entry.air");
+    let r = verify_policy(vacuous, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert_eq!(r.eligibility, PolicyEligibility::ProvedEmpty);
+    assert_eq!(r.reason_code, "VERIFIED_VACUOUS");
+    assert!(!r.activation_eligible);
+
+    let unsup = include_str!("../../../tests/acceptance/v0_7/unsupported_feature.air");
+    let r = verify_policy(unsup, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Inconclusive);
+    assert_eq!(r.reason_code, "UNSUPPORTED_CONSTRUCT");
+
+    let budget = include_str!("../../../tests/acceptance/v0_7/budget_exhausted.air");
+    let r = verify_policy(budget, "quote", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Inconclusive);
+    assert_eq!(r.reason_code, "BUDGET_EXHAUSTED");
+
+    let approval = include_str!("../../../tests/acceptance/v0_7/bounded_approval_state.air");
+    let r = verify_policy(approval, "step_guard", 100_000);
+    assert_eq!(r.verdict, PolicyVerdict::Verified);
+    assert!(r.activation_eligible);
+    assert_eq!(r.reason_code, "VERIFIED_WITNESSED");
 }

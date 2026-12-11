@@ -571,13 +571,32 @@ def verify_policy_source(source: str, entry: str, *, budget: int = DEFAULT_BUDGE
         # 2. Prove every extracted obligation or replay a genuine counterexample.
         cert: dict[str, Any] = {}
         first_unresolved: tuple[str, str, dict[str, Any] | None] | None = None
+        entry_faulted = False
 
         for ob in model.obligations:
             status, val = solver.prove_tree(ob.assumptions, ob.claim, {})
             if status == "PROVED":
                 cert[ob.key] = val
                 continue
+            if ob.route_tag.startswith("entry"):
+                entry_faulted = True
             if status == "COUNTEREXAMPLE":
+                if ob.kind == "unsupported":
+                    if first_unresolved is None:
+                        first_unresolved = (
+                            "UNSUPPORTED_CONSTRUCT",
+                            ob.detail or f"branch construct is outside {PROOF_SCOPE}",
+                            None,
+                        )
+                    continue
+                if ob.kind == "budget":
+                    if first_unresolved is None:
+                        first_unresolved = (
+                            "BUDGET_EXHAUSTED",
+                            ob.detail or "branch condition or route budget exceeded",
+                            None,
+                        )
+                    continue
                 replay = _Replay(model.checked)
                 res = replay.call(model.entry, list(val))
                 encoded = encode_witness_args(model, val)
@@ -638,16 +657,17 @@ def verify_policy_source(source: str, entry: str, *, budget: int = DEFAULT_BUDGE
 
         if first_unresolved is not None:
             rcode, rmsg, rplay = first_unresolved
+            eff_elig = "unknown" if (entry_faulted or admitted_witness_raw is None) else "witnessed"
             return VerificationResult(
                 verdict="Inconclusive",
                 reason_code=rcode,
                 reason=rmsg,
                 entry=entry,
                 source_sha256=model.source_sha256,
-                eligibility="witnessed" if admitted_witness_raw is not None else "unknown",
+                eligibility=eff_elig,
                 activation_eligible=False,
                 obligation_count=len(model.obligations),
-                admitted_witness=admitted_witness_raw,
+                admitted_witness=None if entry_faulted else admitted_witness_raw,
                 replay=rplay,
             )
 

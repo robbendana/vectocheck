@@ -1,16 +1,13 @@
-use vectocheck_validator::{verify_air_source, MAX_SOURCE_BYTES};
+use vectocheck_validator::{
+    verify_air_source, verify_policy, PolicyEligibility, PolicyVerdict, MAX_SOURCE_BYTES,
+};
 use std::env;
 use std::fs;
 use std::process;
 
-fn main() {
-    let args: Vec<String> = env::args().collect();
-    if args.len() != 2 {
-        eprintln!("Usage: vectocheck-check <file.air>");
-        process::exit(2);
-    }
-    let path = &args[1];
+const DEFAULT_POLICY_BUDGET: usize = 100_000;
 
+fn read_regular_source(path: &str) -> String {
     // Guard against symlink escapes, FIFOs (/dev/zero), and oversized DoS files prior to reading
     let meta = match fs::symlink_metadata(path) {
         Ok(m) => m,
@@ -28,13 +25,56 @@ fn main() {
         process::exit(1);
     }
 
-    let src = match fs::read_to_string(path) {
+    match fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("IO Error reading '{}': {}", path, e);
             process::exit(2);
         }
-    };
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() == 4 && args[1] == "--prove" {
+        let path = &args[2];
+        let entry = &args[3];
+        let src = read_regular_source(path);
+        let report = verify_policy(&src, entry, DEFAULT_POLICY_BUDGET);
+        let verdict = match report.verdict {
+            PolicyVerdict::Verified => "Verified",
+            PolicyVerdict::Refuted => "Refuted",
+            PolicyVerdict::Inconclusive => "Inconclusive",
+        };
+        let eligibility = match report.eligibility {
+            PolicyEligibility::Witnessed => "witnessed",
+            PolicyEligibility::ProvedEmpty => "proved_empty",
+            PolicyEligibility::Unknown => "unknown",
+        };
+        println!("verdict={verdict}");
+        println!("eligibility={eligibility}");
+        println!("activation_eligible={}", report.activation_eligible);
+        println!("reason_code={}", report.reason_code);
+        if let Some(clause) = report.failed_clause {
+            println!("failed_clause={clause}");
+        }
+        if let Some(witness) = report.witness_json {
+            println!("witness={witness}");
+        }
+        let code = match report.verdict {
+            PolicyVerdict::Verified => 0,
+            PolicyVerdict::Refuted => 1,
+            PolicyVerdict::Inconclusive => 2,
+        };
+        process::exit(code);
+    }
+
+    if args.len() != 2 {
+        eprintln!("Usage: vectocheck-check <file.air>");
+        eprintln!("       vectocheck-check --prove <file.air> <entry>");
+        process::exit(2);
+    }
+    let src = read_regular_source(&args[1]);
 
     match verify_air_source(&src) {
         Ok(report) => {

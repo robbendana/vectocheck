@@ -257,3 +257,26 @@ Projection uses the named field in that parameter's record, including through
 a local alias. Typed witness reconstruction uses the same declared layout
 without relying on sorted runtime field order. Nested shapes, record returns
 and record-wide equality remain outside this slice.
+
+### Offline v0.7 policy verifier and proof bundles
+
+Building on this slice, `v0.7.0` adds usable offline verification and
+gateway proof-required activation while leaving every Slice-1 check (`check`,
+`solve`, `check_cycle`, and the 50-case `solver_parity` baseline) intact.
+See [docs/POLICY_VERIFIER.md](../../docs/POLICY_VERIFIER.md) for the full
+specification and acceptance evidence:
+
+* **Bounded AIR extension:** Both Python (`vectocheck.policy_verifier` /
+  `vectocheck.proof_bundle`) and Rust (`vectocheck_validator::verify_policy`)
+  extend the shared solver kernel across one-level `Record` types with `Union`
+  and `Option[Int32 | Bool | Enum]` fields, finite `MatchExpr` conditions in
+  postconditions, and affirmative replayed `Ok(...)` entry witnesses
+  (`activation_eligible`).
+* **Independent `vectocheck-proof/1` checking:** Proof bundles are checked
+  against exact source bytes, SHA-256, `entry`, `engine_version`, `scope`,
+  every re-derived AST obligation, and real AIR interpreter replay without
+  trusting the prover (`Int32ReturnProof::try_prove_non_vacuous` provides the
+  corresponding non-vacuous Rust check).
+* **Offline & gateway entry points:** `vectocheck prove`, `vectocheck-check
+  --prove`, `vectocheck gateway prove`, `proof_required` startup verification,
+  and fail-closed `POST /admin/reload`.

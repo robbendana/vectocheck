@@ -1,14 +1,37 @@
 """Compare the offline solvers on checked-in arithmetic rules, without a CLI."""
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
-
-from vectocheck.air import Record, Variant, check_contract
-from vectocheck.solver import _Replay, check_function
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+for _extra in (ROOT / "tools/vectocheck", ROOT / "verifiers/python", ROOT / "runtimes/python"):
+    if str(_extra) not in sys.path:
+        sys.path.insert(0, str(_extra))
+
+from vectocheck.air import Record, Variant, check_contract
+from vectocheck.policy_verifier import verify_policy_source
+from vectocheck.proof_bundle import verify_proof_bundle
+from vectocheck.solver import _Replay, check_function
+
 FIXTURES = ROOT / "tests/fixtures/solver_parity"
+ACCEPTANCE = ROOT / "tests/acceptance/v0_7"
 PREFIX = "AIR_PARITY "
+V07_PREFIX = "AIR_V07_PARITY "
+ACCEPTANCE_ENTRIES = {
+    "shipping_quote_ok": "quote",
+    "shipping_quote_express_bug": "quote",
+    "shipping_quote_boundary": "quote",
+    "optional_eq_early_return": "quote",
+    "optional_eq_early_return_bug": "quote",
+    "intermediate_overflow": "quote",
+    "vacuous_contradictory_entry": "quote",
+    "unsupported_feature": "quote",
+    "budget_exhausted": "quote",
+    "bounded_approval_state": "step_guard",
+}
 EXPECTED = {
     "early_conjunction": ("Inconclusive", "unknown", None),
     "guarded_conjunction": ("Verified", "witnessed", None),
@@ -138,20 +161,42 @@ BOUNDARY = {
 }
 
 
+def _cargo_cmd_and_env():
+    env = os.environ.copy()
+    path_parts = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    cargo_bin = Path.home() / ".cargo" / "bin"
+    if cargo_bin.is_dir() and str(cargo_bin) not in path_parts:
+        path_parts.insert(0, str(cargo_bin))
+    if os.name == "nt" and shutil.which("link.exe", path=os.pathsep.join(path_parts)) is None:
+        mingw = Path(r"C:\msys64\mingw64\bin")
+        if mingw.is_dir():
+            if str(mingw) not in path_parts:
+                path_parts.insert(0, str(mingw))
+            env.setdefault("RUSTUP_TOOLCHAIN", "stable-x86_64-pc-windows-gnu")
+            flags = env.get("RUSTFLAGS", "").strip()
+            stack_flag = "-C link-arg=-Wl,--stack,8388608"
+            if "--stack" not in flags:
+                env["RUSTFLAGS"] = f"{flags} {stack_flag}".strip()
+    env["PATH"] = os.pathsep.join(path_parts)
+    cargo = shutil.which("cargo", path=env["PATH"]) or "cargo"
+    return cargo, env
+
+
 def decode_witness_arg(value):
     if type(value) in (bool, int):
         return value
-    if type(value) is dict and value.keys() == {"variant"}:
+    if type(value) is dict and "variant" in value and value.keys() <= {"variant", "args"}:
         tag = value["variant"]
-        require(type(tag) is str and bool(tag), "Invalid encoded Rust choice")
-        return Variant(tag, ())
+        require(type(tag) is str and bool(tag), "Invalid encoded Rust variant")
+        raw_args = value.get("args", ())
+        require(type(raw_args) is list or raw_args == (), "Invalid encoded Rust variant args")
+        return Variant(tag, tuple(decode_witness_arg(item) for item in raw_args))
     require(type(value) is dict and value.keys() == {"type", "fields"},
-            "Invalid encoded Rust record")
+            "Invalid encoded Rust witness arg")
     name, fields = value["type"], value["fields"]
-    require(type(name) is str and type(fields) is dict and
-            all(type(v) in (bool, int) for v in fields.values()),
+    require(type(name) is str and type(fields) is dict,
             "Invalid typed fields in Rust witness")
-    return Record.make(name, fields)
+    return Record.make(name, {k: decode_witness_arg(v) for k, v in fields.items()})
 
 
 def observe_quote(checked, value):
@@ -184,11 +229,12 @@ def main():
         {path.stem for path in FIXTURES.glob("*.air")} == EXPECTED.keys(),
         "AIR fixtures and expected-result inventory differ",
     )
+    cargo, env = _cargo_cmd_and_env()
     result = subprocess.run(
-        ["cargo", "test", "--offline", "--locked", "--manifest-path",
+        [cargo, "test", "--offline", "--locked", "--manifest-path",
          "verifiers/rust/Cargo.toml", "--lib", "solver_air::tests::report_parity_fixtures",
          "--", "--exact", "--nocapture"],
-        cwd=ROOT, text=True, stdout=subprocess.PIPE, check=True, timeout=180,
+        cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, check=True, timeout=180,
     )
     require(BOUNDARY.keys() <= EXPECTED.keys(), "Interpreter samples refer to missing fixtures")
     seen = set()
@@ -220,6 +266,50 @@ def main():
     require(seen == EXPECTED.keys(), f"Missing Rust fixture rows: {EXPECTED.keys() - seen}")
     print(f"{len(seen)} shared AIR cases agree; Rust counterexamples replay in Python")
     print(f"{observations} independent interpreter boundary observations matched")
+
+    v07_res = subprocess.run(
+        [cargo, "test", "--offline", "--locked", "--manifest-path",
+         "verifiers/rust/Cargo.toml", "--lib", "solver_air::tests::report_v07_parity_fixtures",
+         "--", "--exact", "--nocapture"],
+        cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE, check=True, timeout=180,
+    )
+    v07_expected = {("solver_parity", name, "quote") for name in EXPECTED} | {
+        ("acceptance_v07", name, entry) for name, entry in ACCEPTANCE_ENTRIES.items()
+    }
+    v07_seen = set()
+    for line in v07_res.stdout.splitlines():
+        if not line.startswith(V07_PREFIX):
+            continue
+        suite, name, entry, verdict, eligibility, act_eligible, reason_code, clause, witness = json.loads(
+            line[len(V07_PREFIX):]
+        )
+        key = (suite, name, entry)
+        require(key in v07_expected and key not in v07_seen, f"Unexpected v0.7 parity row: {key}")
+        v07_seen.add(key)
+        base = FIXTURES if suite == "solver_parity" else ACCEPTANCE
+        source = (base / f"{name}.air").read_text(encoding="utf-8")
+        checked, problem = check_contract(source)
+        require(problem is None, f"{suite}/{name}: {problem}")
+        py_res = verify_policy_source(source, entry)
+        require(
+            (py_res.verdict, py_res.eligibility, py_res.activation_eligible, py_res.reason_code, py_res.failed_clause)
+            == (verdict, eligibility, act_eligible, reason_code, clause),
+            f"{suite}/{name}: Python={(py_res.verdict, py_res.eligibility, py_res.activation_eligible, py_res.reason_code, py_res.failed_clause)} "
+            f"vs Rust={(verdict, eligibility, act_eligible, reason_code, clause)}",
+        )
+        if py_res.verdict == "Verified":
+            chk = verify_proof_bundle(py_res.proof_bundle, source, entry, require_non_vacuous=False)
+            require(chk.ok and chk.snapshot is not None, f"{suite}/{name}: bundle check failed: {chk.reason_code}")
+            require(chk.snapshot.activation_eligible == act_eligible, f"{suite}/{name}: activation mismatch")
+        elif py_res.verdict == "Refuted":
+            require(witness is not None and clause is not None, f"{suite}/{name}: missing Rust witness")
+            replay = _Replay(checked)
+            replay.call(entry, [decode_witness_arg(v) for v in witness])
+            require(replay.clause == clause, f"{suite}/{name}: Rust witness {witness} did not replay at clause {clause}")
+        else:
+            require(witness is None and not act_eligible, f"{suite}/{name}: unexpected witness/activation on Inconclusive")
+    require(v07_seen == v07_expected, f"Missing v0.7 parity rows: {v07_expected - v07_seen}")
+    print(f"{len(v07_seen)} v0.7 Python/Rust/Replay cases agree ({len(ACCEPTANCE_ENTRIES)} acceptance + {len(EXPECTED)} parity)")
 
 
 if __name__ == "__main__":

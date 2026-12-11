@@ -185,11 +185,12 @@ class CtorVal:
 @dataclass(frozen=True)
 class ObligationSpec:
     key: str
-    kind: str            # "ensures" | "range" | "requires_call"
+    kind: str            # "ensures" | "range" | "requires_call" | "unsupported"
     clause: int | None   # 1-based ensures index when kind == "ensures"
     assumptions: tuple[Any, ...]
     claim: Any
     route_tag: str
+    detail: str | None = None
 
 
 @dataclass(frozen=True)
@@ -402,7 +403,17 @@ class _Extractor:
         # Bool slot has canonical domain [0, 1]. `1 <= slot` means True; `not (1 <= slot)` means slot <= 0 (False).
         return self.le_atom(0, slot, -1)
 
-    def _emit_obligation(self, key: str, kind: str, clause: int | None, assumptions: tuple[Any, ...], claim: Any, route_tag: str) -> None:
+    def _emit_obligation(
+        self,
+        key: str,
+        kind: str,
+        clause: int | None,
+        assumptions: tuple[Any, ...],
+        claim: Any,
+        route_tag: str,
+        *,
+        detail: str | None = None,
+    ) -> None:
         self.step()
         if len(self.obligations) >= MAX_OBLIGATIONS:
             raise ExtractionError("BUDGET_EXHAUSTED", f"proof obligation count exceeds limit ({MAX_OBLIGATIONS})")
@@ -413,7 +424,38 @@ class _Extractor:
                 idx += 1
             key = f"{key}#{idx}"
         self.seen_ob_keys.add(key)
-        self.obligations.append(ObligationSpec(key, kind, clause, assumptions, claim, route_tag))
+        self.obligations.append(ObligationSpec(key, kind, clause, assumptions, claim, route_tag, detail=detail))
+
+    def _walk_branch_stmts(
+        self,
+        stmts: tuple[Any, ...],
+        env: dict[str, Any],
+        stack: list[tuple[tuple[Any, ...], dict[str, Any]]],
+        assump: tuple[Any, ...],
+        route_tag: str,
+        decisions: int,
+        helper_depth: int,
+        on_return: Any,
+    ) -> None:
+        """Walk one branch body, keeping unsupported-construct and route-cap limits scoped to that branch."""
+        try:
+            self._walk_stmts(stmts, env, stack, assump, route_tag, decisions, helper_depth, on_return)
+        except ExtractionError as exc:
+            if exc.reason_code == "UNSUPPORTED_CONSTRUCT":
+                kind = "unsupported"
+            elif exc.reason_code == "BUDGET_EXHAUSTED" and self.budget >= 0:
+                kind = "budget"
+            else:
+                raise
+            self._emit_obligation(
+                f"{kind}:{route_tag}",
+                kind,
+                None,
+                assump,
+                False,
+                route_tag,
+                detail=exc.reason,
+            )
 
     def _check_type_supported_ret(self, ty: Any, depth: int = 0) -> None:
         self.step()
@@ -1117,7 +1159,7 @@ class _Extractor:
                     base_assump = (*cur_assump, *extra)
                     then_stmts = stmt.then.stmts
                     else_stmts = stmt.orelse.stmts if stmt.orelse is not None else ()
-                    self._walk_stmts(
+                    self._walk_branch_stmts(
                         then_stmts,
                         dict(cur_env),
                         next_stack,
@@ -1127,7 +1169,7 @@ class _Extractor:
                         helper_depth,
                         on_return,
                     )
-                    self._walk_stmts(
+                    self._walk_branch_stmts(
                         else_stmts,
                         dict(cur_env),
                         next_stack,
@@ -1158,7 +1200,7 @@ class _Extractor:
                             continue
                         arm_env = {**cur_env, **arm_binds}
                         arm_assump = base_assump if taken is True else (*base_assump, taken)
-                        self._walk_stmts(
+                        self._walk_branch_stmts(
                             arm.body.stmts,
                             arm_env,
                             next_stack,
@@ -1232,7 +1274,7 @@ class _Extractor:
                     self._emit_obligation(f"ens:{r_tag}:{j}", "ensures", j + 1, (*r_assump, *prev), conj_claim, r_tag)
                     prev = (*prev, conj_claim)
 
-        self._walk_stmts(self.fn.body.stmts, entry_env, [], entry_tuple, "root", 0, 0, on_root_return)
+        self._walk_branch_stmts(self.fn.body.stmts, entry_env, [], entry_tuple, "root", 0, 0, on_root_return)
 
         if not self.obligations:
             raise ExtractionError("UNSUPPORTED_CONSTRUCT", "no checkable proof obligations derived")
