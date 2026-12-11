@@ -9,6 +9,8 @@ const MAX_OBLIGATIONS: usize = 256;
 const MAX_ATOMS: usize = 1024;
 const MAX_SLOTS: usize = 32;
 const MAX_AIR_BYTES: usize = 16_384;
+// 3 routes × 32 promise sites fit below this disjoint range.
+const RANGE_SITE_BASE: u32 = 128;
 
 // Opaque IDs assigned by the caller; translation and source addressing are
 // separate. Atom IDs are local to an obligation, not relaxation positions.
@@ -184,6 +186,7 @@ fn direct_ok(expr: &Expr, parameters: &BTreeMap<&str, usize>) -> Option<IntTerm>
     direct_int(ok_arg(expr, parameters)?, parameters)
 }
 
+#[derive(Clone, Copy)]
 struct ReturnValue {
     term: IntTerm,
     check_range: bool,
@@ -246,13 +249,14 @@ fn only_return(body: &[Stmt], parameters: &BTreeMap<&str, usize>) -> Option<Retu
     return_value(value, parameters)
 }
 
-// The first route takes the branch and the second route does not. The
-// manifest never accepts a route list from the proof producer.
+// Route zero takes the branch. For an equality, the fallback is split into
+// strictly less and strictly greater, with the same body for both. The
+// manifest never accepts route conditions from the proof producer.
 fn return_routes(
     body: &[Stmt], parameters: &BTreeMap<&str, usize>,
-) -> Option<Vec<(Option<Bound>, ReturnValue)>> {
+) -> Option<Vec<(Vec<Bound>, ReturnValue)>> {
     let (cond, yes, no) = match body {
-        [Stmt::Return { .. }] => return Some(vec![(None, only_return(body, parameters)?)]),
+        [Stmt::Return { .. }] => return Some(vec![(Vec::new(), only_return(body, parameters)?)]),
         [Stmt::If { cond, then, orelse: Some(other), .. }] =>
             (cond, then.stmts.as_slice(), other.stmts.as_slice()),
         [Stmt::If { cond, then, orelse: None, .. }, tail @ Stmt::Return { .. }] =>
@@ -260,11 +264,17 @@ fn return_routes(
         _ => return None,
     };
     let checks = comparison(cond, parameters, None)?;
-    let [guard] = checks.as_slice() else { return None };
-    Some(vec![
-        (Some(*guard), only_return(yes, parameters)?),
-        (Some(complement(*guard)), only_return(no, parameters)?),
-    ])
+    let yes = only_return(yes, parameters)?;
+    let no = only_return(no, parameters)?;
+    Some(match checks.as_slice() {
+        [guard] => vec![(vec![*guard], yes), (vec![complement(*guard)], no)],
+        [le, ge] => vec![
+            (vec![*le, *ge], yes),
+            (vec![complement(*ge)], no),
+            (vec![complement(*le)], no),
+        ],
+        _ => return None,
+    })
 }
 
 impl AirManifest {
@@ -301,11 +311,11 @@ impl AirManifest {
             }
         }
         let mut obligations = Vec::new();
-        for (route, (guard, result)) in routes.into_iter().enumerate() {
+        for (route, (guards, result)) in routes.into_iter().enumerate() {
             let route = u32::try_from(route).ok()?;
             let mut route_atoms = assumptions.clone();
-            if let Some(guard) = guard {
-                route_atoms.push((64 + route, guard));
+            for (side, guard) in guards.into_iter().enumerate() {
+                route_atoms.push((64 + 2 * route + u32::try_from(side).ok()?, guard));
             }
             if result.check_range {
                 // These obligations depend on entry and route conditions only,
@@ -318,7 +328,7 @@ impl AirManifest {
                     let id = 2 * route + u32::try_from(side).ok()?;
                     let mut atoms = route_atoms.clone();
                     atoms.push((96 + id, complement(bound)));
-                    obligations.push((64 + id, atoms));
+                    obligations.push((RANGE_SITE_BASE + id, atoms));
                 }
             }
             for (i, clause) in decl.ensures.iter().enumerate() {
@@ -416,8 +426,6 @@ fn evidence_covers_both_same_line_returns() {
     assert!(check_air_implication(TWO_RETURN_AIR, "quote", &swapped, &mut 8192).is_none());
     let explicit = TWO_RETURN_AIR.replace("} return Ok(amount)", "} else { return Ok(amount) }");
     assert!(check_air_implication(&explicit, "quote", &hints, &mut 8192).is_some());
-    let equality_guard = TWO_RETURN_AIR.replace("if amount <= 0", "if amount == 0");
-    assert!(AirManifest::derive(&equality_guard, "quote").is_none());
 }
 
 #[test]
@@ -543,9 +551,9 @@ fn quote(amount: Int32) -> Result[Int32, String] effects []
 fn every_computed_return_requires_both_range_sides() {
     let proof = AirProofArtifact::produce(BOUNDED_QUOTE, "quote", &mut 8192).unwrap();
     assert_eq!(proof.hints.iter().map(|hint| hint.site).collect::<Vec<_>>(),
-        vec![64, 65, 0, 66, 67, 32]);
+        vec![RANGE_SITE_BASE, RANGE_SITE_BASE + 1, 0, RANGE_SITE_BASE + 2, RANGE_SITE_BASE + 3, 32]);
     assert!(proof.check(BOUNDED_QUOTE, "quote", &mut 8192).is_ok());
-    for site in 64..=67 {
+    for site in RANGE_SITE_BASE..RANGE_SITE_BASE + 4 {
         let mut missing = proof.clone();
         missing.hints.retain(|hint| hint.site != site);
         assert_eq!(missing.check(BOUNDED_QUOTE, "quote", &mut 8192),
@@ -598,8 +606,73 @@ fn range_evidence_does_not_replace_proof_of_the_fee() {
     assert!(proof.check(&quote, "quote", &mut 8192).is_ok());
     let wrong_fee = quote.replace("amount + 1", "amount + 2");
     let manifest = AirManifest::derive(&wrong_fee, "quote").unwrap();
-    for range_check in manifest.view().filter(|obligation| obligation.site >= 64) {
+    for range_check in manifest.view().filter(|obligation| obligation.site >= RANGE_SITE_BASE) {
         assert!(range_check.produce(&mut 8192).is_some());
     }
     assert!(manifest.produce(&mut 8192).is_none());
+}
+
+const EQUALITY_QUOTE: &str = r#"
+module demo.quote version "0.1.0"
+fn quote(amount: Int32) -> Result[Int32, String] effects []
+  requires amount >= 0 requires amount <= 200
+  ensures result == Ok(amount)
+{ if amount == 100 { return Ok(100) } else { return Ok(amount + 0) } }
+"#;
+
+#[test]
+fn equality_guard_proves_both_sides_of_one_fallback() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    let proof = AirProofArtifact::produce(EQUALITY_QUOTE, "quote", &mut 16384).unwrap();
+    assert_eq!(
+        proof.hints.iter().map(|hint| hint.site).collect::<Vec<_>>(),
+        vec![0, 1, 130, 131, 32, 33, 132, 133, 64, 65],
+    );
+    let checked = proof.check(EQUALITY_QUOTE, "quote", &mut 16384).unwrap();
+    let engine = Rc::new(Engine::load(checked.source).unwrap());
+    for amount in [99, 100, 101] {
+        let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+        let actual = runner.call(checked.entry, vec![Value::Int(amount)]);
+        assert!(matches!(actual.as_variant(), Some(("Ok", [Value::Int(n)])) if *n == amount));
+        assert_eq!(runner.root_false_postcondition(), None);
+    }
+    for removed in [[0, 1], [32, 33], [64, 65]] {
+        let mut incomplete = proof.clone();
+        incomplete.hints.retain(|hint| !removed.contains(&hint.site));
+        assert_eq!(incomplete.check(EQUALITY_QUOTE, "quote", &mut 16384),
+            Err(SnapshotError::UnprovedImplication));
+    }
+    let shifted = EQUALITY_QUOTE.replace("amount == 100", "amount == 99");
+    assert!(AirProofArtifact::produce(&shifted, "quote", &mut 16384).is_none());
+
+    // Inspect the independently generated guard bounds. Both halves of
+    // equality are needed, and each false bound excludes exactly 100.
+    let manifest = AirManifest::derive(EQUALITY_QUOTE, "quote").unwrap();
+    let routes = [0, 32, 64].map(|site| {
+        manifest.view().find(|obligation| obligation.site == site).unwrap().atoms
+            .iter().filter(|(id, _)| (64..96).contains(id))
+            .map(|(id, bound)| (*id, bound.left, bound.right, bound.limit))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(routes, [
+        vec![(64, 1, 0, 100), (65, 0, 1, -100)],
+        vec![(66, 1, 0, 99)],
+        vec![(68, 0, 1, -101)],
+    ]);
+}
+
+#[test]
+fn equality_at_int32_max_still_checks_impossible_greater_route() {
+    let quote = EQUALITY_QUOTE
+        .replace("requires amount >= 0 requires amount <= 200", "")
+        .replace("ensures result == Ok(amount)", "ensures amount <= 2147483647")
+        .replace("amount == 100 { return Ok(100) } else { return Ok(amount + 0) }",
+                 "amount == 2147483647 { return Ok(amount) } return Ok(amount + 1)");
+    let proof = AirProofArtifact::produce(&quote, "quote", &mut 16384).unwrap();
+    assert!(proof.check(&quote, "quote", &mut 16384).is_ok());
+    let mut missing = proof.clone();
+    missing.hints.retain(|hint| hint.site != RANGE_SITE_BASE + 5);
+    assert_eq!(missing.check(&quote, "quote", &mut 16384),
+        Err(SnapshotError::UnprovedImplication));
 }
