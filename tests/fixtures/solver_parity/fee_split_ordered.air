@@ -1,0 +1,4 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+  ensures result == Ok(x)
+{ if x == 2147483647 or x + 1 <= 100 { return Ok(x) } return Ok(x) }

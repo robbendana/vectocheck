@@ -209,3 +209,14 @@ fault instead. The nested fee continuation checks that inner bindings are
 discarded while input constraints are kept. A failed promise is confirmed
 by the interpreter's actual root event. These points are regression checks,
 not a proof that all inputs behave this way.
+
+### Ordered alternatives in statement conditions (D-05i)
+
+A scalar statement guard can now split into mutually exclusive reachable
+alternatives, including integer disequality and short-circuit disjunction.
+When a bound is false, the path retains all earlier bounds in that same
+conjunction. The right operand is explored only under the left outcomes
+that reach it. A condition with more than 64 retained routes, or an unknown
+route from unsupported syntax, arithmetic or budget, cannot yield a proof.
+A concrete failure on a covered route remains decisive after replay.
+Preconditions and postconditions still use the narrower representation.

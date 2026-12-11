@@ -55,6 +55,26 @@ struct Report {
     eligibility: Eligibility,
 }
 
+// Each concrete route in this set represents reachable inputs on which
+// the condition completed with the given truth value. Unknown alternatives
+// are tracked separately and prevent a universal result.
+const MAX_CONDITION_ROUTES: usize = 64;
+#[derive(Default)]
+struct ConditionPaths {
+    routes: Vec<(bool, Vec<Bound>)>,
+    unresolved: bool,
+}
+
+impl ConditionPaths {
+    fn add(&mut self, truth: bool, guard: Vec<Bound>) {
+        if self.routes.len() == MAX_CONDITION_ROUTES {
+            self.unresolved = true;
+        } else {
+            self.routes.push((truth, guard));
+        }
+    }
+}
+
 struct Adapter {
     slots: usize,
     assumptions: Vec<Bound>,
@@ -166,6 +186,98 @@ impl Adapter {
         Some(Value::Int(self.term(expr, env)?))
     }
 
+    fn comparison(&mut self, op: &str, left: &Expr, right: &Expr, env: &Env) -> Option<Vec<Bound>> {
+        let (a, b) = (self.value(left, env)?, self.value(right, env)?);
+        Some(match (a, b, op) {
+            (Value::Int(a), Value::Int(b), "<") => vec![a.le(b, -1)?],
+            (Value::Int(a), Value::Int(b), "<=") => vec![a.le(b, 0)?],
+            (Value::Int(a), Value::Int(b), ">") => vec![b.le(a, -1)?],
+            (Value::Int(a), Value::Int(b), ">=") => vec![b.le(a, 0)?],
+            (Value::Int(a), Value::Int(b), "==")
+            | (Value::OkInt(a), Value::OkInt(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
+            _ => return None,
+        })
+    }
+
+    fn reachable(&mut self, guard: &[Bound]) -> Outcome {
+        let mark = self.assumptions.len();
+        self.assumptions.extend_from_slice(guard);
+        let outcome = solve(self.slots, &self.assumptions, &mut self.budget);
+        self.assumptions.truncate(mark);
+        outcome
+    }
+
+    fn condition(&mut self, expr: &Expr, env: &Env, depth: usize) -> ConditionPaths {
+        let mut out = ConditionPaths::default();
+        if depth >= 64 || self.step().is_none() {
+            out.unresolved = true;
+            return out;
+        }
+        match expr {
+            Expr::Lit { value: LitVal::Bool(value), .. } => out.add(*value, Vec::new()),
+            Expr::Unary { op: "not", operand, .. } => {
+                out = self.condition(operand, env, depth + 1);
+                for (truth, _) in &mut out.routes {
+                    *truth = !*truth;
+                }
+            }
+            Expr::Binary { op, left, right, .. } if matches!(*op, "and" | "or") => {
+                let run_rhs_when = *op == "and";
+                let left_paths = self.condition(left, env, depth + 1);
+                out.unresolved = left_paths.unresolved;
+                for (truth, guard) in left_paths.routes {
+                    if out.routes.len() == MAX_CONDITION_ROUTES {
+                        out.unresolved = true;
+                        break;
+                    }
+                    if truth != run_rhs_when {
+                        out.add(truth, guard);
+                        continue;
+                    }
+                    let mark = self.assumptions.len();
+                    self.assumptions.extend_from_slice(&guard);
+                    let rhs = self.condition(right, env, depth + 1);
+                    self.assumptions.truncate(mark);
+                    out.unresolved |= rhs.unresolved;
+                    for (truth, suffix) in rhs.routes {
+                        out.add(truth, guard.iter().copied().chain(suffix).collect());
+                    }
+                }
+            }
+            Expr::Binary { op, left, right, .. } => {
+                let equal_when_true = *op != "!=";
+                let base = if equal_when_true { *op } else { "==" };
+                let Some(bounds) = self.comparison(base, left, right, env) else {
+                    out.unresolved = true;
+                    return out;
+                };
+                // Not all bounds hold iff the first failed bound has a
+                // satisfied prefix. These alternatives cannot overlap.
+                let mut candidates = vec![(equal_when_true, bounds.clone())];
+                let mut prefix = Vec::new();
+                for bound in bounds {
+                    let Some(failed) = opposite(bound) else {
+                        out.unresolved = true;
+                        return out;
+                    };
+                    let mut guard = prefix.clone();
+                    guard.push(failed);
+                    candidates.push((!equal_when_true, guard));
+                    prefix.push(bound);
+                }
+                for (truth, guard) in candidates {
+                    match self.reachable(&guard) {
+                        Outcome::Feasible(_) => out.add(truth, guard),
+                        Outcome::Contradiction => {}
+                        Outcome::Inconclusive => out.unresolved = true,
+                    }
+                }
+            }
+            _ => out.unresolved = true,
+        }
+        out
+    }
+
     fn claim(&mut self, expr: &Expr, env: &Env) -> Option<Vec<Bound>> {
         self.boolean(expr, env, true)
     }
@@ -207,16 +319,7 @@ impl Adapter {
                 Some(rhs)
             }
             Expr::Binary { op, left, right, .. } => {
-                let (a, b) = (self.value(left, env)?, self.value(right, env)?);
-                let bounds = match (a, b, *op) {
-                    (Value::Int(a), Value::Int(b), "<") => vec![a.le(b, -1)?],
-                    (Value::Int(a), Value::Int(b), "<=") => vec![a.le(b, 0)?],
-                    (Value::Int(a), Value::Int(b), ">") => vec![b.le(a, -1)?],
-                    (Value::Int(a), Value::Int(b), ">=") => vec![b.le(a, 0)?],
-                    (Value::Int(a), Value::Int(b), "==")
-                    | (Value::OkInt(a), Value::OkInt(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
-                    _ => return None,
-                };
+                let bounds = self.comparison(op, left, right, env)?;
                 if want {
                     Some(bounds)
                 } else if let [bound] = bounds.as_slice() {
@@ -358,24 +461,14 @@ impl<'a> Body<'a> {
                         return Verdict::Inconclusive;
                     }
                     stack.push((tail, env.clone()));
-                    let mut unresolved = false;
-                    for (polarity, arm) in [
-                        (true, then.stmts.as_slice()),
-                        (false, orelse.as_ref().map_or(&[][..], |b| b.stmts.as_slice())),
-                    ] {
-                        let Some(guard) = adapter.boolean(cond, &env, polarity) else {
-                            unresolved = true;
-                            continue;
-                        };
+                    let conditions = adapter.condition(cond, &env, 0);
+                    let mut unresolved = conditions.unresolved;
+                    for (polarity, guard) in conditions.routes {
+                        let arm = if polarity { then.stmts.as_slice() }
+                            else { orelse.as_ref().map_or(&[][..], |b| b.stmts.as_slice()) };
                         let mark = adapter.assumptions.len();
                         adapter.assumptions.extend(guard);
-                        let verdict = match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
-                            Outcome::Contradiction => Verdict::Verified, // no reachable return in this arm
-                            Outcome::Feasible(_) => {
-                                self.walk(adapter, arm, env.clone(), stack.clone(), depth + 1)
-                            }
-                            Outcome::Inconclusive => Verdict::Inconclusive,
-                        };
+                        let verdict = self.walk(adapter, arm, env.clone(), stack.clone(), depth + 1);
                         adapter.assumptions.truncate(mark);
                         match verdict {
                             Verdict::Refuted { .. } => return verdict,
@@ -430,6 +523,26 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn condition_caps_cannot_discard_an_unresolved_alternative() {
+        let wrong = include_str!("../../../tests/fixtures/solver_parity/fee_split_positive.air");
+        for budget in 0..256 {
+            let report = check(wrong, "quote", budget);
+            assert_ne!(report.eligibility, Eligibility::ProvedEmpty);
+            assert_ne!(report.verdict, Verdict::Verified);
+        }
+        let params = (0..7).map(|i| format!("x{i}: Int32")).collect::<Vec<_>>().join(", ");
+        let cond = (0..7).map(|i| format!("x{i} != 0")).collect::<Vec<_>>().join(" and ");
+        let source = format!(
+            r#"module demo.fee version "0.1.0"
+fn quote({params}) -> Result[Int32, String] effects []
+    ensures result == Ok(x0)
+{{ if {cond} {{ return Ok(x0) }} return Ok(x0) }}"#,
+        );
+        assert_eq!(check(&source, "quote", 1_000_000),
+                   Report { verdict: Verdict::Inconclusive, eligibility: Eligibility::Witnessed });
+    }
+
+    #[test]
     fn branch_budget_does_not_turn_an_unresolved_case_into_proof() {
         let source = include_str!("../../../tests/fixtures/solver_parity/fee_sibling_refuted.air");
         for budget in 0..400 {
@@ -478,6 +591,8 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
             "pruned_fee_arm", "fee_sibling_refuted", "fee_sibling_unknown",
             "scoped_fee_fallthrough", "nested_fee_return", "fee_limit_ordered",
             "fee_limit_reversed", "fee_continuation_limit",
+            "fee_split_ordered", "fee_split_reversed", "fee_split_zero",
+            "fee_split_positive", "fee_split_negation",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
