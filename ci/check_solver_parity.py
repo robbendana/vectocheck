@@ -37,6 +37,10 @@ EXPECTED = {
     "entry_second_band_wrong": ("Refuted", "witnessed", 1),
     "entry_split_both_reject": ("Verified", "proved_empty", None),
     "entry_two_bands": ("Verified", "witnessed", None),
+    "bool_quote_disabled": ("Verified", "witnessed", None),
+    "bool_quote_equality": ("Verified", "witnessed", None),
+    "bool_quote_opt_in": ("Verified", "witnessed", None),
+    "bool_quote_wrong": ("Refuted", "witnessed", 1),
     "early_amount": ("Inconclusive", "unknown", None),
     "guarded_debit": ("Verified", "witnessed", None),
     "guarded_fee": ("Verified", "witnessed", None),
@@ -71,6 +75,12 @@ BOUNDARY = {
     "promise_first_fee_fault_later": ((MAX, ("failed_promise", 1)),),
     "entry_second_band_wrong": ((-1, ("ok", -1)), (0, ("rejected", 1)), (100, ("failed_promise", 1))),
     "entry_later_rejection_fault_first": ((MAX, ("fault", "Int32 overflow")),),
+    "bool_quote_opt_in": (
+        ((False, MAX), ("ok", MAX)), ((True, 99), ("ok", 100)),
+        ((True, MAX), ("rejected", 1)),
+    ),
+    "bool_quote_wrong": (((False, 7), ("ok", 7)), ((True, 7), ("failed_promise", 1))),
+    "bool_quote_equality": (((True, False, 7), ("rejected", 1)), ((True, True, 7), ("ok", 7))),
     "missing_fee": ((0, ("failed_promise", 2)), (MAX, ("rejected", 1))),
     "fee_sibling_unknown": (
         (MIN, ("fault", "Int32 overflow")), (0, ("ok", 0)), (1, ("ok", 1)),
@@ -82,7 +92,7 @@ def observe_quote(checked, value):
     # The fixed, pure fixtures cannot forge an Err return: their bodies return
     # only Ok. A genuine failed promise additionally requires the root event.
     replay = _Replay(checked)
-    result = replay.call("quote", [value])
+    result = replay.call("quote", list(value) if isinstance(value, tuple) else [value])
     if replay.clause is not None:
         require(result.name == "Err" and result.args == (f"EnsuresViolated: quote clause {replay.clause}",),
                 f"Unexpected return after observed promise failure: {result}")

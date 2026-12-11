@@ -30,6 +30,7 @@ impl Term {
 #[derive(Clone, Copy, Debug)]
 enum Value {
     Int(Term),
+    Bool(Term),
     OkInt(Term),
 }
 
@@ -170,6 +171,10 @@ impl Adapter {
     }
 
     fn value(&mut self, expr: &Expr, env: &Env) -> Option<Value> {
+        if let Expr::Lit { value: LitVal::Bool(value), .. } = expr {
+            self.step()?;
+            return Some(Value::Bool(Term::literal(i64::from(*value))));
+        }
         if let Expr::Name { ident, .. } = expr {
             self.step()?;
             return env.get(ident).copied();
@@ -194,7 +199,8 @@ impl Adapter {
             (Value::Int(a), Value::Int(b), ">") => vec![b.le(a, -1)?],
             (Value::Int(a), Value::Int(b), ">=") => vec![b.le(a, 0)?],
             (Value::Int(a), Value::Int(b), "==")
-            | (Value::OkInt(a), Value::OkInt(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
+            | (Value::OkInt(a), Value::OkInt(b), "==")
+            | (Value::Bool(a), Value::Bool(b), "==") => vec![a.le(b, 0)?, b.le(a, 0)?],
             _ => return None,
         })
     }
@@ -207,6 +213,14 @@ impl Adapter {
         outcome
     }
 
+    fn record_feasible(&mut self, out: &mut ConditionPaths, truth: bool, guard: Vec<Bound>) {
+        match self.reachable(&guard) {
+            Outcome::Feasible(_) => out.add(truth, guard),
+            Outcome::Contradiction => {}
+            Outcome::Inconclusive => out.unresolved = true,
+        }
+    }
+
     fn condition(&mut self, expr: &Expr, env: &Env, depth: usize) -> ConditionPaths {
         let mut out = ConditionPaths::default();
         if depth >= 64 || self.step().is_none() {
@@ -215,6 +229,16 @@ impl Adapter {
         }
         match expr {
             Expr::Lit { value: LitVal::Bool(value), .. } => out.add(*value, Vec::new()),
+            Expr::Name { ident, .. } => {
+                let Some(Value::Bool(t)) = env.get(ident) else {
+                    out.unresolved = true;
+                    return out;
+                };
+                let (Some(on), Some(off)) = (Term::literal(1).le(*t, 0), t.le(Term::literal(0), 0))
+                    else { out.unresolved = true; return out; };
+                self.record_feasible(&mut out, true, vec![on]);
+                self.record_feasible(&mut out, false, vec![off]);
+            }
             Expr::Unary { op: "not", operand, .. } => {
                 out = self.condition(operand, env, depth + 1);
                 for (truth, _) in &mut out.routes {
@@ -266,11 +290,7 @@ impl Adapter {
                     prefix.push(bound);
                 }
                 for (truth, guard) in candidates {
-                    match self.reachable(&guard) {
-                        Outcome::Feasible(_) => out.add(truth, guard),
-                        Outcome::Contradiction => {}
-                        Outcome::Inconclusive => out.unresolved = true,
-                    }
+                    self.record_feasible(&mut out, truth, guard);
                 }
             }
             _ => out.unresolved = true,
@@ -292,9 +312,39 @@ fn scalar(ty: &TypeRef, name: &str) -> bool {
     ty.name == name && ty.args.is_empty()
 }
 
+fn witness_args(source: &str, name: &str, witness: &[i32]) -> Option<Vec<RuntimeValue>> {
+    let module = parse_module(source).ok()?;
+    let decl = module.functions.iter().find(|decl| decl.name == name)?;
+    if witness.len() != decl.params.len() {
+        return None;
+    }
+    decl.params.iter().zip(witness).map(|(param, number)| {
+        if scalar(&param.ty, "Int32") {
+            Some(RuntimeValue::Int(i64::from(*number)))
+        } else if scalar(&param.ty, "Bool") {
+            match number {
+                0 => Some(RuntimeValue::Bool(false)),
+                1 => Some(RuntimeValue::Bool(true)),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }).collect()
+}
+
+fn witness_json(source: &str, name: &str, witness: &[i32]) -> Option<String> {
+    let values = witness_args(source, name, witness)?.into_iter().map(|value| match value {
+        RuntimeValue::Int(n) => Some(n.to_string()),
+        RuntimeValue::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }).collect::<Option<Vec<_>>>()?;
+    Some(format!("[{}]", values.join(",")))
+}
+
 fn replay(source: &str, name: &str, witness: &[i32]) -> Option<usize> {
     let engine = Rc::new(Engine::load(source).ok()?);
-    let args = witness.iter().map(|n| RuntimeValue::Int(i64::from(*n))).collect();
+    let args = witness_args(source, name, witness)?;
     let mut instance = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).ok()?;
     instance.call(name, args);
     instance.root_false_postcondition()
@@ -323,10 +373,17 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
     let mut entry = Env::new();
     for (index, p) in decl.params.iter().enumerate() {
         adapter.step()?;
-        if !scalar(&p.ty, "Int32") {
+        let slot = Term { slot: index + 1, offset: 0 };
+        let value = if scalar(&p.ty, "Int32") {
+            Value::Int(slot)
+        } else if scalar(&p.ty, "Bool") {
+            adapter.assumptions.push(Term::literal(0).le(slot, 0)?);
+            adapter.assumptions.push(slot.le(Term::literal(1), 0)?);
+            Value::Bool(slot)
+        } else {
             return None;
-        }
-        entry.insert(p.name.clone(), Value::Int(Term { slot: index + 1, offset: 0 }));
+        };
+        entry.insert(p.name.clone(), value);
     }
     let body = Body { source, name, entry, ensures: &decl.ensures };
     let verdict = body.check_entry(&mut adapter, &decl.body.stmts, &decl.requires, eligibility, 0);
@@ -526,6 +583,17 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn boolean_witnesses_are_checked_and_not_coerced_to_integers() {
+        let source = include_str!("../../../tests/fixtures/solver_parity/bool_quote_wrong.air");
+        assert!(witness_args(source, "quote", &[2, 7]).is_none());
+        assert!(witness_args(source, "quote", &[1]).is_none());
+        assert_eq!(witness_json(source, "quote", &[0, 7]).as_deref(), Some("[false,7]"));
+        assert_eq!(witness_json(source, "quote", &[1, 7]).as_deref(), Some("[true,7]"));
+        assert_eq!(replay(source, "quote", &[1, 7]), Some(1));
+        assert_eq!(replay(source, "quote", &[0, 7]), None);
+    }
+
+    #[test]
     fn admitted_entry_is_distinct_from_unresolved_entry() {
         let source = r#"module demo.fee version "0.1.0"
 fn quote(x: Int32) -> Result[Int32, String] effects []
@@ -618,6 +686,8 @@ fn quote({params}) -> Result[Int32, String] effects []
             "promise_reversed", "promise_second_fee", "promise_second_fee_wrong",
             "promise_first_fee_fault_later", "entry_two_bands", "entry_second_band_wrong",
             "entry_split_both_reject", "entry_later_rejection_fault_first",
+            "bool_quote_opt_in", "bool_quote_disabled", "bool_quote_wrong",
+            "bool_quote_equality",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
@@ -631,7 +701,7 @@ fn quote({params}) -> Result[Int32, String] effects []
                 Verdict::Inconclusive => ("Inconclusive", "null".to_owned(), "null".to_owned()),
                 Verdict::Refuted { clause, witness } => {
                     assert_eq!(replay(source, "quote", &witness), Some(clause));
-                    ("Refuted", clause.to_string(), format!("{witness:?}"))
+                    ("Refuted", clause.to_string(), witness_json(source, "quote", &witness).unwrap())
                 }
             };
             // These are fixed fixture names; the only payload is scalar test data.

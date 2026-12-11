@@ -239,3 +239,12 @@ later requirements. It reports proved-empty only if all routes are ruled
 out and none remain uncertain. A feasible admitted route must pass a model
 recheck; it can establish witnessed entry without proving the unresolved
 siblings. A real replayed failure on such a route remains decisive.
+
+### Boolean inputs in the scalar adapter (D-05l)
+
+A Boolean parameter occupies a separate, exactly 0-or-1 bounded slot.
+The adapter recognizes the parameter or a local alias as a condition and
+supports equality and disequality between Boolean values. It does not
+coerce Boolean inputs to integers in expressions or replay. The interpreter
+and shared test runner receive actual typed Boolean values. This slice
+keeps the Int32 result type and does not model computed Boolean locals.
