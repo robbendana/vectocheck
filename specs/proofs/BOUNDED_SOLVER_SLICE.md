@@ -230,3 +230,12 @@ bounds and replayed to the matching root clause. An unresolved alternative
 prevents a proof but does not rule out a replayed failure on a sibling.
 The route budget applies across the whole function; preconditions remain
 in the earlier, narrower fragment.
+
+### Ordered alternatives in preconditions (D-05k)
+
+The test adapter uses the same route partitions for entry, branches and
+promises. A false requirement ends its own route without evaluating the
+later requirements. It reports proved-empty only if all routes are ruled
+out and none remain uncertain. A feasible admitted route must pass a model
+recheck; it can establish witnessed entry without proving the unresolved
+siblings. A real replayed failure on such a route remains decisive.

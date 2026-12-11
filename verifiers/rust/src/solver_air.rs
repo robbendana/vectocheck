@@ -278,60 +278,6 @@ impl Adapter {
         out
     }
 
-    fn claim(&mut self, expr: &Expr, env: &Env) -> Option<Vec<Bound>> {
-        self.boolean(expr, env, true)
-    }
-
-    // A returned conjunction is equivalent to the requested truth value
-    // under the current assumptions. None means that equivalence or safe
-    // evaluation could not be established, never that the path is empty.
-    fn boolean(&mut self, expr: &Expr, env: &Env, want: bool) -> Option<Vec<Bound>> {
-        self.step()?;
-        match expr {
-            Expr::Unary { op: "not", operand, .. } => self.boolean(operand, env, !want),
-            Expr::Binary { op, left, right, .. } if matches!(*op, "and" | "or") => {
-                let rhs_when = *op == "and";
-                let left_guard = self.boolean(left, env, rhs_when)?;
-                let mark = self.assumptions.len();
-                self.assumptions.extend_from_slice(&left_guard);
-                // Only a contradiction can justify skipping evaluation of the
-                // right operand. Arithmetic in it is checked under this guard.
-                let guarded = match solve(self.slots, &self.assumptions, &mut self.budget) {
-                    Outcome::Contradiction => Some((false, Vec::new())),
-                    Outcome::Feasible(_) => self.boolean(right, env, want).map(|rhs| (true, rhs)),
-                    Outcome::Inconclusive => None,
-                };
-                self.assumptions.truncate(mark);
-                let (reachable, rhs) = guarded?;
-                if !reachable {
-                    return truth_bounds(want != rhs_when);
-                }
-                if want == rhs_when {
-                    return Some(left_guard.into_iter().chain(rhs).collect());
-                }
-                // The other truth value is a disjunction. Collapse it only
-                // when the left guard is already forced by the outer context.
-                for bound in left_guard {
-                    if !self.proves(bound)? {
-                        return None;
-                    }
-                }
-                Some(rhs)
-            }
-            Expr::Binary { op, left, right, .. } => {
-                let bounds = self.comparison(op, left, right, env)?;
-                if want {
-                    Some(bounds)
-                } else if let [bound] = bounds.as_slice() {
-                    Some(vec![opposite(*bound)?])
-                } else {
-                    None
-                }
-            }
-            Expr::Lit { value: LitVal::Bool(value), .. } => truth_bounds(*value == want),
-            _ => None,
-        }
-    }
 }
 
 fn opposite(bound: Bound) -> Option<Bound> {
@@ -340,14 +286,6 @@ fn opposite(bound: Bound) -> Option<Bound> {
         right: bound.left,
         limit: (-1_i64).checked_sub(bound.limit)?,
     })
-}
-
-fn truth_bounds(is_true: bool) -> Option<Vec<Bound>> {
-    if is_true {
-        Some(vec![])
-    } else {
-        Some(vec![Term::literal(0).le(Term::literal(0), -1)?])
-    }
 }
 
 fn scalar(ty: &TypeRef, name: &str) -> bool {
@@ -390,32 +328,13 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
         }
         entry.insert(p.name.clone(), Value::Int(Term { slot: index + 1, offset: 0 }));
     }
-    // Establish emptiness only from preconditions that have already been
-    // evaluated. A later contradictory clause cannot hide an earlier fault.
-    for expr in &decl.requires {
-        match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
-            Outcome::Contradiction => {
-                *eligibility = Eligibility::ProvedEmpty;
-                return Some(Verdict::Verified);
-            }
-            Outcome::Feasible(_) => {}
-            Outcome::Inconclusive => return None,
-        }
-        let claim = adapter.claim(expr, &entry)?;
-        adapter.assumptions.extend(claim);
-    }
-    match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
-        Outcome::Contradiction => {
-            *eligibility = Eligibility::ProvedEmpty;
-            return Some(Verdict::Verified);
-        }
-        Outcome::Feasible(model) if adapter.valid_witness(&model) => {
-            *eligibility = Eligibility::Witnessed;
-        }
-        _ => return None,
-    }
     let body = Body { source, name, entry, ensures: &decl.ensures };
-    Some(body.walk(&mut adapter, &decl.body.stmts, body.entry.clone(), Vec::new(), 0))
+    let verdict = body.check_entry(&mut adapter, &decl.body.stmts, &decl.requires, eligibility, 0);
+    if verdict == Verdict::Verified && *eligibility == Eligibility::Unknown {
+        *eligibility = Eligibility::ProvedEmpty;
+    }
+    Some(verdict)
+
 }
 
 // Suspended outer blocks retain their own lexically scoped bindings.
@@ -430,6 +349,49 @@ struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
+    fn check_entry(
+        &self, adapter: &mut Adapter, statements: &'a [Stmt], mut requires: &'a [Expr],
+        eligibility: &mut Eligibility, depth: usize,
+    ) -> Verdict {
+        while let Some((expr, tail)) = requires.split_first() {
+            let paths = adapter.condition(expr, &self.entry, 0);
+            // A known false precondition rejects this route immediately.
+            // Unknown evaluation is not rejection, even if a later clause
+            // would be false for every input.
+            let mut passing: Vec<_> = paths.routes.into_iter()
+                .filter_map(|(truth, guard)| truth.then_some(guard)).collect();
+            let mut unresolved = paths.unresolved;
+            if !unresolved && passing.len() == 1 {
+                adapter.assumptions.extend(passing.pop().expect("one passing route"));
+                requires = tail;
+                continue;
+            }
+            if depth >= 64 && !passing.is_empty() {
+                return Verdict::Inconclusive;
+            }
+            for guard in passing {
+                let mark = adapter.assumptions.len();
+                adapter.assumptions.extend(guard);
+                let verdict = self.check_entry(adapter, statements, tail, eligibility, depth + 1);
+                adapter.assumptions.truncate(mark);
+                match verdict {
+                    Verdict::Refuted { .. } => return verdict,
+                    Verdict::Inconclusive => unresolved = true,
+                    Verdict::Verified => {}
+                }
+            }
+            return if unresolved { Verdict::Inconclusive } else { Verdict::Verified };
+        }
+        match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
+            Outcome::Contradiction => Verdict::Verified,
+            Outcome::Feasible(model) if adapter.valid_witness(&model) => {
+                *eligibility = Eligibility::Witnessed;
+                self.walk(adapter, statements, self.entry.clone(), Vec::new(), 0)
+            }
+            _ => Verdict::Inconclusive,
+        }
+    }
+
     fn walk(
         &self, adapter: &mut Adapter, mut statements: &'a [Stmt], mut env: Env,
         mut stack: Vec<Frame<'a>>, depth: usize,
@@ -564,6 +526,25 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn admitted_entry_is_distinct_from_unresolved_entry() {
+        let source = r#"module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+    requires x < 0 or x + 1 <= 100
+    ensures result == Ok(x)
+{ return Ok(x) }"#;
+        let correct = check(source, "quote", 50_000);
+        assert_eq!(correct, Report { verdict: Verdict::Inconclusive, eligibility: Eligibility::Witnessed });
+        let wrong = source.replace("{ return Ok(x) }", "{ return Ok(0) }");
+        let refuted = check(&wrong, "quote", 50_000);
+        assert_eq!(refuted.eligibility, Eligibility::Witnessed);
+        let Verdict::Refuted { witness, clause } = refuted.verdict else {
+            panic!("the admitted side has a real failed promise");
+        };
+        assert!(witness[0] < 0);
+        assert_eq!(replay(&wrong, "quote", &witness), Some(clause));
+    }
+
+    #[test]
     fn condition_caps_cannot_discard_an_unresolved_alternative() {
         let wrong = include_str!("../../../tests/fixtures/solver_parity/fee_split_positive.air");
         for budget in 0..256 {
@@ -608,10 +589,10 @@ fn quote({params}) -> Result[Int32, String] effects []
         let expr = &module.functions[0].requires[0];
         for budget in [1, 10, 30, 100, 1_000, 50_000] {
             let mut adapter = Adapter { slots: 1, assumptions: vec![], budget };
-            let result = adapter.claim(expr, &entry);
+            let result = adapter.condition(expr, &entry, 0);
             assert!(adapter.assumptions.is_empty(), "guard leaked at budget {budget}");
             if budget == 50_000 {
-                assert!(result.is_some());
+                assert!(!result.unresolved && !result.routes.is_empty());
             }
         }
     }
@@ -635,7 +616,8 @@ fn quote({params}) -> Result[Int32, String] effects []
             "fee_split_ordered", "fee_split_reversed", "fee_split_zero",
             "fee_split_positive", "fee_split_negation", "promise_ordered",
             "promise_reversed", "promise_second_fee", "promise_second_fee_wrong",
-            "promise_first_fee_fault_later",
+            "promise_first_fee_fault_later", "entry_two_bands", "entry_second_band_wrong",
+            "entry_split_both_reject", "entry_later_rejection_fault_first",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);
