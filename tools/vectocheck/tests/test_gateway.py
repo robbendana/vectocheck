@@ -701,6 +701,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.req("/mcp", sid=sid, raw=b'{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":NaN}}')[0], 400)
         deep = b'{"a":' * 6000 + b"1" + b"}" * 6000
         self.assertEqual(self.req("/mcp", sid=sid, raw=deep)[0], 400)
+        self.assertEqual(self.req("/mcp", {"jsonrpc": "2.0", "id": 3, "method": "ping", "params": {"s": "{" * 300}}, sid=sid)[0], 200)
 
         # Missing Content-Length returns 411
         conn = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=10)
