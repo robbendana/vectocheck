@@ -3,6 +3,7 @@
   vectocheck new <folder> "what you want"      Claude drafts it; VectoCheck verifies and loops until it passes
   vectocheck change <folder> "what to change"  revise an existing project the same way
   vectocheck check <folder>                    verify the contract, manifest and examples (no Claude needed)
+  vectocheck prove <target> [--entry E]        formally verify a pure AIR rule/policy with proof & replay
   vectocheck explain <folder>                  plain-English report of what the app may do
   vectocheck run <folder> <entry> key=value..  run an entrypoint for real
   vectocheck serve <folder> [--port 8765]      serve the entrypoints as a local JSON API
@@ -127,6 +128,150 @@ def cmd_explain(args) -> int:
     changes = proj.changes(files, rep) if rep.checked is not None else None
     print(json.dumps(explain_json(rep), indent=2) if args.json else explain(files, rep, changes))
     return 0 if rep.ok else 1
+
+
+def _resolve_prove_target(target: str, entry: str | None) -> tuple[Path, str, str | None]:
+    from .air import check_contract
+    p = Path(target)
+    manifest_entry = None
+    if p.is_dir():
+        air_path = p / "app.air"
+        if not air_path.is_file():
+            raise FileNotFoundError(f"no app.air found in {p}")
+        mf = p / "vectocheck.json"
+        if mf.is_file():
+            try:
+                eps = json.loads(mf.read_text(encoding="utf-8")).get("entrypoints", [])
+                if isinstance(eps, list) and len(eps) == 1 and isinstance(eps[0], str):
+                    manifest_entry = eps[0]
+            except (OSError, json.JSONDecodeError):
+                pass
+    elif p.is_file():
+        air_path = p
+    else:
+        raise FileNotFoundError(f"{p} not found")
+
+    source = air_path.read_text(encoding="utf-8")
+    if entry is not None:
+        return air_path, source, entry
+    if manifest_entry is not None:
+        return air_path, source, manifest_entry
+    checked, _ = check_contract(source)
+    if checked is not None:
+        fns = list(checked.module.functions)
+        if len(fns) == 1:
+            return air_path, source, fns[0]
+        if "decide" in checked.module.functions:
+            return air_path, source, "decide"
+    return air_path, source, None
+
+
+def cmd_prove(args) -> int:
+    from .policy_verifier import VerificationResult, verify_policy_source
+    from .proof_bundle import PROOF_ENGINE_VERSION, PROOF_SCHEMA, PROOF_SCOPE, verify_proof_bundle
+
+    if args.budget <= 0:
+        msg = f"invalid --budget {args.budget}: must be a positive integer"
+        if args.json:
+            print(json.dumps({"verdict": "Inconclusive", "reason_code": "BUDGET_EXHAUSTED", "reason": msg}, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 2
+
+    try:
+        _, source, entry = _resolve_prove_target(args.target, args.entry)
+    except FileNotFoundError as e:
+        if args.json:
+            print(json.dumps({"verdict": "Inconclusive", "reason_code": "MISSING_TARGET", "reason": str(e)}, indent=2))
+        else:
+            print(str(e), file=sys.stderr)
+        return 2
+
+    if args.verify_proof:
+        try:
+            bundle = json.loads(Path(args.verify_proof).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            msg = f"cannot read proof bundle '{args.verify_proof}': {e}"
+            if args.json:
+                print(json.dumps({"ok": False, "reason_code": "MALFORMED_PROOF", "reason": msg}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 2
+        if entry is None:
+            msg = "cannot infer entry function; pass --entry <name>"
+            if args.json:
+                print(json.dumps({"ok": False, "reason_code": "ENTRY_NOT_FOUND", "reason": msg}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 2
+        chk = verify_proof_bundle(
+            bundle,
+            source,
+            entry,
+            expected_engine_version=PROOF_ENGINE_VERSION,
+            require_non_vacuous=args.require_non_vacuous,
+            budget=args.budget,
+        )
+        payload = {
+            "ok": chk.ok,
+            "reason_code": chk.reason_code,
+            "reason": chk.reason,
+            "schema": PROOF_SCHEMA,
+            "engine_version": PROOF_ENGINE_VERSION,
+            "scope": PROOF_SCOPE,
+            "entry": entry,
+            "eligibility": chk.snapshot.eligibility if chk.snapshot else "unknown",
+            "activation_eligible": chk.snapshot.activation_eligible if chk.snapshot else False,
+            "source_sha256": chk.snapshot.source_sha256 if chk.snapshot else None,
+            "obligation_count": chk.snapshot.obligation_count if chk.snapshot else 0,
+            "admitted_witness": chk.snapshot.admitted_witness if chk.snapshot else None,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            status = "PROOF ACCEPTED" if chk.ok else "PROOF REJECTED"
+            print(f"{status} [{chk.reason_code}]: {chk.reason}")
+        return 0 if chk.ok else 1
+
+    if entry is None:
+        # Let verify_policy_source report BAD_AIR if syntax/type check failed, or ambiguous entry.
+        from .air import check_contract
+        _, prob = check_contract(source)
+        if prob is not None:
+            res = VerificationResult(verdict="Inconclusive", reason_code="BAD_AIR", reason=prob.render(with_hint=False))
+        else:
+            res = VerificationResult(verdict="Inconclusive", reason_code="ENTRY_NOT_FOUND",
+                                     reason="multiple functions found; pass --entry <name>")
+    else:
+        res = verify_policy_source(source, entry, budget=args.budget)
+
+    vacuous_rejected = args.require_non_vacuous and res.verdict == "Verified" and not res.activation_eligible
+    out_written = None
+    if args.out and res.verdict == "Verified" and res.proof_bundle is not None and not vacuous_rejected:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(res.proof_bundle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        out_written = str(out_path)
+
+    if args.json:
+        d = res.to_dict(include_proof=False)
+        if out_written is not None:
+            d["proof_out"] = out_written
+        if vacuous_rejected:
+            d["require_non_vacuous_failed"] = True
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+    else:
+        print(res.render())
+        if out_written is not None:
+            print(f"  proof bundle written: {out_written}")
+        if vacuous_rejected:
+            print("  rejected by --require-non-vacuous: policy has no witnessed normal result.")
+
+    if res.verdict == "Verified":
+        return 1 if vacuous_rejected else 0
+    if res.verdict == "Refuted":
+        return 1
+    return 2
 
 
 def _json_opt(text: str | None, what: str):
@@ -590,6 +735,17 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("folder")
         p.add_argument("--json", action="store_true")
         p.set_defaults(fn=fn)
+
+    from .proof_bundle import DEFAULT_BUDGET as _PROOF_DEFAULT_BUDGET
+    p = sub.add_parser("prove", help="verify an AIR function/policy with an independent proof bundle or replay counterexample")
+    p.add_argument("target", help="path to a .air file or project folder")
+    p.add_argument("--entry", help="function name to verify (auto-detected if unambiguous)")
+    p.add_argument("--out", metavar="PROOF_JSON", help="write verified vectocheck-proof/1 JSON bundle to PROOF_JSON")
+    p.add_argument("--verify-proof", metavar="PROOF_JSON", help="only run the independent proof checker against an existing bundle")
+    p.add_argument("--require-non-vacuous", action="store_true", help="refuse vacuous (proved_empty) rules")
+    p.add_argument("--budget", type=int, default=_PROOF_DEFAULT_BUDGET, help=f"verifier work budget (default {_PROOF_DEFAULT_BUDGET})")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_prove)
 
     p = sub.add_parser("run", help="run an entrypoint")
     p.add_argument("folder")
