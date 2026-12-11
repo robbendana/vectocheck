@@ -248,3 +248,12 @@ supports equality and disequality between Boolean values. It does not
 coerce Boolean inputs to integers in expressions or replay. The interpreter
 and shared test runner receive actual typed Boolean values. This slice
 keeps the Int32 result type and does not model computed Boolean locals.
+
+### One-level record inputs in the Rust adapter (D-05m)
+
+A named record parameter with up to eight Int32/Bool fields gets a separate
+slot per field in declared order, with up to 32 scalar slots across inputs.
+Projection uses the named field in that parameter's record, including through
+a local alias. Typed witness reconstruction uses the same declared layout
+without relying on sorted runtime field order. Nested shapes, record returns
+and record-wide equality remain outside this slice.

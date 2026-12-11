@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, rc::Rc};
 
 use crate::{
-    parse_module, solver::{solve, Bound, Outcome}, verify_air_source, Expr, LitVal, Stmt,
+    parse_module, solver::{solve, Bound, Outcome}, verify_air_source, Expr, LitVal, Stmt, TypeDecl, TypeDef,
     runtime::{Bindings, Engine, Value as RuntimeValue, DEFAULT_FUEL}, TypeRef,
 };
 
@@ -31,6 +31,7 @@ impl Term {
 enum Value {
     Int(Term),
     Bool(Term),
+    Record(usize),
     OkInt(Term),
 }
 
@@ -78,6 +79,7 @@ impl ConditionPaths {
 
 struct Adapter {
     slots: usize,
+    records: Vec<Env>,
     assumptions: Vec<Bound>,
     budget: usize,
 }
@@ -139,6 +141,10 @@ impl Adapter {
                 Value::Int(t) => Some(*t),
                 _ => None,
             },
+            Expr::Field { .. } => match self.value(expr, env)? {
+                Value::Int(t) => Some(t),
+                _ => None,
+            },
             Expr::Unary { op: "-", operand, .. } => match operand.as_ref() {
                 Expr::Lit { value: LitVal::Int(v), .. } => {
                     self.step()?;
@@ -178,6 +184,12 @@ impl Adapter {
         if let Expr::Name { ident, .. } = expr {
             self.step()?;
             return env.get(ident).copied();
+        }
+        if let Expr::Field { obj, name, .. } = expr {
+            self.step()?;
+            let Expr::Name { ident, .. } = obj.as_ref() else { return None };
+            let Value::Record(index) = env.get(ident)? else { return None };
+            return self.records.get(*index)?.get(name).copied();
         }
         if let Expr::Call { callee, args, .. } = expr {
             self.step()?;
@@ -229,12 +241,12 @@ impl Adapter {
         }
         match expr {
             Expr::Lit { value: LitVal::Bool(value), .. } => out.add(*value, Vec::new()),
-            Expr::Name { ident, .. } => {
-                let Some(Value::Bool(t)) = env.get(ident) else {
+            Expr::Name { .. } | Expr::Field { .. } => {
+                let Some(Value::Bool(t)) = self.value(expr, env) else {
                     out.unresolved = true;
                     return out;
                 };
-                let (Some(on), Some(off)) = (Term::literal(1).le(*t, 0), t.le(Term::literal(0), 0))
+                let (Some(on), Some(off)) = (Term::literal(1).le(t, 0), t.le(Term::literal(0), 0))
                     else { out.unresolved = true; return out; };
                 self.record_feasible(&mut out, true, vec![on]);
                 self.record_feasible(&mut out, false, vec![off]);
@@ -312,33 +324,128 @@ fn scalar(ty: &TypeRef, name: &str) -> bool {
     ty.name == name && ty.args.is_empty()
 }
 
+#[derive(Clone, Copy)]
+enum ScalarKind {
+    Int,
+    Bool,
+}
+
+impl ScalarKind {
+    fn from_type(ty: &TypeRef) -> Option<Self> {
+        if scalar(ty, "Int32") { Some(Self::Int) }
+        else if scalar(ty, "Bool") { Some(Self::Bool) }
+        else { None }
+    }
+
+    fn model(self, adapter: &mut Adapter) -> Option<Value> {
+        adapter.step()?;
+        adapter.slots += 1;
+        if adapter.slots > 32 { return None; }
+        let slot = Term { slot: adapter.slots, offset: 0 };
+        Some(match self {
+            Self::Int => Value::Int(slot),
+            Self::Bool => {
+                adapter.assumptions.push(Term::literal(0).le(slot, 0)?);
+                adapter.assumptions.push(slot.le(Term::literal(1), 0)?);
+                Value::Bool(slot)
+            }
+        })
+    }
+
+    fn decode(self, witness: &mut impl Iterator<Item = i32>) -> Option<RuntimeValue> {
+        let number = witness.next()?;
+        match (self, number) {
+            (Self::Int, n) => Some(RuntimeValue::Int(i64::from(n))),
+            (Self::Bool, 0) => Some(RuntimeValue::Bool(false)),
+            (Self::Bool, 1) => Some(RuntimeValue::Bool(true)),
+            _ => None,
+        }
+    }
+}
+
+enum ArgShape<'a> {
+    Scalar(ScalarKind),
+    Record(&'a str, Vec<(&'a str, ScalarKind)>),
+}
+
+impl<'a> ArgShape<'a> {
+    fn new(ty: &TypeRef, types: &'a [TypeDecl]) -> Option<Self> {
+        if let Some(kind) = ScalarKind::from_type(ty) {
+            return Some(Self::Scalar(kind));
+        }
+        if !ty.args.is_empty() { return None; }
+        let decl = types.iter().find(|decl| decl.name == ty.name)?;
+        let TypeDef::Record(fields) = &decl.definition else { return None };
+        if fields.is_empty() || fields.len() > 8 { return None; }
+        let fields = fields.iter().map(|(name, ty)| {
+            Some((name.as_str(), ScalarKind::from_type(ty)?))
+        }).collect::<Option<Vec<_>>>()?;
+        Some(Self::Record(&decl.name, fields))
+    }
+
+    fn model(&self, adapter: &mut Adapter) -> Option<Value> {
+        match self {
+            Self::Scalar(kind) => kind.model(adapter),
+            Self::Record(_, fields) => {
+                let record = fields.iter().map(|(name, kind)| {
+                    Some(((*name).to_owned(), kind.model(adapter)?))
+                }).collect::<Option<Env>>()?;
+                let index = adapter.records.len();
+                adapter.records.push(record);
+                Some(Value::Record(index))
+            }
+        }
+    }
+
+    fn decode(&self, witness: &mut impl Iterator<Item = i32>) -> Option<RuntimeValue> {
+        match self {
+            Self::Scalar(kind) => kind.decode(witness),
+            Self::Record(name, fields) => {
+                let fields = fields.iter().map(|(key, kind)| {
+                    Some(((*key).to_owned(), kind.decode(witness)?))
+                }).collect::<Option<Vec<_>>>()?;
+                Some(RuntimeValue::record(name, fields))
+            }
+        }
+    }
+}
+
 fn witness_args(source: &str, name: &str, witness: &[i32]) -> Option<Vec<RuntimeValue>> {
     let module = parse_module(source).ok()?;
     let decl = module.functions.iter().find(|decl| decl.name == name)?;
-    if witness.len() != decl.params.len() {
+    let mut flat = witness.iter().copied();
+    let args = decl.params.iter().map(|param| {
+        ArgShape::new(&param.ty, &module.types)?.decode(&mut flat)
+    }).collect::<Option<Vec<_>>>()?;
+    flat.next().is_none().then_some(args)
+}
+
+// Fixture transport only: identifiers outside the simple ASCII grammar
+// are not emitted. The runtime sees typed values from ArgShape::decode.
+fn json_ident(s: &str) -> Option<String> {
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         return None;
     }
-    decl.params.iter().zip(witness).map(|(param, number)| {
-        if scalar(&param.ty, "Int32") {
-            Some(RuntimeValue::Int(i64::from(*number)))
-        } else if scalar(&param.ty, "Bool") {
-            match number {
-                0 => Some(RuntimeValue::Bool(false)),
-                1 => Some(RuntimeValue::Bool(true)),
-                _ => None,
-            }
-        } else {
-            None
+    Some(format!(r#""{s}""#))
+}
+
+fn json_value(value: &RuntimeValue) -> Option<String> {
+    match value {
+        RuntimeValue::Int(n) => Some(n.to_string()),
+        RuntimeValue::Bool(b) => Some(b.to_string()),
+        RuntimeValue::Record(name, fields) => {
+            let entries = fields.iter().map(|(key, value)| {
+                Some(format!("{}:{}", json_ident(key)?, json_value(value)?))
+            }).collect::<Option<Vec<_>>>()?;
+            Some(format!(r#"{{"type":{},"fields":{{{}}}}}"#, json_ident(name)?, entries.join(",")))
         }
-    }).collect()
+        _ => None,
+    }
 }
 
 fn witness_json(source: &str, name: &str, witness: &[i32]) -> Option<String> {
-    let values = witness_args(source, name, witness)?.into_iter().map(|value| match value {
-        RuntimeValue::Int(n) => Some(n.to_string()),
-        RuntimeValue::Bool(b) => Some(b.to_string()),
-        _ => None,
-    }).collect::<Option<Vec<_>>>()?;
+    let values = witness_args(source, name, witness)?.iter().map(json_value)
+        .collect::<Option<Vec<_>>>()?;
     Some(format!("[{}]", values.join(",")))
 }
 
@@ -356,7 +463,7 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
     }
     verify_air_source(source).ok()?;
     let module = parse_module(source).ok()?;
-    if !module.caps.is_empty() || !module.consts.is_empty() || !module.types.is_empty()
+    if !module.caps.is_empty() || !module.consts.is_empty()
         || module.functions.len() != 1 {
         return None;
     }
@@ -369,20 +476,10 @@ fn prove(source: &str, name: &str, budget: usize, eligibility: &mut Eligibility)
     if !scalar(ok, "Int32") || !scalar(err, "String") {
         return None;
     }
-    let mut adapter = Adapter { slots: decl.params.len(), assumptions: vec![], budget };
+    let mut adapter = Adapter { slots: 0, records: vec![], assumptions: vec![], budget };
     let mut entry = Env::new();
-    for (index, p) in decl.params.iter().enumerate() {
-        adapter.step()?;
-        let slot = Term { slot: index + 1, offset: 0 };
-        let value = if scalar(&p.ty, "Int32") {
-            Value::Int(slot)
-        } else if scalar(&p.ty, "Bool") {
-            adapter.assumptions.push(Term::literal(0).le(slot, 0)?);
-            adapter.assumptions.push(slot.le(Term::literal(1), 0)?);
-            Value::Bool(slot)
-        } else {
-            return None;
-        };
+    for p in &decl.params {
+        let value = ArgShape::new(&p.ty, &module.types)?.model(&mut adapter)?;
         entry.insert(p.name.clone(), value);
     }
     let body = Body { source, name, entry, ensures: &decl.ensures };
@@ -583,6 +680,22 @@ fn quote(x: Int32) -> Result[Int32, String] effects []
 "#;
 
     #[test]
+    fn record_layout_is_declared_order_and_rejects_wrong_shapes() {
+        let src = include_str!("../../../tests/fixtures/solver_parity/record_quote_wrong.air");
+        assert_eq!(replay(src, "quote", &[1, 7]), Some(1));
+        assert_eq!(replay(src, "quote", &[0, 7]), None);
+        assert!(witness_args(src, "quote", &[7, 1]).is_none());
+        assert!(witness_args(src, "quote", &[1, 7, 9]).is_none());
+        let nested = src.replace("type Quote = Record { wantsFee: Bool, amount: Int32 }",
+                                  "type Amount = Record { raw: Int32 }
+ type Quote = Record { wantsFee: Bool, amount: Amount }")
+            .replace(".amount", ".amount.raw");
+        assert!(verify_air_source(&nested).is_ok());
+        assert_eq!(check(&nested, "quote", 50_000),
+                   Report { verdict: Verdict::Inconclusive, eligibility: Eligibility::Unknown });
+    }
+
+    #[test]
     fn boolean_witnesses_are_checked_and_not_coerced_to_integers() {
         let source = include_str!("../../../tests/fixtures/solver_parity/bool_quote_wrong.air");
         assert!(witness_args(source, "quote", &[2, 7]).is_none());
@@ -656,7 +769,7 @@ fn quote({params}) -> Result[Int32, String] effects []
         let entry = Env::from([("x".to_owned(), Value::Int(Term { slot: 1, offset: 0 }))]);
         let expr = &module.functions[0].requires[0];
         for budget in [1, 10, 30, 100, 1_000, 50_000] {
-            let mut adapter = Adapter { slots: 1, assumptions: vec![], budget };
+            let mut adapter = Adapter { slots: 1, records: vec![], assumptions: vec![], budget };
             let result = adapter.condition(expr, &entry, 0);
             assert!(adapter.assumptions.is_empty(), "guard leaked at budget {budget}");
             if budget == 50_000 {
@@ -687,7 +800,8 @@ fn quote({params}) -> Result[Int32, String] effects []
             "promise_first_fee_fault_later", "entry_two_bands", "entry_second_band_wrong",
             "entry_split_both_reject", "entry_later_rejection_fault_first",
             "bool_quote_opt_in", "bool_quote_disabled", "bool_quote_wrong",
-            "bool_quote_equality",
+            "bool_quote_equality", "record_quote", "record_quote_wrong",
+            "record_quote_two_inputs", "record_quote_two_inputs_wrong",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);

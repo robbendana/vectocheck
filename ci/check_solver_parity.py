@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from vectocheck.air import check_contract
+from vectocheck.air import Record, check_contract
 from vectocheck.solver import _Replay, check_function
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,10 @@ EXPECTED = {
     "bool_quote_equality": ("Verified", "witnessed", None),
     "bool_quote_opt_in": ("Verified", "witnessed", None),
     "bool_quote_wrong": ("Refuted", "witnessed", 1),
+    "record_quote": ("Verified", "witnessed", None),
+    "record_quote_two_inputs": ("Verified", "witnessed", None),
+    "record_quote_two_inputs_wrong": ("Refuted", "witnessed", 1),
+    "record_quote_wrong": ("Refuted", "witnessed", 1),
     "early_amount": ("Inconclusive", "unknown", None),
     "guarded_debit": ("Verified", "witnessed", None),
     "guarded_fee": ("Verified", "witnessed", None),
@@ -81,11 +85,31 @@ BOUNDARY = {
     ),
     "bool_quote_wrong": (((False, 7), ("ok", 7)), ((True, 7), ("failed_promise", 1))),
     "bool_quote_equality": (((True, False, 7), ("rejected", 1)), ((True, True, 7), ("ok", 7))),
+    "record_quote": (
+        ((Record.make("Quote", {"amount": MAX, "wantsFee": False}),), ("ok", MAX)),
+        ((Record.make("Quote", {"amount": 99, "wantsFee": True}),), ("ok", 100)),
+    ),
+    "record_quote_two_inputs_wrong": (
+        ((Record.make("Quote", {"amount": 7, "wantsFee": True}),
+          Record.make("Quote", {"amount": 9, "wantsFee": False})), ("failed_promise", 1)),
+    ),
     "missing_fee": ((0, ("failed_promise", 2)), (MAX, ("rejected", 1))),
     "fee_sibling_unknown": (
         (MIN, ("fault", "Int32 overflow")), (0, ("ok", 0)), (1, ("ok", 1)),
     ),
 }
+
+
+def decode_witness_arg(value):
+    if type(value) in (bool, int):
+        return value
+    require(type(value) is dict and value.keys() == {"type", "fields"},
+            "Invalid encoded Rust record")
+    name, fields = value["type"], value["fields"]
+    require(type(name) is str and type(fields) is dict and
+            all(type(v) in (bool, int) for v in fields.values()),
+            "Invalid typed fields in Rust witness")
+    return Record.make(name, fields)
 
 
 def observe_quote(checked, value):
@@ -147,7 +171,7 @@ def main():
                 f"{name}: Python={python}, Rust={rust}, expected={EXPECTED[name]}")
         if verdict == "Refuted":
             replay = _Replay(checked)
-            replay.call("quote", witness)
+            replay.call("quote", [decode_witness_arg(value) for value in witness])
             require(replay.clause == clause, f"{name}: Rust witness did not replay in Python")
         else:
             require(witness is None, f"{name}: unexpected Rust counterexample")
