@@ -454,7 +454,7 @@ impl<'a> Body<'a> {
                     env.insert(name.clone(), value);
                 }
                 Stmt::Return { value, .. } => {
-                    return self.check_return(adapter, value, &env).unwrap_or(Verdict::Inconclusive);
+                    return self.check_return(adapter, value, &env);
                 }
                 Stmt::If { cond, then, orelse, .. } => {
                     if depth >= 64 {
@@ -484,25 +484,66 @@ impl<'a> Body<'a> {
         }
     }
 
-    fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Option<Verdict> {
-        let result = adapter.value(value, env)?;
-        if !matches!(result, Value::OkInt(_)) {
-            return None;
-        }
+    fn check_return(&self, adapter: &mut Adapter, value: &Expr, env: &Env) -> Verdict {
+        let Some(result @ Value::OkInt(_)) = adapter.value(value, env) else {
+            return Verdict::Inconclusive;
+        };
         let mut post_env = self.entry.clone();
         post_env.insert("result".into(), result);
-        for (index, expr) in self.ensures.iter().enumerate() {
-            let claim = adapter.claim(expr, &post_env)?;
-            for bound in &claim {
-                if let Some(witness) = adapter.countermodel(*bound)? {
-                    let clause = replay(self.source, self.name, &witness)?;
-                    return (clause == index + 1).then_some(Verdict::Refuted { clause, witness });
+        let mark = adapter.assumptions.len();
+        let verdict = self.check_ensures(adapter, &post_env, 0, 0);
+        adapter.assumptions.truncate(mark);
+        verdict
+    }
+
+    fn check_ensures(&self, adapter: &mut Adapter, env: &Env, mut index: usize, depth: usize) -> Verdict {
+        while let Some(expr) = self.ensures.get(index) {
+            let paths = adapter.condition(expr, env, 0);
+            let mut unresolved = paths.unresolved;
+            let mut passing = Vec::new();
+            for (truth, guard) in paths.routes {
+                if truth {
+                    passing.push(guard);
+                    continue;
+                }
+                let mark = adapter.assumptions.len();
+                adapter.assumptions.extend(guard);
+                let witness = match solve(adapter.slots, &adapter.assumptions, &mut adapter.budget) {
+                    Outcome::Feasible(witness) if adapter.valid_witness(&witness) => Some(witness),
+                    _ => None,
+                };
+                adapter.assumptions.truncate(mark);
+                if let Some(witness) = witness {
+                    if replay(self.source, self.name, &witness) == Some(index + 1) {
+                        return Verdict::Refuted { clause: index + 1, witness };
+                    }
+                }
+                unresolved = true;
+            }
+            index += 1;
+            if !unresolved && passing.len() == 1 {
+                adapter.assumptions.extend(passing.pop().expect("one passing route"));
+                continue;
+            }
+            if depth >= 64 {
+                return Verdict::Inconclusive;
+            }
+            for guard in passing {
+                let mark = adapter.assumptions.len();
+                adapter.assumptions.extend(guard);
+                let verdict = self.check_ensures(adapter, env, index, depth + 1);
+                adapter.assumptions.truncate(mark);
+                match verdict {
+                    Verdict::Refuted { .. } => return verdict,
+                    Verdict::Inconclusive => unresolved = true,
+                    Verdict::Verified => {}
                 }
             }
-            adapter.assumptions.extend(claim);
+            return if unresolved { Verdict::Inconclusive } else { Verdict::Verified };
         }
-        Some(Verdict::Verified)
+        Verdict::Verified
     }
+
 }
 
 fn check(source: &str, name: &str, budget: usize) -> Report {
@@ -592,7 +633,9 @@ fn quote({params}) -> Result[Int32, String] effects []
             "scoped_fee_fallthrough", "nested_fee_return", "fee_limit_ordered",
             "fee_limit_reversed", "fee_continuation_limit",
             "fee_split_ordered", "fee_split_reversed", "fee_split_zero",
-            "fee_split_positive", "fee_split_negation",
+            "fee_split_positive", "fee_split_negation", "promise_ordered",
+            "promise_reversed", "promise_second_fee", "promise_second_fee_wrong",
+            "promise_first_fee_fault_later",
             "missing_fee", "unguarded_fee", "unreachable_amount",
         ) {
             let report = check(source, "quote", 50_000);

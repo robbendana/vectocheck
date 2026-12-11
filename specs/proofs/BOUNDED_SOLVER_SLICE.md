@@ -220,3 +220,13 @@ that reach it. A condition with more than 64 retained routes, or an unknown
 route from unsupported syntax, arithmetic or budget, cannot yield a proof.
 A concrete failure on a covered route remains decisive after replay.
 Preconditions and postconditions still use the narrower representation.
+
+### Ordered alternatives in postconditions (D-05j)
+
+At a return, each promise splits into passing, failing and unresolved
+alternatives. Passing alternatives constrain the next promise on that route
+only. A failing alternative requires an input rechecked against the current
+bounds and replayed to the matching root clause. An unresolved alternative
+prevents a proof but does not rule out a replayed failure on a sibling.
+The route budget applies across the whole function; preconditions remain
+in the earlier, narrower fragment.
