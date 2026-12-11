@@ -8,6 +8,7 @@ use crate::solver::{check_cycle, solve, Bound, Outcome};
 const MAX_OBLIGATIONS: usize = 256;
 const MAX_ATOMS: usize = 1024;
 const MAX_SLOTS: usize = 32;
+const MAX_AIR_BYTES: usize = 16_384;
 
 // Opaque IDs assigned by the caller; translation and source addressing are
 // separate. Atom IDs are local to an obligation, not relaxation positions.
@@ -242,7 +243,7 @@ fn return_routes(
 
 impl AirManifest {
     fn derive(source: &str, function: &str) -> Option<Self> {
-        if source.len() > 16_384 { return None; }
+        if source.len() > MAX_AIR_BYTES { return None; }
         verify_air_source(source).ok()?;
         let module = parse_module(source).ok()?;
         let [decl] = module.functions.as_slice() else { return None };
@@ -390,4 +391,103 @@ fn detects_swapped_returns_at_positive_amount() {
     let mut runner = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
     runner.call("quote", vec![Value::Int(1)]);
     assert_eq!(runner.root_false_postcondition(), Some(1));
+}
+
+// An offline test artifact owns the exact bytes and entry name. Its contents
+// are untrusted until checked against the candidate independently. There is
+// no wire format, signature, or claim of applicability to a live policy.
+const SNAPSHOT_FORMAT: u8 = 1;
+const MAX_ENTRY_BYTES: usize = 256;
+
+#[derive(Clone)]
+struct AirProofArtifact {
+    format: u8,
+    source: Box<str>,
+    entry: Box<str>,
+    hints: Vec<Evidence>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SnapshotError {
+    UnsupportedFormat,
+    SizeOrBudget,
+    SourceMismatch,
+    EntryMismatch,
+    UnprovedImplication,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CheckedAirSnapshot<'a> {
+    source: &'a str,
+    entry: &'a str,
+}
+
+impl AirProofArtifact {
+    fn produce(source: &str, entry: &str, budget: &mut usize) -> Option<Self> {
+        if entry.len() > MAX_ENTRY_BYTES || source.len() > MAX_AIR_BYTES { return None; }
+        *budget = budget.checked_sub(source.len() + entry.len())?;
+        let hints = AirManifest::derive(source, entry)?.produce(budget)?;
+        Some(Self { format: SNAPSHOT_FORMAT, source: source.into(), entry: entry.into(), hints })
+    }
+
+    fn check<'a>(
+        &'a self, candidate_source: &str, candidate_entry: &str, budget: &mut usize,
+    ) -> Result<CheckedAirSnapshot<'a>, SnapshotError> {
+        if self.format != SNAPSHOT_FORMAT {
+            return Err(SnapshotError::UnsupportedFormat);
+        }
+        if self.source.len() > MAX_AIR_BYTES || candidate_source.len() > MAX_AIR_BYTES
+            || self.entry.len() > MAX_ENTRY_BYTES || candidate_entry.len() > MAX_ENTRY_BYTES
+        {
+            return Err(SnapshotError::SizeOrBudget);
+        }
+        *budget = budget.checked_sub(self.source.len() + self.entry.len())
+            .ok_or(SnapshotError::SizeOrBudget)?;
+        if self.source.as_bytes() != candidate_source.as_bytes() {
+            return Err(SnapshotError::SourceMismatch);
+        }
+        if self.entry.as_bytes() != candidate_entry.as_bytes() {
+            return Err(SnapshotError::EntryMismatch);
+        }
+        check_air_implication(&self.source, &self.entry, &self.hints, budget)
+            .ok_or(SnapshotError::UnprovedImplication)?;
+        // The interpreter test consumes this same immutable snapshot rather
+        // than loading whatever happens to be at a candidate path later.
+        Ok(CheckedAirSnapshot { source: &self.source, entry: &self.entry })
+    }
+}
+
+#[test]
+fn checked_snapshot_transfers_exact_source_and_entry_to_interpreter() {
+    use crate::runtime::{Bindings, Engine, Value, DEFAULT_FUEL};
+    use std::rc::Rc;
+    let mut candidate = TWO_RETURN_AIR.to_owned();
+    let artifact = AirProofArtifact::produce(&candidate, "quote", &mut 8192).unwrap();
+    let checked = artifact.check(&candidate, "quote", &mut 8192).unwrap();
+    // A later edit to the caller's copy does not alter what was checked.
+    candidate = candidate.replace("return Ok(amount)", "return Ok(0)");
+    assert_eq!(artifact.check(&candidate, "quote", &mut 8192), Err(SnapshotError::SourceMismatch));
+    let engine = Rc::new(Engine::load(checked.source).unwrap());
+    let mut interpreter = engine.with_bindings(Bindings::new(), DEFAULT_FUEL).unwrap();
+    assert!(matches!(interpreter.call(checked.entry, vec![Value::Int(7)]).as_variant(),
+        Some(("Ok", [Value::Int(7)]))));
+    assert_eq!(interpreter.root_false_postcondition(), None);
+}
+
+#[test]
+fn source_matching_and_evidence_validation_are_separate_requirements() {
+    let artifact = AirProofArtifact::produce(TWO_RETURN_AIR, "quote", &mut 8192).unwrap();
+    let whitespace = format!("{TWO_RETURN_AIR}\n");
+    assert!(check_air_implication(&whitespace, "quote", &artifact.hints, &mut 8192).is_some());
+    assert_eq!(artifact.check(&whitespace, "quote", &mut 8192), Err(SnapshotError::SourceMismatch));
+    assert_eq!(artifact.check(TWO_RETURN_AIR, "fee", &mut 8192), Err(SnapshotError::EntryMismatch));
+    assert_eq!(artifact.check(TWO_RETURN_AIR, "quote", &mut 0), Err(SnapshotError::SizeOrBudget));
+    let different_format = AirProofArtifact { format: 2, ..artifact.clone() };
+    assert_eq!(different_format.check(TWO_RETURN_AIR, "quote", &mut 8192), Err(SnapshotError::UnsupportedFormat));
+    let mut incomplete = artifact.clone();
+    incomplete.hints.pop();
+    assert_eq!(incomplete.check(TWO_RETURN_AIR, "quote", &mut 8192), Err(SnapshotError::UnprovedImplication));
+    let different_rule = TWO_RETURN_AIR.replace("ensures amount <= 100", "ensures amount <= 99");
+    let relabeled = AirProofArtifact { source: different_rule.clone().into(), ..artifact };
+    assert_eq!(relabeled.check(&different_rule, "quote", &mut 8192), Err(SnapshotError::UnprovedImplication));
 }
