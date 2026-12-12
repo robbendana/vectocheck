@@ -1,0 +1,11 @@
+module acceptance.budget version "1.0.0"
+
+fn quote(x0: Int32, x1: Int32, x2: Int32, x3: Int32, x4: Int32, x5: Int32, x6: Int32) -> Result[Int32, String]
+  effects []
+  ensures result == Ok(x0)
+{
+  if x0 != 0 and x1 != 0 and x2 != 0 and x3 != 0 and x4 != 0 and x5 != 0 and x6 != 0 {
+    return Ok(x0)
+  }
+  return Ok(x0)
+}

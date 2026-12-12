@@ -718,9 +718,12 @@ class TestAuditHardening(unittest.TestCase):
         # Initial event (seq=0) anchor failure: in-memory state does NOT commit,
         # and restart recovers the 1-event-ahead record using initial count=0 anchor.
         log = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(log.unanchored_tail)
+        self.assertIsNone(log.recovered_unanchored_seq)
         with mock.patch.object(log, "_write_anchor", return_value=Err("AuditAnchorIOError: disk full")):
             res = log.append({"event": "First"})
         self.assertIsInstance(res, Err)
+        self.assertTrue(log.unanchored_tail)
         self.assertEqual(log.head(), (0, "0" * 64))
         self.assertEqual(log.events(), [])
         # Further appends on the desynchronized instance refuse to drift multi-record lag.
@@ -731,10 +734,30 @@ class TestAuditHardening(unittest.TestCase):
         self.assertIsInstance(recovered, Ok)
         self.assertEqual(len(recovered.value), 1)
         reopened = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(reopened.unanchored_tail)
+        self.assertEqual(reopened.recovered_unanchored_seq, 0)
         self.assertEqual(reopened.head()[0], 1)
 
-        # Multi-record lag (anchor 2+ behind log) MUST be refused.
+        # Normal reopen when anchor already matches reports no unanchored tail recovery.
+        reopened_clean = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertIsNone(reopened_clean.recovered_unanchored_seq)
+
+        # Deferred anchor sync keeps .head on disk untouched and blocks appends until sync_unanchored_tail().
         anchor_path = self.path.with_name(self.path.name + ".head")
+        saved_anchor_before = anchor_path.read_bytes()
+        with mock.patch.object(reopened_clean, "_write_anchor", return_value=Err("AuditAnchorIOError: disk full")):
+            self.assertIsInstance(reopened_clean.append({"event": "DeferredEvent"}), Err)
+        self.assertEqual(anchor_path.read_bytes(), saved_anchor_before)
+        deferred = HashChainedAuditLog(self.path, hmac_key=KEY, defer_anchor_sync=True)
+        self.assertTrue(deferred.unanchored_tail)
+        self.assertEqual(deferred.recovered_unanchored_seq, 1)
+        self.assertEqual(anchor_path.read_bytes(), saved_anchor_before)
+        self.assertEqual(deferred.append({"event": "WhileDeferred"}), Err("AuditLogAnchorOutOfSync"))
+        self.assertIsInstance(deferred.sync_unanchored_tail(), Ok)
+        self.assertFalse(deferred.unanchored_tail)
+        self.assertIsInstance(deferred.append({"event": "AfterDeferredSync"}), Ok)
+        # Re-open cleanly once synced; restore single-event state for multi-lag check below.
+        reopened = HashChainedAuditLog(self.path, hmac_key=KEY)
         saved_anchor = anchor_path.read_text(encoding="utf-8")
         self.assertIsInstance(reopened.append({"event": "Two"}), Ok)
         self.assertIsInstance(reopened.append({"event": "Three"}), Ok)
@@ -743,6 +766,56 @@ class TestAuditHardening(unittest.TestCase):
             HashChainedAuditLog.verify_and_load_jsonl(self.path, hmac_key=KEY),
             Err("AuditLogTruncatedOrRolledBack"),
         )
+
+    def test_uncertain_write_fsync_and_partial_write_lock_out_appends(self):
+        # 1. os.fsync failure after _write_all leaves an unanchored tail, sets write_uncertain,
+        #    and locks out both future appends and live sync_unanchored_tail().
+        log = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(log.write_uncertain)
+        self.assertFalse(log.audit_write_uncertain)
+        real_fsync = os.fsync
+        with mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=OSError("simulated fsync EIO")):
+            res = log.append({"event": "UncertainFsync"})
+        self.assertIsInstance(res, Err)
+        self.assertTrue(res.error.startswith("AuditPersistenceUncertainIOError:"), res)
+        self.assertTrue(log.write_uncertain)
+        self.assertTrue(log.audit_write_uncertain)
+        self.assertFalse(log.unanchored_tail)
+        self.assertEqual(log.append({"event": "BlockedAfterUncertain"}), Err("AuditLogWriteUncertain"))
+        self.assertEqual(log.sync_unanchored_tail(), Err("AuditLogWriteUncertain"))
+
+        # Restart with defer_anchor_sync sees the 1-ahead unanchored event cleanly.
+        deferred = HashChainedAuditLog(self.path, hmac_key=KEY, defer_anchor_sync=True)
+        self.assertTrue(deferred.unanchored_tail)
+        self.assertTrue(deferred.audit_write_uncertain)
+        self.assertEqual(deferred.recovered_unanchored_seq, 0)
+        self.assertIsInstance(deferred.sync_unanchored_tail(), Ok)
+        self.assertFalse(deferred.audit_write_uncertain)
+
+        # 2. Partial os.write followed by OSError locks out appends and leaves truncated JSONL that fails startup.
+        partial_path = Path(self.tmp.name) / "partial_audit.jsonl"
+        log_p = HashChainedAuditLog(partial_path, hmac_key=KEY)
+        real_write = os.write
+
+        def write_partial_then_fail(fd: int, data) -> int:
+            n = real_write(fd, bytes(data)[:8])
+            if n < len(data):
+                raise OSError("simulated mid-write EIO")
+            return n
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.write", side_effect=write_partial_then_fail):
+            res_p = log_p.append({"event": "PartialBoom", "x": "1234567890"})
+        self.assertIsInstance(res_p, Err)
+        self.assertTrue(res_p.error.startswith("AuditPersistenceUncertainIOError:"), res_p)
+        self.assertTrue(log_p.write_uncertain)
+        self.assertTrue(log_p.audit_write_uncertain)
+        self.assertEqual(log_p.append({"event": "BlockedAfterPartial"}), Err("AuditLogWriteUncertain"))
+        loaded_p = HashChainedAuditLog.verify_and_load_jsonl(partial_path, hmac_key=KEY)
+        self.assertIsInstance(loaded_p, Err)
+        self.assertTrue(loaded_p.error.startswith("AuditParseError:"), loaded_p)
+        with self.assertRaises(RuntimeError):
+            HashChainedAuditLog(partial_path, hmac_key=KEY)
+        self.assertIsNotNone(real_fsync)
 
     def test_deep_copy_prevents_post_append_mutation(self):
         log = HashChainedAuditLog(self.path, hmac_key=KEY)

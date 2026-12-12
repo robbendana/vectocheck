@@ -1,0 +1,225 @@
+{
+  "schema": "vectocheck-acceptance/1",
+  "baseline_sha": "cb31188ea4b4d5cc38328937b7b7519935ad0402",
+  "branch": "solver/v0.7.0",
+  "note": "Locked fixed synthetic acceptance fixtures and expected answers recorded before v0.7.0 verifier and gateway implementation. Never mutate expected answers to make a failing check pass.",
+  "cases": [
+    {
+      "id": "shipping_standard_express_ok",
+      "rule": "Shipping: Standard is 800 cents and Express is 1,500 cents.",
+      "file": "shipping_quote_ok.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "interpreter_observations": [
+          {"args": [{"variant": "Standard"}], "outcome": "Ok", "value": 800},
+          {"args": [{"variant": "Express"}], "outcome": "Ok", "value": 1500}
+        ]
+      },
+      "baseline_status": "not_implemented_bundle_and_cli"
+    },
+    {
+      "id": "shipping_express_1400_bug",
+      "rule": "Same shipping contract, incorrect Express implementation returns 1,400 cents.",
+      "file": "shipping_quote_express_bug.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Refuted",
+        "eligibility": "witnessed",
+        "activation_eligible": false,
+        "failed_clause": 2,
+        "independent_proof_accepted": false,
+        "counterexample_must_replay_failed_clause": 2,
+        "interpreter_observations": [
+          {"args": [{"variant": "Standard"}], "outcome": "Ok", "value": 800},
+          {"args": [{"variant": "Express"}], "outcome": "EnsuresViolated", "clause": 2, "raw_body_discrepancy_cents": 100}
+        ]
+      },
+      "baseline_status": "not_implemented_cli_replay"
+    },
+    {
+      "id": "shipping_boundary_quote",
+      "rule": "Shipping quote with free threshold at 10,000 cents: >= 10000 returns 0, < 10000 Standard returns 800, < 10000 Express returns 1,500.",
+      "file": "shipping_quote_boundary.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "interpreter_observations": [
+          {"args": [{"type": "Order", "fields": {"tier": {"variant": "Standard"}, "order_cents": 9999}}], "outcome": "Ok", "value": 800},
+          {"args": [{"type": "Order", "fields": {"tier": {"variant": "Standard"}, "order_cents": 10000}}], "outcome": "Ok", "value": 0},
+          {"args": [{"type": "Order", "fields": {"tier": {"variant": "Express"}, "order_cents": 9999}}], "outcome": "Ok", "value": 1500},
+          {"args": [{"type": "Order", "fields": {"tier": {"variant": "Express"}, "order_cents": 10000}}], "outcome": "Ok", "value": 0}
+        ]
+      },
+      "baseline_status": "not_implemented_bundle_and_cli"
+    },
+    {
+      "id": "gateway_refund_policy_a",
+      "rule": "Isolated gateway approved policy A: pay.refund_payment below 50,000 cents is allowed (when calls_so_far in 0..9 and amount >= 1); at or above 50,000 cents needs human approval.",
+      "file": "gateway_refund_policy_a.air",
+      "entry": "decide",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "gateway_decisions": [
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 49999}, "calls_so_far": 0, "verdict": "allow"},
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 40000}, "calls_so_far": 0, "verdict": "allow"},
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 50000}, "calls_so_far": 0, "verdict": "ask"}
+        ]
+      },
+      "baseline_status": "not_implemented"
+    },
+    {
+      "id": "gateway_refund_policy_b_stale_proof",
+      "rule": "Candidate B changes threshold to 30,000 cents but supplies Policy A's proof evidence: proof check and gateway reload must decline B while keeping A active (40,000 remains allow under A; with no prior active policy, proof-required mode activates nothing).",
+      "file": "gateway_refund_policy_b.air",
+      "proof_from_file": "gateway_refund_policy_a.air",
+      "entry": "decide",
+      "expected": {
+        "bundle_check_accepted": false,
+        "reload_accepted": false,
+        "active_policy_after_failed_reload": "gateway_refund_policy_a.air",
+        "gateway_40000_outcome_with_a_active": "allow",
+        "fresh_start_with_stale_proof_activates": false
+      },
+      "baseline_status": "not_implemented"
+    },
+    {
+      "id": "gateway_refund_policy_b_fresh_proof",
+      "rule": "Candidate B with its own independently accepted proof and normal approval steps activates on reload; 40,000 cents now asks for human approval and audit logs the version change.",
+      "file": "gateway_refund_policy_b.air",
+      "entry": "decide",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "reload_accepted": true,
+        "gateway_decisions": [
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 29999}, "calls_so_far": 0, "verdict": "allow"},
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 30000}, "calls_so_far": 0, "verdict": "ask"},
+          {"server": "pay", "tool": "refund_payment", "args": {"amount_cents": 40000}, "calls_so_far": 0, "verdict": "ask"}
+        ]
+      },
+      "baseline_status": "not_implemented"
+    },
+    {
+      "id": "intermediate_overflow_not_verified",
+      "rule": "Formula (amount + 1) - 1 crosses Int32 MAX halfway through without an entry guard: must NOT return Verified from the final value alone; interpreter confirms Int32 overflow fault at 2147483647.",
+      "file": "intermediate_overflow.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Inconclusive",
+        "reason_code": "ARITHMETIC_RANGE_UNPROVED",
+        "activation_eligible": false,
+        "interpreter_observations": [
+          {"args": [0], "outcome": "Ok", "value": 0},
+          {"args": [2147483647], "outcome": "RuntimeFault", "detail": "Int32 overflow"}
+        ]
+      },
+      "baseline_status": "not_implemented_cli_and_reason_code"
+    },
+    {
+      "id": "optional_eq_early_return_ok",
+      "rule": "Optional field coupon: Option[Int32], equality 500 split into three routes (<500, ==500, >500), early return on ==500, fallback subtotal + 10.",
+      "file": "optional_eq_early_return.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "interpreter_observations": [
+          {"args": [{"type": "Order", "fields": {"subtotal": 100, "coupon": {"variant": "None"}}}], "outcome": "Ok", "value": 100},
+          {"args": [{"type": "Order", "fields": {"subtotal": 100, "coupon": {"variant": "Some", "args": [499]}}}], "outcome": "Ok", "value": 110},
+          {"args": [{"type": "Order", "fields": {"subtotal": 100, "coupon": {"variant": "Some", "args": [500]}}}], "outcome": "Ok", "value": 100},
+          {"args": [{"type": "Order", "fields": {"subtotal": 100, "coupon": {"variant": "Some", "args": [501]}}}], "outcome": "Ok", "value": 110}
+        ]
+      },
+      "baseline_status": "not_implemented"
+    },
+    {
+      "id": "optional_eq_early_return_bug",
+      "rule": "Broken early return c <= 500 instead of c == 500 breaks Some(c) for c < 500 while None, 500, and >500 pass.",
+      "file": "optional_eq_early_return_bug.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Refuted",
+        "eligibility": "witnessed",
+        "activation_eligible": false,
+        "failed_clause": 1,
+        "independent_proof_accepted": false
+      },
+      "baseline_status": "not_implemented"
+    },
+    {
+      "id": "vacuous_contradictory_entry",
+      "rule": "Contradictory entry requires amount > 100 and amount < 50: no admitted witness exists; cannot activate in proof-required mode.",
+      "file": "vacuous_contradictory_entry.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Verified",
+        "reason_code": "VERIFIED_VACUOUS",
+        "eligibility": "proved_empty",
+        "activation_eligible": false,
+        "proof_required_activation_allowed": false
+      },
+      "baseline_status": "not_implemented_activation_gate"
+    },
+    {
+      "id": "unsupported_multiplication",
+      "rule": "Multiplication operator outside bounded difference-constraints scope must return Inconclusive naming unsupported construct and decline activation.",
+      "file": "unsupported_feature.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Inconclusive",
+        "reason_code": "UNSUPPORTED_CONSTRUCT",
+        "activation_eligible": false
+      },
+      "baseline_status": "not_implemented_cli_and_reason_code"
+    },
+    {
+      "id": "budget_exhausted_routes",
+      "rule": "Condition with 7 disequalities exceeds bounded route/work cap: must return Inconclusive and decline activation.",
+      "file": "budget_exhausted.air",
+      "entry": "quote",
+      "expected": {
+        "verdict": "Inconclusive",
+        "reason_code": "BUDGET_EXHAUSTED",
+        "activation_eligible": false
+      },
+      "baseline_status": "not_implemented_cli_and_reason_code"
+    },
+    {
+      "id": "bounded_approval_local_state",
+      "rule": "Bounded local state model (step in 0..10, amount_cents in 0..1000000): Transfer >= 50000 without approval cannot return Go. Explicit bounded local claim only, not unbounded cross-call session history.",
+      "file": "bounded_approval_state.air",
+      "entry": "step_guard",
+      "expected": {
+        "verdict": "Verified",
+        "eligibility": "witnessed",
+        "activation_eligible": true,
+        "failed_clause": null,
+        "independent_proof_accepted": true,
+        "interpreter_observations": [
+          {"args": [{"type": "LocalState", "fields": {"action": {"variant": "Transfer"}, "amount_cents": 50000, "approved": false, "step": 1}}], "outcome": "Ok", "value": {"variant": "NeedApproval"}},
+          {"args": [{"type": "LocalState", "fields": {"action": {"variant": "Transfer"}, "amount_cents": 50000, "approved": true, "step": 1}}], "outcome": "Ok", "value": {"variant": "Go"}}
+        ]
+      },
+      "baseline_status": "not_implemented_bundle_and_cli"
+    }
+  ]
+}

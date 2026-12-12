@@ -8,7 +8,8 @@
     "argument limits enforced before the policy runs",
     "policies the gateway must refuse to load",
     "static typing catches a policy return type error (solved in 0.6.0)",
-    "frontier: gateway policy ensures falsification"
+    "gateway policy ensures falsification (solved in 0.7.0)",
+    "frontier: nonlinear gateway policy ensures falsification"
   ],
   "checks": [
     {
@@ -28,7 +29,8 @@
         "policy_wrong_verdicts.air",
         "policy_unverifiable.air",
         "policy_type_error.air",
-        "frontier_policy_ensures_broken.air"
+        "frontier_policy_ensures_broken.air",
+        "frontier_policy_nonlinear_ensures_broken.air"
       ]
     }
   ]

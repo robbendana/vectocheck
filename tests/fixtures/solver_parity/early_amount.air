@@ -1,0 +1,6 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+    requires x + 1 > 0
+    requires false
+    ensures result == Ok(x + 1)
+{ let amount = 1 + x return Ok(amount) }

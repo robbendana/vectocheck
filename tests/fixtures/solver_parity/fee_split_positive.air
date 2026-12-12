@@ -1,0 +1,4 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+  ensures result == Ok(x)
+{ if x != 0 { if x < 0 { return Ok(x) } return Ok(-1) } return Ok(x) }

@@ -38,6 +38,7 @@ from typing import Any, Callable
 
 from . import __version__
 from . import mcp_server as local
+from ._json_guard import strict_json_loads as _strict_json
 from .mcp_server import Server, ToolError
 from .project import CONTRACT, EXAMPLES, INTENT, MANIFEST, Files, Project, validate
 from . import workflow as wf
@@ -1073,19 +1074,7 @@ def _html(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def _no_nan(tok: str) -> Any:
-    raise ValueError(f"non-finite JSON number {tok!r}")
-
-
-def _strict_json(raw: bytes) -> Any:
-    def no_dupes(pairs):
-        d = {}
-        for k, v in pairs:
-            if k in d:
-                raise ValueError(f"duplicate key {k!r}")
-            d[k] = v
-        return d
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes, parse_constant=_no_nan)
+# strict JSON helper imported from ._json_guard
 
 
 def serve(host: str = "127.0.0.1", port: int = 8788) -> ThreadingHTTPServer:

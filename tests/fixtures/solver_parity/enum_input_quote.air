@@ -1,0 +1,11 @@
+module demo.tier version "0.1.0"
+type Tier = Union { Standard, Express, Economy }
+fn quote(tier: Tier, amount: Int32) -> Result[Int32, String] effects []
+  requires amount >= 0 and amount <= 1000
+  ensures tier != Express or result == Ok(amount + 50)
+  ensures tier == Express or result == Ok(amount)
+{
+  let chosen = tier
+  if chosen == Express { return Ok(amount + 50) }
+  return Ok(amount)
+}

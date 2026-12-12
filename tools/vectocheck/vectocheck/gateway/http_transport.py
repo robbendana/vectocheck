@@ -7,10 +7,11 @@
   GET    /admin                   small approvals page (needs the admin token)
   GET    /admin/approvals         pending and decided approvals (admin token)
   POST   /admin/approvals/<id>    {"approve": true|false} (admin token)
+  POST   /admin/reload            atomic verified policy reload (admin token)
 
 Security:
   * Bearer tokens. VECTOCHECK_GATEWAY_TOKENS (comma-separated) may call tools;
-    VECTOCHECK_GATEWAY_ADMIN_TOKENS may only approve. Each token is at least 32 characters and
+    VECTOCHECK_GATEWAY_ADMIN_TOKENS may approve calls and trigger verified reloads. Each token is at least 32 characters and
     compared in constant time. Without client tokens the gateway only listens on this computer.
   * Origin is checked on every request that carries one (DNS-rebinding defence); only origins in
     `allowed_origins` pass. On loopback the Host header must be loopback too.
@@ -26,12 +27,15 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from .._json_guard import MAX_JSON_DEPTH, strict_json_loads as _strict_json
 from .core import Gateway, Session
 from .protocol import err, handle
 
@@ -74,19 +78,7 @@ def _match(presented: str | None, tokens: list[bytes]) -> bytes | None:
     return found
 
 
-def _no_nan(tok: str) -> Any:
-    raise ValueError(f"non-finite JSON number {tok!r}")
-
-
-def _strict_json(raw: bytes) -> Any:
-    def no_dupes(pairs):
-        d = {}
-        for k, v in pairs:
-            if k in d:
-                raise ValueError(f"duplicate key {k!r}")
-            d[k] = v
-        return d
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes, parse_constant=_no_nan)
+# strict JSON helpers imported from .._json_guard
 
 
 def _parse_host(raw: str) -> str:
@@ -385,7 +377,26 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                 return
             p = self._path()
             if p == "/healthz":
-                return self._send(200, {"ok": True, "gateway": gw.cfg.name, "policy_sha256": gw.policy.sha256})
+                with gw._lock:
+                    pol = gw.policy
+                    act_source = gw._activation_source
+                    act_durable = gw._durable
+                    rec_req = gw._recovery_required
+                    rec_reason = gw._recovery_reason
+                payload: dict[str, Any] = {
+                    "ok": not rec_req,
+                    "gateway": gw.cfg.name,
+                    "policy_sha256": pol.sha256,
+                    "policy_version": pol.version,
+                    "proof_required": gw.cfg.proof_required,
+                    "proof_status": pol.proof_info.get("proof_status"),
+                    "activation_source": act_source,
+                    "durable": act_durable,
+                    "recovery_required": rec_req,
+                }
+                if rec_req:
+                    payload["recovery_reason"] = rec_reason
+                return self._send(503 if rec_req else 200, payload)
             if p == base_path:
                 return self._send(405, {"error": "this gateway does not open an SSE stream"}, {"Allow": "POST, DELETE, OPTIONS"})
             if p == admin_base and admin_tokens:
@@ -411,6 +422,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
             if not self._guard():
                 return
             p = self._path()
+            if p == admin_base + "/reload":
+                return self._post_reload()
             if p.startswith(admin_base + "/approvals/"):
                 return self._post_approval(p[len(admin_base + "/approvals/"):])
             if p != base_path:
@@ -451,6 +464,48 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                 return self._send(202, None, headers)
             self._send(200, out if isinstance(msg, list) else out[0], headers)
 
+        def _post_reload(self):
+            by = self._admin()
+            if by is None:
+                return
+            body = self._body()
+            if body is ...:
+                return
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "reload body must be a JSON object"})
+            unknown = set(body) - {"policy", "proof", "policy_sha256"}
+            if unknown:
+                return self._send(400, {"error": f"unknown reload keys: {sorted(unknown)}"})
+            base_dir = gw.cfg.path.parent.resolve()
+
+            def resolve_local(raw: Any, field: str) -> Path | None | object:
+                if raw is None:
+                    return None
+                if not isinstance(raw, str) or not raw.strip() or "\x00" in raw or Path(raw).is_absolute():
+                    return ...
+                try:
+                    cand = (base_dir / raw).resolve()
+                except (OSError, ValueError):
+                    return ...
+                if cand != base_dir and base_dir not in cand.parents:
+                    return ...
+                return cand
+
+            pol_path = resolve_local(body.get("policy"), "policy")
+            proof_path = resolve_local(body.get("proof"), "proof")
+            if pol_path is ... or proof_path is ...:
+                return self._send(400, {"error": "policy and proof paths must stay inside the gateway config directory"})
+            sha = body.get("policy_sha256")
+            if sha is not None and (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha)):
+                return self._send(400, {"error": "policy_sha256 must be 64 lowercase hex characters"})
+            res = gw.reload_policy(
+                policy_path=pol_path,
+                proof_path=proof_path,
+                policy_sha256=sha,
+                actor=by,
+            )
+            self._send(200 if res.ok else 409, res.as_dict())
+
         def _post_approval(self, aid: str):
             by = self._admin()
             if by is None:
@@ -466,6 +521,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                 return self._send(404, {"error": str(e)})
             except ValueError as e:
                 return self._send(409, {"error": str(e)})
+            except RuntimeError as e:
+                return self._send(503, {"error": str(e)})
             self._send(200, {"approval": v})
 
     return Handler

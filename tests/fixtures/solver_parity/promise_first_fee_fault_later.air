@@ -1,0 +1,5 @@
+module demo.fee version "0.1.0"
+fn quote(x: Int32) -> Result[Int32, String] effects []
+  ensures result != Ok(0)
+  ensures x + 1 > x
+{ return Ok(0) }

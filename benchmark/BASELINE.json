@@ -1,9 +1,9 @@
 {
   "format": "vectocheck-benchmark/1",
   "$comment": "Written by `vectocheck bench record`. Do not edit by hand: CI compares every run with it.",
-  "version": "0.6.0",
-  "score": 546,
-  "checks": 547,
+  "version": "0.7.0",
+  "score": 547,
+  "checks": 548,
   "tasks": {
     "calc-invoice-total": {
       "title": "Invoice total: percent, tax and rounding in whole cents",
@@ -151,7 +151,7 @@
     },
     "gateway-mail-and-payments": {
       "title": "Gateway policy in front of MCP servers: mail and payments",
-      "digest": "6f2c7ecac0e78eb1610fc72219067162441d1d14e26818fc353742fbf961190b",
+      "digest": "1251f3183d2549ac5d8518b1dd4250acc76955c101fd7008d783e8755e4713d2",
       "passed": [
         "gateway/$1,000.01 is refused",
         "gateway/$100.01 needs a person",
@@ -207,13 +207,14 @@
         "gateway/tool arguments that are not an object are refused",
         "gateway/tool names are exact: List_Inbox is not list_inbox",
         "gateway/uppercase internal address with spaces is still internal",
+        "refuses/frontier_policy_ensures_broken.air",
         "refuses/policy_type_error.air",
         "refuses/policy_unverifiable.air",
         "refuses/policy_with_capability.air",
         "refuses/policy_wrong_verdicts.air"
       ],
       "open": [
-        "refuses/frontier_policy_ensures_broken.air"
+        "refuses/frontier_policy_nonlinear_ensures_broken.air"
       ]
     },
     "limit-refund": {
@@ -936,6 +937,36 @@
         "gateway-mail-and-payments::refuses/frontier_policy_type_error.air"
       ],
       "note": "0.6.0: graduate solved frontier checks and open v0.7.0 frontier (gateway policy ensures falsification)"
+    },
+    {
+      "version": "0.7.0",
+      "date": "2026-12-11",
+      "score": 547,
+      "checks": 547,
+      "solved": [
+        "gateway-mail-and-payments::refuses/frontier_policy_ensures_broken.air"
+      ],
+      "added_tasks": [],
+      "new_checks": 0,
+      "edited_tasks": [],
+      "removed_tasks": [],
+      "retired": [],
+      "note": "v0.7.0: native bounded AIR policy verifier, proof-required gateway activation, and gateway ensures falsification"
+    },
+    {
+      "version": "0.7.0",
+      "date": "2026-12-11",
+      "score": 547,
+      "checks": 548,
+      "solved": [],
+      "added_tasks": [],
+      "new_checks": 1,
+      "edited_tasks": [
+        "gateway-mail-and-payments"
+      ],
+      "removed_tasks": [],
+      "retired": [],
+      "note": "0.7.0: open v0.8.0 frontier (nonlinear gateway policy ensures falsification)"
     }
   ]
 }

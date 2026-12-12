@@ -15,16 +15,17 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT License"></a>
-  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/release-v0.6.0-f59e0b?style=flat-square" alt="VectoCheck v0.6.0"></a>
+  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/version-v0.7.0-f59e0b?style=flat-square" alt="VectoCheck v0.7.0"></a>
   <a href="ci/check_zero_deps.py"><img src="https://img.shields.io/badge/dependencies-zero-10b981?style=flat-square" alt="Zero Dependencies"></a>
   <a href="https://vectocheck.vercel.app"><img src="https://img.shields.io/badge/hosted%20MCP-live-0ea5e9?style=flat-square" alt="Hosted MCP Live"></a>
-  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/benchmark-546%2F547-10b981?style=flat-square" alt="Benchmark 546 of 547"></a>
+  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/benchmark-547%2F548-10b981?style=flat-square" alt="Benchmark 547 of 548"></a>
 </p>
 
 <p align="center">
   <a href="#why-teams-add-vectocheck">Why VectoCheck</a> ·
   <a href="#two-ways-to-use-vectocheck">Two Tracks</a> ·
   <a href="#three-verdicts-and-tamper-evident-audit">Safety Gate</a> ·
+  <a href="#how-both-tracks-work-from-a-to-z">A-to-Z Workflows</a> ·
   <a href="#case-studies-and-real-proof">Real Proof</a> ·
   <a href="#get-started-in-5-minutes">5-Minute Setup</a> ·
   <a href="#under-the-hood">Under the Hood</a> ·
@@ -35,6 +36,8 @@
 ---
 
 ## Why Teams Add VectoCheck
+
+**What changed in v0.7.0:** Previously, a passing set of examples showed that the rule worked for those examples. The built-in verifier can now prove a supported AIR rule across the inputs it covers, show an exact input that breaks it, or say it couldn’t decide. If you turn on proof-required mode, the live gateway checks the proof against the exact policy it loads. Edit that policy and the old proof no longer applies. You can run the verifier locally without an external solver.
 
 AI models write code fast and call live tools fast. When a hard company rule sits only inside a prompt, long chats or untrusted incoming text can push an agent right past the line you drew.
 
@@ -251,12 +254,14 @@ For Windows PowerShell plus Codex and Antigravity local wiring, see [`docs/SETUP
 
 ### Verify Your Setup in 30 Seconds
 
-| Check | Command or Step | What You Should See |
+Run these checks from the v0.7.0 checkout:
+
+| Check | Command | What you should see |
 | :--- | :--- | :--- |
-| **1. Hosted MCP live** | `curl -sf https://vectocheck.vercel.app/healthz` | JSON containing `"ok": true`, `"version": "0.6.0"`, and all `12` tool names |
-| **2. Local CLI &amp; plugin** | `bin/vectocheck doctor` | `VectoCheck 0.6.0: OK (Python 3.12, verifier and runtime load, plugin pinned 0.6.0)` |
-| **3. Safety gateway demo** | `bin/vectocheck gateway check tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json` | Policy hash verified and **`23 of 23 examples pass.`** |
-| **4. Full local test gate** | `python ci/verify_all.py` | Zero-dep audit, Python plus Rust verifiers, `71` exploit vectors rejected, parity fuzzers, engines, and `546/547` benchmark green |
+| **Local CLI** | `bin/vectocheck doctor` | VectoCheck 0.7.0 reports that the verifier and runtime load. |
+| **Local gateway demo** | `bin/vectocheck gateway check tools/vectocheck/examples/gateway_demo/vectocheck-gateway.json` | The policy and its mock examples pass validation. |
+
+The hosted MCP service is separate from your local checkout and may run a different version. See [Setup](docs/SETUP.md) for local integration and Windows commands.
 
 ---
 
@@ -283,7 +288,7 @@ The contract itself is the program: `specs/contracts/agent_harness.air` is verif
 | `inspector/dashboard/` | `vectocheck_dashboard` loopback trace inspector (per-write approval UI showing exact `title`, `body`, and SHA-256 before writes execute) |
 | `tools/vectocheck/` | `vectocheck` CLI, scanner, mutator, test exporter, drift guard, hosted/local MCP server |
 | `tools/vectocheck/vectocheck/gateway/` | Track 2 runtime MCP safety gateway (stdio and Streamable HTTP); demo in `tools/vectocheck/examples/gateway_demo/` |
-| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`546/547` on `v0.6.0`: solved static expression typing `E_TYPE_MISMATCH` and property-based `ensures` falsification `X_ENSURES_VIOLATED`; 1 open `v0.7.0` frontier check) |
+| `benchmark/` | 11 benchmark tasks recorded in `BASELINE.json` (`547/548` on `v0.7.0`: offline `vectocheck-proof/1` verifier, proof-required gateway activation/reload, and gateway `ensures` falsification; `1` open `v0.8.0` nonlinear frontier check) |
 | `api/`, `vercel.json`, `deploy/vercel/` | Vercel entry points for Track 1 hosted tools (`/`, `/mcp-tools`, `/api/tools`, `/healthz`) and Track 2 token-gated gateway demo (`/mcp`, `/admin`, `/api/mcp`, `/api/mock`) |
 | `.claude-plugin/`, `skills/`, `commands/`, `hooks/`, `bin/` | Claude Code plugin, marketplace, auto-verify hooks, and 4 portable `SKILL.md` playbooks |
 | `tests/redteam/` | End-to-end red-team tests, 250-iteration property fuzzer, Python/Rust verifier and runtime differential fuzzers |
@@ -344,12 +349,11 @@ Set `VECTOCHECK_AUDIT_KEY` (hex, at least 32 hex characters) before starting the
 
 ---
 
-## Coming Next (v0.7.0)
+## New in v0.7.0
 
-In active development on branch `solver/v0.7.0` (everything above ships today in `v0.6.0`):
+VectoCheck can verify supported AIR rules without an external solver. **Verified** means an independent checker accepted the proof. **Refuted** means a counterexample was replayed by the interpreter. **Inconclusive** means VectoCheck did not establish either result.
 
-* **Built-in zero-dependency proof engine:** Moves from testing examples to mathematically proving `.air` rules across every reachable path in Python and Rust with zero external libraries. Returns **Verified** (double-checked by an independent proof certificate checker), **Refuted** (with a real replayed counterexample and zero false alarms), or **Inconclusive** on dynamic text transforms, closing the final open benchmark check (`547/547`).
-* **Opt-in multi-step session rules (`prior_tools`):** Adds trusted host-tracked session history without breaking existing `v0.6.0` policies, so the live gateway can block sequence risks across a session (for example, blocking outside sends after reading a private database).
+A proof-required gateway can activate the exact policy checked before deployment. See the [release evidence and supported scope](docs/RELEASE_EVIDENCE_v0.7.0.md) and the [gateway setup guide](docs/GATEWAY.md).
 
 ---
 

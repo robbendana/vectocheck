@@ -1,6 +1,6 @@
 {
   "format": "vectocheck-testvectors/1",
-  "generated_by": "vectocheck 0.6.0",
+  "generated_by": "vectocheck 0.7.0",
   "project": "newsletter-checker",
   "description": "Reads a draft, gets Claude's typo and tone feedback, and saves a final copy only if you approve.",
   "source": {

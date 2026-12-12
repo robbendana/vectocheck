@@ -1,6 +1,7 @@
 """`vectocheck gateway ...`: put a verified policy contract in front of MCP servers.
 
-  vectocheck gateway check <config>               verify the policy and run its examples (no servers started)
+  vectocheck gateway check <config>               verify the policy, proof (if required), and examples
+  vectocheck gateway prove <config> [--out P]     prove the policy and save a vectocheck-proof/1 bundle
   vectocheck gateway run <config>                 MCP gateway on stdio (point Claude Code / Desktop at this)
   vectocheck gateway serve <config> [--port N]    MCP gateway over Streamable HTTP (bearer tokens; see docs/GATEWAY.md)
   vectocheck gateway tools <config>               list the tools the gateway would expose
@@ -18,7 +19,7 @@ import time
 from pathlib import Path
 
 from .config import ConfigError, load_config
-from .policy import PolicyError, load_policy, run_policy_examples
+from .policy import PolicyError, load_verified_policy, run_policy_examples
 
 
 def _cfg(args, resolve_env: bool = True):
@@ -32,11 +33,18 @@ def _gateway(args):
 
 def cmd_check(args) -> int:
     cfg = _cfg(args, resolve_env=False)
-    pol = load_policy(cfg.policy_path)
+    pol = load_verified_policy(
+        cfg.policy_path,
+        proof_required=cfg.proof_required,
+        proof_path=cfg.proof_path,
+        expected_engine_version=cfg.proof_engine_version,
+        entry=cfg.proof_entry,
+        policy_sha256=cfg.policy_sha256,
+    )
     print(f"Policy {cfg.policy_path.name}: verified ({pol.module_name} {pol.version}), sha256 {pol.sha256}")
-    if cfg.policy_sha256 and cfg.policy_sha256 != pol.sha256:
-        print(f"  but the config pins policy_sha256 {cfg.policy_sha256}: the policy changed. Review it, then update the pin.")
-        return 1
+    if cfg.proof_required:
+        print(f"  proof verified: scope={pol.proof_info.get('proof_scope')} engine={pol.proof_info.get('proof_engine_version')} "
+              f"obligations={pol.proof_info.get('obligation_count')} eligibility={pol.proof_info.get('eligibility')}")
     if cfg.examples_path is None:
         print("No examples file configured; add \"examples\" to the config to promise behaviour.")
         return 0
@@ -53,6 +61,73 @@ def cmd_check(args) -> int:
     passed = sum(o.passed for o in outs)
     print(f"{passed} of {len(outs)} examples pass.")
     return 0 if passed == len(outs) and not probs else 1
+
+
+def cmd_prove(args) -> int:
+    from ..air import check_contract
+    from ..policy_verifier import verify_policy_source
+    from ..proof_bundle import BoundedReadError, MAX_SOURCE_BYTES, read_bounded_utf8_file
+    from .policy import check_interface
+
+    if args.budget <= 0:
+        msg = f"invalid --budget {args.budget}: must be a positive integer"
+        if args.json:
+            print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": "BUDGET_EXHAUSTED", "reason": msg}, indent=2))
+        else:
+            print(msg, file=sys.stderr)
+        return 2
+
+    cfg = _cfg(args, resolve_env=False)
+    try:
+        source, _ = read_bounded_utf8_file(
+            cfg.policy_path,
+            max_bytes=MAX_SOURCE_BYTES,
+            label="policy file",
+            missing_code="POLICY_UNREADABLE",
+            unreadable_code="POLICY_UNREADABLE",
+            oversize_code="BUDGET_EXHAUSTED",
+        )
+    except BoundedReadError as e:
+        if args.json:
+            print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": e.reason_code, "reason": e.reason}, indent=2))
+        else:
+            print(e.reason, file=sys.stderr)
+        return 2
+
+    checked, prob = check_contract(source)
+    if prob is None:
+        reasons = check_interface(checked)
+        if reasons:
+            msg = f"{cfg.policy_path.name} is not a gateway policy: " + "; ".join(reasons)
+            if args.json:
+                print(json.dumps({"ok": False, "verdict": "Inconclusive", "reason_code": "POLICY_INVALID", "reason": msg}, indent=2))
+            else:
+                print(msg, file=sys.stderr)
+            return 1
+
+    res = verify_policy_source(source, cfg.proof_entry, budget=args.budget)
+    out_path = Path(args.out).resolve() if args.out else cfg.proof_path
+    ok = res.verdict == "Verified" and res.activation_eligible
+    if ok and out_path is not None and res.proof_bundle is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(res.proof_bundle, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+    if args.json:
+        d = res.to_dict(include_proof=False)
+        d["ok"] = ok
+        if ok and out_path is not None:
+            d["proof_out"] = str(out_path)
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+    else:
+        print(res.render())
+        if ok and out_path is not None:
+            print(f"  proof bundle written: {out_path}")
+
+    if ok:
+        return 0
+    if res.verdict in ("Refuted", "Verified"):
+        return 1
+    return 2
 
 
 def cmd_run(args) -> int:
@@ -183,6 +258,13 @@ def add_subparser(sub) -> None:
         p = gs.add_parser(name, help=h)
         p.add_argument("config")
         p.set_defaults(fn=fn)
+    from ..proof_bundle import DEFAULT_BUDGET as _PROOF_BUDGET
+    p = gs.add_parser("prove", help="prove the gateway policy and optionally write its proof bundle")
+    p.add_argument("config")
+    p.add_argument("--out", metavar="PROOF_JSON", help="output path (defaults to `proof` in config if set)")
+    p.add_argument("--budget", type=int, default=_PROOF_BUDGET, help=f"verifier work budget (default {_PROOF_BUDGET})")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_prove)
     p = gs.add_parser("serve", help="run the gateway over Streamable HTTP")
     p.add_argument("config")
     p.add_argument("--host", default="127.0.0.1")

@@ -1,0 +1,25 @@
+module acceptance.bounded_approval version "1.0.0"
+
+type ActionKind = Union { Read, Transfer }
+type LocalState = Record { action: ActionKind, amount_cents: Int32, approved: Bool, step: Int32 }
+type Decision = Union { Go, NeedApproval, Deny }
+
+fn step_guard(s: LocalState) -> Result[Decision, String]
+  effects []
+  requires s.step >= 0 and s.step <= 10
+  requires s.amount_cents >= 0 and s.amount_cents <= 1000000
+  ensures s.action != Transfer or s.amount_cents < 50000 or s.approved or result != Ok(Go)
+{
+  if s.step >= 10 {
+    return Ok(Deny)
+  }
+  match s.action {
+    Read => { return Ok(Go) },
+    Transfer => {
+      if s.amount_cents >= 50000 and not s.approved {
+        return Ok(NeedApproval)
+      }
+      return Ok(Go)
+    }
+  }
+}

@@ -95,6 +95,10 @@ Put promised behaviour in a `policy_examples.json` next to it and `vectocheck ga
   "name": "demo",
   "policy": "policy.air",
   "policy_sha256": "optional: refuse to start if policy.air changed",
+  "proof_required": false,
+  "proof": "optional: policy.proof.json (required when proof_required is true)",
+  "proof_engine_version": "0.7.0",
+  "proof_entry": "decide",
   "examples": "policy_examples.json",
   "approval": "auto",
   "approval_ttl_seconds": 900,
@@ -200,12 +204,39 @@ vectocheck gateway serve vectocheck-gateway.json --host 0.0.0.0 --port 8787
 claude mcp add --transport http my-gateway https://your-host/mcp --header "Authorization: Bearer $VECTOCHECK_GATEWAY_TOKENS"
 ```
 
-Client tokens can call tools; admin tokens can only approve (at `/admin`). A token can't be both.
+Client tokens can call tools; admin tokens can approve held calls (at `/admin`) and trigger verified policy reloads (at `/admin/reload`). A token can't be both.
 Tokens are at least 32 characters and compared in constant time; sessions are tied to the token
 that opened them and every request after `initialize` must carry its `Mcp-Session-Id`.
 
 Set `VECTOCHECK_AUDIT_KEY` (hex, 32+ characters) to make the audit chain HMAC-keyed, so someone who can
 edit the log but doesn't have the key can't rewrite it.
+
+## Proof-required startup & atomic reload (v0.7.0)
+
+By default (`"proof_required": false`), gateway startup checks the `.air` syntax/types, `decide` signature, and `examples` without requiring a checked proof bundle. Setting `"proof_required": true` requires an accompanying `vectocheck-proof/1` bundle:
+
+```bash
+# 1. Prove the gateway policy offline and save its proof bundle
+vectocheck gateway prove vectocheck-gateway.json --out policy.proof.json
+
+# 2. Verify config, examples, and proof bundle together before running
+vectocheck gateway check vectocheck-gateway.json
+```
+
+When `proof_required` is `true`, the gateway reads both policy (`.air`, max `65_536` bytes) and proof (`.proof.json`, max `1_048_576` raw UTF-8 bytes pre-decode, `524_288` compact canonical JSON bytes) strictly in binary mode with zero `\r\n` normalization, verifies the bundle against the exact candidate bytes, `proof_entry` (`"decide"`), and `proof_engine_version` (`"0.7.0"`), requires an affirmative replayed normal (`Ok`) input witness (`VACUOUS_POLICY` is refused), and constructs the runtime `Policy` directly from the checked snapshot's immutable source bytes. Even when `proof_required` is `false`, any policy declaring non-empty `ensures` clauses that fails offline postcondition verification (`Refuted`) is refused cleanly at load time.
+
+**Live Reload, Two-Phase Durable Promotion, Crash Recovery & Rollback Contract:** During live operation, an operator can promote a verified policy without restarting via `Gateway.reload_policy(...)` or `POST /admin/reload` (admin bearer token required; `"policy"` and `"proof"` paths must remain inside the config directory). Any missing, oversized, non-UTF-8, tampered, vacuous, or wrong-version candidate fails closed with a `PolicyReloadRejected` audit event while preserving both the active in-memory policy and `state_dir/active_policy.json`. Promoted state updates use a recoverable two-phase commit so `active_policy.json`, `audit.jsonl`, and startup recovery agree:
+1. Phase 1 atomically writes and `fsync`s `state_dir/active_policy.json` (`vectocheck-gateway-active/1`) with `commit_state: "pending_audit"`, a unique `promotion_id`, and the validated `previous_state`. On any lock/write/`fsync`/`os.replace` failure, temporary files are cleaned up, `PolicyReloaded` is never written, `PolicyReloadRejected` (`ACTIVE_STATE_WRITE_FAILED`) is logged, the previous policy remains active in memory and on disk, and an explicit error (`ACTIVE_STATE_WRITE_FAILED`, HTTP `409`) is returned.
+2. Phase 2 records `PolicyReloaded(promotion_id)` to the hash-chained audit log.
+   - Any **uncertain audit write** — a partial write, post-open `write`/`fsync`/`close` I/O failure (`audit_write_uncertain`), or failing to update the `.head` checkpoint after `audit.jsonl` was appended (`audit_checkpoint_failed`) — immediately triggers `RECOVERY_REQUIRED` (`409` on `/admin/reload`, `recovery_required: true`), switches `/healthz` to HTTP `503`, and blocks all new tool actions, approval decisions, and further policy reloads until reconciliation (this applies equally to `reload_policy`, `call_tool`, and `decide_approval`). During reload, `active_policy.json` records `commit_state: "recovery_required"` best-effort while preserving `previous_state`.
+   - If writing `PolicyReloaded` fails cleanly **before** modifying `audit.jsonl` (`AUDIT_WRITE_FAILED`), `active_policy.json` immediately restores `previous_state` (or removes `active_policy.json` back to `boot_config`). If that restore succeeds, the previous policy remains active cleanly; if restoring `active_policy.json` **also** fails, the error is surfaced as `RECOVERY_REQUIRED` (`409`, `recovery_required: true`), `pending_audit` evidence is preserved on disk, `/healthz` returns `503`, and actions/approvals/reloads stay blocked until restart reconciles.
+3. Phase 3 clears `pending_audit` to `commit_state: "committed"` and swaps `self.policy`. On any restart, if `active_policy.json` is `pending_audit` or `recovery_required`, `Gateway.__init__` reconciles against the verified `audit.jsonl`:
+   - It rolls forward (`PolicyPromotionRecovered`, `outcome="rolled_forward"`) **only** when `commit_state == "pending_audit"` and `PolicyReloaded(promotion_id)` was cleanly checkpointed in the audit log;
+   - Otherwise (including when `audit.jsonl` had a 1-event-ahead unanchored `PolicyReloaded` or `recovery_required`), it verifies the exact previous/boot policy and proof via `load_verified_policy` before resuming, rolls back cleanly, and records the active policy and any superseded unanchored audit sequence in `PolicyPromotionRecovered` (`outcome="rolled_back"`). If audit log verification (e.g. truncated line from a partial write) or recovery policy/proof verification fails, startup refuses fail-closed and keeps the gateway unavailable until repaired. Explicit rollback is reloading Policy A with Policy A's proof bundle.
+
+**Filesystem Durability Scope & Compatibility:** Durable atomic `active_policy.json` persistence relies on local POSIX filesystems supporting atomic `rename(2)`, `fsync(2)`, and directory `fsync`, or local Windows NTFS supporting `os.replace` / `FlushFileBuffers`. Network filesystems without atomic rename/`fsync` guarantees (e.g. NFS) and ephemeral serverless `/tmp` mounts are out of scope for durable promotion across restarts. Existing `proof_required: false` configs remain backward-compatible for policies without `ensures` clauses; policies that explicitly declare `ensures` clauses and refute offline are refused at load time even in legacy mode.
+
+**Clean Package vs Checkout Features:** Installing from repo root (`pip install .`, `.whl`, or `.tar.gz`) provides `vectocheck`, `vectocheck.gateway`, `vectocheck_py`, `vectocheck_runtime`, and `vectocheck_runtime.lang` with zero external runtime dependencies for `prove`, `gateway prove/check/run/serve`, and `doctor`. Checkout-scoped authoring and benchmark commands (`vectocheck new`, `vectocheck change`, `vectocheck bench`) rely on repo-root `specs/`, `examples/`, and `benchmark/` directories. See [POLICY_VERIFIER.md](POLICY_VERIFIER.md) for the complete specification and [tools/vectocheck/examples/interview_demo/PRESENTER_SCRIPT.md](../tools/vectocheck/examples/interview_demo/PRESENTER_SCRIPT.md) for the local 90-second demo.
 
 ## Deploying to Vercel (`vectocheck.vercel.app/mcp`)
 
@@ -275,12 +306,17 @@ Not defended (by design or not yet):
 
 | Path | What it is |
 | :--- | :--- |
-| `tools/vectocheck/vectocheck/gateway/policy.py` | policy interface check, argument flattening, `decide`, examples |
-| `tools/vectocheck/vectocheck/gateway/core.py` | the gateway: tool catalog, pins, decisions, approvals, audit |
+| `tools/vectocheck/vectocheck/gateway/policy.py` | policy interface check, proof-required bundle validation, `decide`, examples |
+| `tools/vectocheck/vectocheck/policy_verifier.py` | offline policy prover (`Verified` / `Refuted` / `Inconclusive`) and `vectocheck-proof/1` emitter |
+| `tools/vectocheck/vectocheck/proof_bundle.py` | independent zero-trust AST obligation extractor and `vectocheck-proof/1` proof checker |
+| `tools/vectocheck/vectocheck/gateway/core.py` | the gateway: tool catalog, pins, decisions, atomic `reload_policy`, approvals, audit |
 | `tools/vectocheck/vectocheck/gateway/downstream.py` | MCP clients for stdio and Streamable HTTP servers |
-| `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports for clients |
+| `tools/vectocheck/vectocheck/gateway/stdio.py`, `http_transport.py`, `protocol.py` | MCP transports, `/healthz` proof metadata, and `/admin/reload` |
 | `tools/vectocheck/vectocheck/gateway/vercel.py`, `api/`, `vercel.json`, `deploy/vercel/` | serverless entry points and hosted config |
+| `docs/POLICY_VERIFIER.md` | bounded AIR policy verifier guide, limits, walkthrough, and acceptance evidence |
 | `tools/vectocheck/examples/gateway_demo/` | mock servers, `policy.air`, `policy_examples.json`, config |
-| `tools/vectocheck/tests/test_gateway.py` | 34 tests, including the attack cases above |
+| `tools/vectocheck/examples/interview_demo/` | repeatable 90-second CLI + gateway demo (`run_demo.py`, `PRESENTER_SCRIPT.md`) |
+| `tools/vectocheck/tests/test_gateway.py` | 38 core gateway tests, including attack cases |
+| `tools/vectocheck/tests/test_gateway_proof_activation.py` | local startup, reload, rollback, concurrency, and HTTP `/admin/reload` tests |
 
 Today the gateway evaluates policies using the Python VectoCheck runtime (`tools/vectocheck/vectocheck/gateway/policy.py`). The zero-dependency Rust and WebAssembly engine in `runtimes/engine/` is already built and verified for parity, so it can drop in without changing any policy files.

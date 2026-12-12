@@ -1,0 +1,9 @@
+module acceptance.unsupported version "1.0.0"
+
+fn quote(amount: Int32) -> Result[Int32, String]
+  effects []
+  requires amount >= 0 and amount <= 1000
+  ensures result == Ok(amount * 2)
+{
+  return Ok(amount * 2)
+}

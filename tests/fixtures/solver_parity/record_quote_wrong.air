@@ -1,0 +1,7 @@
+module demo.fee version "0.1.0"
+type Quote = Record { wantsFee: Bool, amount: Int32 }
+fn quote(q: Quote) -> Result[Int32, String] effects []
+  requires not q.wantsFee or q.amount < 2147483647
+  ensures not q.wantsFee or result == Ok(q.amount + 1)
+  ensures q.wantsFee or result == Ok(q.amount)
+{ return Ok(q.amount) }

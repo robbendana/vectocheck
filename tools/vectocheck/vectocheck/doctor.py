@@ -56,8 +56,11 @@ def doctor(cwd: Path) -> tuple[bool, str, list[str]]:
         details.append(f"verifier and runtime from {REPO_ROOT}")
     except Exception as e:  # report, never crash
         problems.append(f"verifier/runtime failed to load: {type(e).__name__}: {e}")
-        REPO_ROOT = Path(__file__).resolve().parents[3]
-    pins = plugin_versions(REPO_ROOT)
+        parents = Path(__file__).resolve().parents
+        REPO_ROOT = parents[3] if len(parents) > 3 else parents[-1]
+    pins = plugin_versions(REPO_ROOT) if (REPO_ROOT / ".claude-plugin").is_dir() else {}
+    if not pins:
+        details.append("installed package mode (repo plugin manifests not present)")
     for rel, v in pins.items():
         details.append(f"{rel} version {v}")
         if v != __version__:
@@ -72,5 +75,5 @@ def doctor(cwd: Path) -> tuple[bool, str, list[str]]:
     details.append(hooks)
     if problems:
         return False, f"VectoCheck {__version__}: NOT OK: " + "; ".join(problems), details
-    return True, (f"VectoCheck {__version__}: OK (Python {py[0]}.{py[1]}, verifier and runtime load, plugin pinned "
-                  f"{__version__}); {hooks}."), details
+    pin_note = f", plugin pinned {__version__}" if pins else ", installed package"
+    return True, (f"VectoCheck {__version__}: OK (Python {py[0]}.{py[1]}, verifier and runtime load{pin_note}); {hooks}."), details
