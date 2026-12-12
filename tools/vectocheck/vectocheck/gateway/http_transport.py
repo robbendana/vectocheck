@@ -521,6 +521,8 @@ def make_handler(gw: Gateway, tokens: list[bytes], admin_tokens: list[bytes], lo
                 return self._send(404, {"error": str(e)})
             except ValueError as e:
                 return self._send(409, {"error": str(e)})
+            except RuntimeError as e:
+                return self._send(503, {"error": str(e)})
             self._send(200, {"approval": v})
 
     return Handler

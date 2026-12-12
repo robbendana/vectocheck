@@ -742,8 +742,22 @@ class TestAuditHardening(unittest.TestCase):
         reopened_clean = HashChainedAuditLog(self.path, hmac_key=KEY)
         self.assertIsNone(reopened_clean.recovered_unanchored_seq)
 
-        # Multi-record lag (anchor 2+ behind log) MUST be refused.
+        # Deferred anchor sync keeps .head on disk untouched and blocks appends until sync_unanchored_tail().
         anchor_path = self.path.with_name(self.path.name + ".head")
+        saved_anchor_before = anchor_path.read_bytes()
+        with mock.patch.object(reopened_clean, "_write_anchor", return_value=Err("AuditAnchorIOError: disk full")):
+            self.assertIsInstance(reopened_clean.append({"event": "DeferredEvent"}), Err)
+        self.assertEqual(anchor_path.read_bytes(), saved_anchor_before)
+        deferred = HashChainedAuditLog(self.path, hmac_key=KEY, defer_anchor_sync=True)
+        self.assertTrue(deferred.unanchored_tail)
+        self.assertEqual(deferred.recovered_unanchored_seq, 1)
+        self.assertEqual(anchor_path.read_bytes(), saved_anchor_before)
+        self.assertEqual(deferred.append({"event": "WhileDeferred"}), Err("AuditLogAnchorOutOfSync"))
+        self.assertIsInstance(deferred.sync_unanchored_tail(), Ok)
+        self.assertFalse(deferred.unanchored_tail)
+        self.assertIsInstance(deferred.append({"event": "AfterDeferredSync"}), Ok)
+        # Re-open cleanly once synced; restore single-event state for multi-lag check below.
+        reopened = HashChainedAuditLog(self.path, hmac_key=KEY)
         saved_anchor = anchor_path.read_text(encoding="utf-8")
         self.assertIsInstance(reopened.append({"event": "Two"}), Ok)
         self.assertIsInstance(reopened.append({"event": "Three"}), Ok)

@@ -196,6 +196,7 @@ class HashChainedAuditLog:
         jsonl_path: Path | str | None = None,
         hmac_key: bytes | None = None,
         on_head: Callable[[int, str], None] | None = None,
+        defer_anchor_sync: bool = False,
     ) -> None:
         if hmac_key is not None:
             if not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < MIN_AUDIT_KEY_BYTES:
@@ -227,13 +228,17 @@ class HashChainedAuditLog:
                 anchor = self._read_anchor(anchor_path, self._key)
                 if isinstance(anchor, Err):
                     raise RuntimeError(f"Audit anchor for '{self._jsonl_path}' is unreadable: {anchor.error}")
-                # If we recovered a 1-event-ahead tail (or an empty log with no anchor yet), sync the anchor.
+                # If we recovered a 1-event-ahead tail (or an empty log with no anchor yet), sync now unless deferred.
                 if anchor.value is None or anchor.value[0] < len(self._events):
-                    if anchor.value is not None and anchor.value[0] < len(self._events):
+                    is_unanchored_tail = anchor.value is not None and anchor.value[0] < len(self._events)
+                    if is_unanchored_tail:
                         self._recovered_unanchored_seq = len(self._events) - 1
-                    synced = self._write_anchor(len(self._events), self._prev_hash)
-                    if isinstance(synced, Err):
-                        raise RuntimeError(f"Could not sync audit anchor for '{self._jsonl_path}': {synced.error}")
+                    if defer_anchor_sync and is_unanchored_tail:
+                        self._unanchored_tail = True
+                    else:
+                        synced = self._write_anchor(len(self._events), self._prev_hash)
+                        if isinstance(synced, Err):
+                            raise RuntimeError(f"Could not sync audit anchor for '{self._jsonl_path}': {synced.error}")
             else:
                 anchor = self._read_anchor(anchor_path, self._key)
                 if isinstance(anchor, Err):
@@ -338,9 +343,22 @@ class HashChainedAuditLog:
 
     @property
     def recovered_unanchored_seq(self) -> int | None:
-        """Sequence number of a 1-event-ahead unanchored tail synced during __init__, if any."""
+        """Sequence number of a 1-event-ahead unanchored tail detected during __init__, if any."""
         with self._lock:
             return self._recovered_unanchored_seq
+
+    def sync_unanchored_tail(self) -> Result[None, str]:
+        """Flush a deferred startup 1-event-ahead tail checkpoint to `<log>.head` and clear lockout."""
+        with self._lock:
+            if self._jsonl_path is None or not self._unanchored_tail:
+                return Ok(None)
+            if self._recovered_unanchored_seq is None or self._recovered_unanchored_seq != len(self._events) - 1:
+                return Err("AuditLogAnchorOutOfSync")
+            synced = self._write_anchor(len(self._events), self._prev_hash)
+            if isinstance(synced, Err):
+                return synced
+            self._unanchored_tail = False
+            return Ok(None)
 
     def append(self, event: dict[str, Any]) -> Result[None, str]:
         if not isinstance(event, dict):

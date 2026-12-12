@@ -1224,6 +1224,71 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         self.addCleanup(gw4.close)
         self.assertEqual(gw4.policy.version, "1.0.0")
 
+        # 3. Subcase (multi-restart safety): if Case 1 leaves active_policy.json in pending_audit AND Restart #1
+        # also fails to persist recovery_required, audit.jsonl.head MUST NOT advance so Restart #2 still rolls back.
+        d_m, cfg_m = self._setup_dir("checkpoint_multi_restart")
+        pol_mb = d_m / "policy_b.air"
+        pol_mb.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_mb = d_m / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_mb)
+
+        gw_m1 = Gateway(load_config(cfg_m), connect_fn=self.connect_fn)
+        state_m = gw_m1.active_state_path
+        audit_m = gw_m1.cfg.state_dir / "audit.jsonl"
+        anchor_m = audit_m.with_name("audit.jsonl.head")
+
+        m_replaces = {"n": 0}
+
+        def fail_m_anchor_and_second_state(src, dst):
+            if Path(dst) == anchor_m:
+                raise OSError("simulated .head failure")
+            if Path(dst) == state_m:
+                m_replaces["n"] += 1
+                if m_replaces["n"] == 2:
+                    raise OSError("simulated live recovery_required failure")
+            return real_replace(src, dst)
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.replace", side_effect=fail_m_anchor_and_second_state), \
+             mock.patch("vectocheck.gateway.core.os.replace", side_effect=fail_m_anchor_and_second_state):
+            res_m = gw_m1.reload_policy(pol_mb, proof_mb, actor="op-multi-fail")
+        self.assertFalse(res_m.ok)
+        self.assertEqual(res_m.reason_code, "RECOVERY_REQUIRED")
+        self.assertEqual(json.loads(state_m.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+        saved_head = anchor_m.read_bytes()
+        saved_audit = audit_m.read_bytes()
+        gw_m1.close()
+
+        # Restart #1 hits an active_policy.json write failure when trying to persist recovery_required:
+        # must fail closed WITHOUT advancing audit.jsonl.head or appending past the unanchored tail.
+        def fail_restart1_state(src, dst):
+            if Path(dst) == state_m:
+                raise OSError("simulated restart1 state write failure")
+            return real_replace(src, dst)
+
+        with mock.patch("vectocheck.gateway.core.os.replace", side_effect=fail_restart1_state):
+            with self.assertRaises(PolicyActivationError) as ctx_r1:
+                Gateway(load_config(cfg_m), connect_fn=self.connect_fn)
+        self.assertEqual(ctx_r1.exception.reason_code, "ACTIVE_STATE_WRITE_FAILED")
+        self.assertEqual(anchor_m.read_bytes(), saved_head)
+        self.assertEqual(audit_m.read_bytes(), saved_audit)
+        self.assertEqual(json.loads(state_m.read_text(encoding="utf-8"))["commit_state"], "pending_audit")
+
+        # Restart #2 with storage restored STILL detects the unanchored tail and rolls back to Policy A (1.0.0)!
+        gw_m2 = Gateway(load_config(cfg_m), connect_fn=self.connect_fn)
+        self.addCleanup(gw_m2.close)
+        self.assertEqual(gw_m2.policy.version, "1.0.0")
+        self.assertFalse(gw_m2._durable)
+        self.assertFalse(state_m.exists())
+        self.assertFalse(gw_m2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+        evs_m2 = HashChainedAuditLog.verify_and_load_jsonl(audit_m).value
+        rec_m = next(e for e in reversed(evs_m2) if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec_m["outcome"], "rolled_back")
+        self.assertEqual(rec_m["cause"], "audit_checkpoint_failed")
+        self.assertEqual(rec_m["active_policy_version"], "1.0.0")
+        ok_m_follow = gw_m2.reload_policy(pol_mb, proof_mb, actor="op-multi-followup")
+        self.assertTrue(ok_m_follow.ok, ok_m_follow)
+        self.assertEqual(ok_m_follow.active_policy_version, "2.0.0")
+
     def test_audit_and_restore_double_failure_requires_recovery_and_blocks_until_reconciled(self):
         import os
 

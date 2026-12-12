@@ -328,7 +328,11 @@ class Gateway:
         if audit_key is None:
             key_hex = os.environ.get(AUDIT_KEY_ENV, "").strip()
             audit_key = bytes.fromhex(key_hex) if key_hex else None
-        self.audit_log = HashChainedAuditLog(cfg.state_dir / "audit.jsonl", hmac_key=audit_key)
+        self.audit_log = HashChainedAuditLog(
+            cfg.state_dir / "audit.jsonl",
+            hmac_key=audit_key,
+            defer_anchor_sync=True,
+        )
         boot_policy_path = cfg.policy_path
         boot_proof_path = cfg.proof_path
         boot_policy_sha256 = cfg.policy_sha256
@@ -814,10 +818,17 @@ class Gateway:
         with self._active_state_lock:
             return self._read_active_state_unlocked()
 
+    def _finish_audit_anchor_sync(self) -> None:
+        if getattr(self.audit_log, "unanchored_tail", False):
+            res = self.audit_log.sync_unanchored_tail()
+            if isinstance(res, RtErr):
+                raise RuntimeError(f"Could not sync audit anchor for '{self.cfg.state_dir / 'audit.jsonl'}': {res.error}")
+
     def _load_and_recover_active_state(self) -> _ActivePolicyState | None:
         with self._active_state_lock:
             state = self._read_active_state_unlocked()
             if state is None or state.commit_state == "committed":
+                self._finish_audit_anchor_sync()
                 return state
 
             committed_ev = next(
@@ -836,7 +847,7 @@ class Gateway:
 
             if state.commit_state == "pending_audit" and committed_ev is not None and not unanchored_commit:
                 # Roll forward ONLY when PolicyReloaded(promotion_id) was cleanly checkpointed in audit log.
-                load_verified_policy(
+                cand_pol = load_verified_policy(
                     state.policy_path,
                     proof_required=self.cfg.proof_required,
                     proof_path=state.proof_path,
@@ -852,13 +863,14 @@ class Gateway:
                     self._write_state_bytes((json.dumps(committed, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
                 except OSError as exc:
                     raise PolicyActivationError("ACTIVE_STATE_WRITE_FAILED", f"recovery could not finalize state: {exc}") from None
+                self._finish_audit_anchor_sync()
                 if not self.audit({
                     "event": "PolicyPromotionRecovered",
                     "gateway": self.cfg.name,
                     "outcome": "rolled_forward",
                     "promotion_id": state.promotion_id,
-                    "policy_version": state.policy_version,
-                    "policy_sha256": state.policy_sha256,
+                    "policy_version": cand_pol.version,
+                    "policy_sha256": cand_pol.sha256,
                 }):
                     raise RuntimeError("could not write recovery audit record; refusing to start")
                 return self._parse_state_record(committed, allow_pending=False)
@@ -866,14 +878,19 @@ class Gateway:
             # Roll back: either audit checkpoint failed on the PolicyReloaded record, state recorded recovery_required,
             # or state stopped before PolicyReloaded(promotion_id) was persisted to audit log.
             if unanchored_commit and state.commit_state != "recovery_required":
-                # Persist recovery_required before verifying previous policy so even an aborted recovery cannot roll forward later.
+                # Must durably record recovery_required BEFORE advancing .head so failed restarts never lose this signal.
                 marked = dict(state.raw_dict)
                 marked["commit_state"] = "recovery_required"
                 marked["recovery_cause"] = "audit_checkpoint_failed"
                 try:
                     self._write_state_bytes((json.dumps(marked, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+                except OSError as exc:
+                    raise PolicyActivationError(
+                        "ACTIVE_STATE_WRITE_FAILED",
+                        f"recovery could not persist recovery_required state before syncing audit anchor: {exc}",
+                    ) from None
+
+            self._finish_audit_anchor_sync()
 
             cause = (
                 state.raw_dict.get("recovery_cause")
@@ -881,7 +898,7 @@ class Gateway:
             )
             prev_state = state.previous_state
             if prev_state is not None:
-                load_verified_policy(
+                prev_pol = load_verified_policy(
                     prev_state.policy_path,
                     proof_required=self.cfg.proof_required,
                     proof_path=prev_state.proof_path,
@@ -901,10 +918,10 @@ class Gateway:
                     "promotion_id": state.promotion_id,
                     "candidate_version": state.policy_version,
                     "candidate_sha256": state.policy_sha256,
-                    "reverted_to": prev_state.policy_version,
-                    "reverted_to_sha256": prev_state.policy_sha256,
-                    "active_policy_version": prev_state.policy_version,
-                    "active_policy_sha256": prev_state.policy_sha256,
+                    "reverted_to": prev_pol.version,
+                    "reverted_to_sha256": prev_pol.sha256,
+                    "active_policy_version": prev_pol.version,
+                    "active_policy_sha256": prev_pol.sha256,
                 }
                 if committed_ev is not None:
                     rec_ev["superseded_audit_seq"] = committed_ev["seq"]
@@ -1290,11 +1307,11 @@ class Gateway:
                     f"recovery required: {self._recovery_reason}; "
                     "policy-controlled actions are paused until state and audit are reconciled"
                 )
-        v = self.approvals.decide(aid, approve, by)
-        if not self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
-                           "approved": approve, "by": by}):
-            raise RuntimeError("could not write the audit log")
-        return v
+            v = self.approvals.decide(aid, approve, by)
+            if not self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
+                               "approved": approve, "by": by}):
+                raise RuntimeError("could not write the audit log")
+            return v
 
     def close(self) -> None:
         for s in list(self._clients):
