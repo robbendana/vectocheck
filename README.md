@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat-square" alt="MIT License"></a>
-  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/version-v0.7.0-f59e0b?style=flat-square" alt="VectoCheck v0.6.0"></a>
+  <a href="benchmark/README.md"><img src="https://img.shields.io/badge/version-v0.7.0-f59e0b?style=flat-square" alt="VectoCheck v0.7.0"></a>
   <a href="ci/check_zero_deps.py"><img src="https://img.shields.io/badge/dependencies-zero-10b981?style=flat-square" alt="Zero Dependencies"></a>
   <a href="https://vectocheck.vercel.app"><img src="https://img.shields.io/badge/hosted%20MCP-live-0ea5e9?style=flat-square" alt="Hosted MCP Live"></a>
   <a href="benchmark/README.md"><img src="https://img.shields.io/badge/benchmark-547%2F548-10b981?style=flat-square" alt="Benchmark 547 of 548"></a>
@@ -36,6 +36,8 @@
 ---
 
 ## Why Teams Add VectoCheck
+
+**What changed in v0.7.0:** Previously, a passing set of examples showed that the rule worked for those examples. The built-in verifier can now prove a supported AIR rule across the inputs it covers, show an exact input that breaks it, or say it couldn’t decide. If you turn on proof-required mode, the live gateway checks the proof against the exact policy it loads. Edit that policy and the old proof no longer applies. You can run the verifier locally without an external solver.
 
 AI models write code fast and call live tools fast. When a hard company rule sits only inside a prompt, long chats or untrusted incoming text can push an agent right past the line you drew.
 
