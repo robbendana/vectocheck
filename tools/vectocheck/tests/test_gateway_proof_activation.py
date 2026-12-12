@@ -1650,6 +1650,43 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         self.assertFalse(gw3_final._recovery_required)
         self.assertFalse(gw3_final.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
 
+        # 4. Concurrent uncertainty race during reload validation + _scan() uncertain audit failure on call_tool:
+        #    re-check _recovery_required after re-acquiring _lock (no pending_audit written) and return RECOVERY_REQUIRED on _scan() fault.
+        d4, cfg4 = self._setup_dir("uncertain_race_and_scan")
+        pol_b4 = d4 / "policy_b.air"
+        pol_b4.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_b4 = d4 / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b4)
+        gw4 = Gateway(load_config(cfg4), connect_fn=self.connect_fn)
+        from vectocheck.gateway import core as gw_core
+        real_lvp = gw_core.load_verified_policy
+
+        def race_lvp(*a, **kw):
+            out_pol = real_lvp(*a, **kw)
+            with mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=OSError(errno.EIO, "race fsync EIO")):
+                gw4.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+            return out_pol
+
+        with mock.patch("vectocheck.gateway.core.load_verified_policy", side_effect=race_lvp):
+            race_res = gw4.reload_policy(pol_b4, proof_b4, actor="op-race")
+        self.assertFalse(race_res.ok)
+        self.assertEqual(race_res.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(race_res.recovery_required)
+        self.assertFalse(gw4.active_state_path.exists())
+        gw4.close()
+
+        gw4_rec = Gateway(load_config(cfg4), connect_fn=self.connect_fn)
+        self.addCleanup(gw4_rec.close)
+        self.assertFalse(gw4_rec._recovery_required)
+        gw4_rec._catalog.clear()
+        gw4_rec._last_scan = 0.0
+        self.clients["pay"].list_tools = lambda: (_ for _ in ()).throw(RuntimeError("downstream down"))
+        with mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=OSError(errno.EIO, "scan fsync EIO")):
+            scan_out = gw4_rec.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})
+        self.assertTrue(scan_out["isError"])
+        self.assertEqual(scan_out["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(scan_out["structuredContent"]["recovery_required"])
+
 
 if __name__ == "__main__":
     unittest.main()

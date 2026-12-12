@@ -526,7 +526,9 @@ class Gateway:
                 return self._call(session, name, args, ask_human)
         except Exception as e:  # fail closed, never crash a transport
             self.audit({"event": "GatewayFault", "session": session.id, "error": f"{type(e).__name__}: {_clip(str(e))}"})
-            return text_result(f"Blocked: the gateway failed ({type(e).__name__}); nothing was forwarded.")
+            return self._audit_blocked_result(
+                f"Blocked: the gateway failed ({type(e).__name__}); nothing was forwarded."
+            )
 
     def _call(self, session: Session, name: Any, args: Any, ask_human: AskHuman | None) -> dict:
         session.last_seen = time.time()
@@ -1152,6 +1154,18 @@ class Gateway:
                 except (OSError, TimeoutError) as exc:
                     return _reject_write(exc)
                 stack.enter_context(self._lock)
+                if self._recovery_required:
+                    return self._failed_reload_result(
+                        reason_code="RECOVERY_REQUIRED",
+                        reason=(
+                            f"recovery required: {self._recovery_reason}; "
+                            "further reloads are blocked until state and audit are reconciled"
+                        ),
+                        prev=prev,
+                        activation_source=cur_source,
+                        durable=cur_durable,
+                        recovery_required=True,
+                    )
 
                 prev_state_bytes: bytes | None = None
                 prev_committed_dict: dict[str, Any] | None = None
