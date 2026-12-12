@@ -767,6 +767,56 @@ class TestAuditHardening(unittest.TestCase):
             Err("AuditLogTruncatedOrRolledBack"),
         )
 
+    def test_uncertain_write_fsync_and_partial_write_lock_out_appends(self):
+        # 1. os.fsync failure after _write_all leaves an unanchored tail, sets write_uncertain,
+        #    and locks out both future appends and live sync_unanchored_tail().
+        log = HashChainedAuditLog(self.path, hmac_key=KEY)
+        self.assertFalse(log.write_uncertain)
+        self.assertFalse(log.audit_write_uncertain)
+        real_fsync = os.fsync
+        with mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=OSError("simulated fsync EIO")):
+            res = log.append({"event": "UncertainFsync"})
+        self.assertIsInstance(res, Err)
+        self.assertTrue(res.error.startswith("AuditPersistenceUncertainIOError:"), res)
+        self.assertTrue(log.write_uncertain)
+        self.assertTrue(log.audit_write_uncertain)
+        self.assertFalse(log.unanchored_tail)
+        self.assertEqual(log.append({"event": "BlockedAfterUncertain"}), Err("AuditLogWriteUncertain"))
+        self.assertEqual(log.sync_unanchored_tail(), Err("AuditLogWriteUncertain"))
+
+        # Restart with defer_anchor_sync sees the 1-ahead unanchored event cleanly.
+        deferred = HashChainedAuditLog(self.path, hmac_key=KEY, defer_anchor_sync=True)
+        self.assertTrue(deferred.unanchored_tail)
+        self.assertTrue(deferred.audit_write_uncertain)
+        self.assertEqual(deferred.recovered_unanchored_seq, 0)
+        self.assertIsInstance(deferred.sync_unanchored_tail(), Ok)
+        self.assertFalse(deferred.audit_write_uncertain)
+
+        # 2. Partial os.write followed by OSError locks out appends and leaves truncated JSONL that fails startup.
+        partial_path = Path(self.tmp.name) / "partial_audit.jsonl"
+        log_p = HashChainedAuditLog(partial_path, hmac_key=KEY)
+        real_write = os.write
+
+        def write_partial_then_fail(fd: int, data) -> int:
+            n = real_write(fd, bytes(data)[:8])
+            if n < len(data):
+                raise OSError("simulated mid-write EIO")
+            return n
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.write", side_effect=write_partial_then_fail):
+            res_p = log_p.append({"event": "PartialBoom", "x": "1234567890"})
+        self.assertIsInstance(res_p, Err)
+        self.assertTrue(res_p.error.startswith("AuditPersistenceUncertainIOError:"), res_p)
+        self.assertTrue(log_p.write_uncertain)
+        self.assertTrue(log_p.audit_write_uncertain)
+        self.assertEqual(log_p.append({"event": "BlockedAfterPartial"}), Err("AuditLogWriteUncertain"))
+        loaded_p = HashChainedAuditLog.verify_and_load_jsonl(partial_path, hmac_key=KEY)
+        self.assertIsInstance(loaded_p, Err)
+        self.assertTrue(loaded_p.error.startswith("AuditParseError:"), loaded_p)
+        with self.assertRaises(RuntimeError):
+            HashChainedAuditLog(partial_path, hmac_key=KEY)
+        self.assertIsNotNone(real_fsync)
+
     def test_deep_copy_prevents_post_append_mutation(self):
         log = HashChainedAuditLog(self.path, hmac_key=KEY)
         nested = {"event": "Mut", "items": ["a", {"k": "v"}]}

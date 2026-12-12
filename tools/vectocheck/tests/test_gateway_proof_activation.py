@@ -1437,6 +1437,219 @@ fn decide(call: GatewayCall) -> Result[Verdict, String] effects []
         self.assertEqual(gw4.policy.version, "1.0.0")
         self.assertFalse(gw4.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
 
+    def test_uncertain_audit_writes_across_reload_call_and_approval_require_recovery(self):
+        import errno
+        import os
+
+        def http_req(base: str, method: str, path: str, body=None, *, token: str | None = ADMIN, sid: str | None = None):
+            hdrs = {}
+            if token:
+                hdrs["Authorization"] = f"Bearer {token}"
+            if sid:
+                hdrs["Mcp-Session-Id"] = sid
+            raw = None
+            if body is not None:
+                raw = json.dumps(body).encode("utf-8")
+                hdrs["Content-Type"] = "application/json"
+            r = urllib.request.Request(f"{base}{path}", data=raw, method=method, headers=hdrs)
+            try:
+                with urllib.request.urlopen(r, timeout=10) as resp:
+                    return resp.status, json.loads(resp.read().decode("utf-8")), dict(resp.headers)
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode("utf-8")), dict(e.headers)
+
+        # 1. Reload Phase 2 os.fsync failure after writing PolicyReloaded to audit.jsonl ->
+        #    immediately enters RECOVERY_REQUIRED (/healthz 503, blocks tool actions, approvals, and reloads),
+        #    preserves recovery evidence, rolls back cleanly on restart to Policy A, and allows follow-up reload.
+        d1, cfg1 = self._setup_dir("uncertain_reload_fsync")
+        pol_a1 = d1 / "policy_a.air"
+        proof_a1 = d1 / "policy_a.proof.json"
+        pol_a_sha = hashlib.sha256(pol_a1.read_bytes()).hexdigest()
+        pol_b1 = d1 / "policy_b.air"
+        pol_b_src = _read_acc("gateway_refund_policy_b.air")
+        pol_b1.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_b1 = d1 / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b1)
+
+        gw1 = Gateway(load_config(cfg1), connect_fn=self.connect_fn)
+        held1 = gw1.call_tool(Session(), "pay__refund_payment", {"amount_cents": 50000})
+        aid1 = held1["structuredContent"]["approval_id"]
+        calls_before_1 = len(self.clients["pay"].calls)
+        srv1 = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw1, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv1.serve_forever, daemon=True).start()
+        base1 = f"http://127.0.0.1:{srv1.server_address[1]}"
+
+        st_init, _, hdrs_init = http_req(
+            base1, "POST", "/mcp",
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}},
+            token=TOKEN,
+        )
+        self.assertEqual(st_init, 200)
+        sid1 = hdrs_init["Mcp-Session-Id"]
+
+        audit1 = gw1.cfg.state_dir / "audit.jsonl"
+        real_open1 = os.open
+        real_fsync1 = os.fsync
+        audit_fds1: set[int] = set()
+
+        def track_audit_open1(path, flags, mode=0o777, *a, **kw):
+            fd = real_open1(path, flags, mode, *a, **kw)
+            if Path(path) == audit1:
+                audit_fds1.add(fd)
+            return fd
+
+        def fail_audit_fsync1(fd: int) -> None:
+            if fd in audit_fds1:
+                audit_fds1.discard(fd)
+                raise OSError(errno.EIO, "simulated fsync EIO")
+            return real_fsync1(fd)
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.open", side_effect=track_audit_open1), \
+             mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=fail_audit_fsync1):
+            r_st, r_body, _ = http_req(base1, "POST", "/admin/reload", {"policy": "policy_b.air", "proof": "policy_b.proof.json"})
+        self.assertEqual(r_st, 409)
+        self.assertFalse(r_body["ok"])
+        self.assertEqual(r_body["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(r_body["recovery_required"])
+
+        hz_st, hz_body, _ = http_req(base1, "GET", "/healthz", token=None)
+        self.assertEqual(hz_st, 503)
+        self.assertFalse(hz_body["ok"])
+        self.assertTrue(hz_body["recovery_required"])
+
+        mcp_st, mcp_body, _ = http_req(
+            base1, "POST", "/mcp",
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "pay__refund_payment", "arguments": {"amount_cents": 40000}}},
+            token=TOKEN, sid=sid1,
+        )
+        self.assertEqual(mcp_st, 200)
+        self.assertEqual(mcp_body["result"]["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(len(self.clients["pay"].calls), calls_before_1)
+
+        ap_st, ap_body, _ = http_req(base1, "POST", f"/admin/approvals/{aid1}", {"approve": True})
+        self.assertEqual(ap_st, 409)
+        self.assertIn("recovery required", ap_body["error"].lower())
+
+        r2_st, r2_body, _ = http_req(base1, "POST", "/admin/reload", {"policy": "policy_a.air", "proof": "policy_a.proof.json"})
+        self.assertEqual(r2_st, 409)
+        self.assertEqual(r2_body["reason_code"], "RECOVERY_REQUIRED")
+        self.assertTrue(r2_body["recovery_required"])
+
+        state_disk_1 = json.loads(gw1.active_state_path.read_text(encoding="utf-8"))
+        self.assertEqual(state_disk_1["commit_state"], "recovery_required")
+        self.assertEqual(state_disk_1["recovery_cause"], "audit_write_uncertain")
+        srv1.shutdown()
+        srv1.server_close()
+        gw1.close()
+
+        gw1_rec = Gateway(load_config(cfg1), connect_fn=self.connect_fn)
+        self.addCleanup(gw1_rec.close)
+        self.assertEqual(gw1_rec.policy.version, "1.0.0")
+        self.assertEqual(gw1_rec.policy.sha256, pol_a_sha)
+        self.assertFalse(gw1_rec._recovery_required)
+        self.assertFalse(gw1_rec.active_state_path.exists())
+        evs1 = HashChainedAuditLog.verify_and_load_jsonl(gw1_rec.cfg.state_dir / "audit.jsonl").value
+        rec1 = next(e for e in evs1 if e["event"] == "PolicyPromotionRecovered")
+        self.assertEqual(rec1["outcome"], "rolled_back")
+        self.assertEqual(rec1["cause"], "audit_write_uncertain")
+        self.assertIn("superseded_audit_seq", rec1)
+        self.assertTrue(gw1_rec.reload_policy(pol_b1, proof_b1, actor="op-after-fsync-rec").ok)
+
+        # 2. Partial os.write failure during reload_policy -> immediately enters RECOVERY_REQUIRED and
+        #    fresh process stays unavailable (fails closed on corrupted truncated audit log).
+        d2, cfg2 = self._setup_dir("uncertain_partial_write")
+        pol_b2 = d2 / "policy_b.air"
+        pol_b2.write_text(pol_b_src, encoding="utf-8", newline="\n")
+        proof_b2 = d2 / "policy_b.proof.json"
+        _prove_to(pol_b_src, proof_b2)
+
+        gw2 = Gateway(load_config(cfg2), connect_fn=self.connect_fn)
+        real_write = os.write
+
+        def partial_write_fail(fd: int, data) -> int:
+            real_write(fd, bytes(data)[:8])
+            raise OSError(errno.EIO, "simulated mid-write failure")
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.write", side_effect=partial_write_fail):
+            res_part = gw2.reload_policy(pol_b2, proof_b2, actor="op-partial")
+        self.assertFalse(res_part.ok)
+        self.assertEqual(res_part.reason_code, "RECOVERY_REQUIRED")
+        self.assertTrue(res_part.recovery_required)
+        self.assertEqual(json.loads(gw2.active_state_path.read_text(encoding="utf-8"))["commit_state"], "recovery_required")
+        self.assertEqual(gw2.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(gw2.reload_policy(pol_b2, proof_b2, actor="op-blocked").reason_code, "RECOVERY_REQUIRED")
+        gw2.close()
+
+        with self.assertRaises(RuntimeError):
+            Gateway(load_config(cfg2), connect_fn=self.connect_fn)
+        self.assertTrue(gw2.active_state_path.exists())
+
+        # 3. Uncertain audit write during ordinary call_tool (os.fsync fails) AND decide_approval (.head fails) ->
+        #    immediately marks RECOVERY_REQUIRED, flips /healthz to 503, blocks actions/approvals/reloads, and recovers cleanly on restart.
+        d3, cfg3 = self._setup_dir("uncertain_call_and_approval")
+        gw3 = Gateway(load_config(cfg3), connect_fn=self.connect_fn)
+        held3 = gw3.call_tool(Session(), "pay__refund_payment", {"amount_cents": 50000})
+        aid3 = held3["structuredContent"]["approval_id"]
+        calls_before_3 = len(self.clients["pay"].calls)
+        srv3 = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw3, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv3.serve_forever, daemon=True).start()
+        base3 = f"http://127.0.0.1:{srv3.server_address[1]}"
+        _, _, h3_init = http_req(
+            base3, "POST", "/mcp",
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2026-07-28"}},
+            token=TOKEN,
+        )
+        sid3 = h3_init["Mcp-Session-Id"]
+
+        with mock.patch("vectocheck_runtime.agent_harness.os.fsync", side_effect=OSError(errno.EIO, "simulated call fsync EIO")):
+            c_st, c_body, _ = http_req(
+                base3, "POST", "/mcp",
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "pay__refund_payment", "arguments": {"amount_cents": 40000}}},
+                token=TOKEN, sid=sid3,
+            )
+        self.assertEqual(c_st, 200)
+        self.assertTrue(c_body["result"]["isError"])
+        self.assertEqual(c_body["result"]["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(len(self.clients["pay"].calls), calls_before_3)
+        self.assertEqual(http_req(base3, "GET", "/healthz", token=None)[0], 503)
+        self.assertEqual(http_req(base3, "POST", f"/admin/approvals/{aid3}", {"approve": True})[0], 409)
+        self.assertEqual(http_req(base3, "POST", "/admin/reload", {"policy": "policy_a.air", "proof": "policy_a.proof.json"})[0], 409)
+        srv3.shutdown()
+        srv3.server_close()
+        gw3.close()
+
+        gw3_rec = Gateway(load_config(cfg3), connect_fn=self.connect_fn)
+        self.assertFalse(gw3_rec._recovery_required)
+        self.assertEqual(gw3_rec.policy.version, "1.0.0")
+
+        # .head checkpoint failure during decide_approval -> HTTP 503, then /healthz 503 + actions/approvals/reloads blocked.
+        anchor3 = gw3_rec.cfg.state_dir / "audit.jsonl.head"
+        real_replace = os.replace
+
+        def fail_anchor3(src, dst):
+            if Path(dst) == anchor3:
+                raise OSError(errno.EIO, "simulated approval .head EIO")
+            return real_replace(src, dst)
+
+        srv4 = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(gw3_rec, [TOKEN.encode()], [ADMIN.encode()], True, []))
+        threading.Thread(target=srv4.serve_forever, daemon=True).start()
+        base4 = f"http://127.0.0.1:{srv4.server_address[1]}"
+        with mock.patch("vectocheck_runtime.agent_harness.os.replace", side_effect=fail_anchor3):
+            ap4_st, ap4_body, _ = http_req(base4, "POST", f"/admin/approvals/{aid3}", {"approve": True})
+        self.assertEqual(ap4_st, 503)
+        self.assertIn("recovery required", ap4_body["error"].lower())
+        self.assertEqual(http_req(base4, "GET", "/healthz", token=None)[0], 503)
+        self.assertEqual(gw3_rec.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000})["structuredContent"]["reason_code"], "RECOVERY_REQUIRED")
+        self.assertEqual(gw3_rec.reload_policy(gw3_rec.cfg.policy_path, gw3_rec.cfg.proof_path, actor="op-after-ap").reason_code, "RECOVERY_REQUIRED")
+        srv4.shutdown()
+        srv4.server_close()
+        gw3_rec.close()
+
+        gw3_final = Gateway(load_config(cfg3), connect_fn=self.connect_fn)
+        self.addCleanup(gw3_final.close)
+        self.assertFalse(gw3_final._recovery_required)
+        self.assertFalse(gw3_final.call_tool(Session(), "pay__refund_payment", {"amount_cents": 40000}).get("isError"))
+
 
 if __name__ == "__main__":
     unittest.main()

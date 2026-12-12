@@ -206,6 +206,7 @@ class HashChainedAuditLog:
         self._on_head = on_head
         self._lock = threading.Lock()
         self._unanchored_tail = False
+        self._write_uncertain = False
         self._recovered_unanchored_seq: int | None = None
         self._events: list[dict[str, Any]] = []
         self._prev_hash: str = "0" * 64
@@ -342,6 +343,18 @@ class HashChainedAuditLog:
             return self._unanchored_tail
 
     @property
+    def write_uncertain(self) -> bool:
+        """True if a disk write/fsync/close failed after opening/writing audit JSONL."""
+        with self._lock:
+            return self._write_uncertain
+
+    @property
+    def audit_write_uncertain(self) -> bool:
+        """True if an append's on-disk persistence or checkpoint update could not be verified."""
+        with self._lock:
+            return self._write_uncertain or self._unanchored_tail
+
+    @property
     def recovered_unanchored_seq(self) -> int | None:
         """Sequence number of a 1-event-ahead unanchored tail detected during __init__, if any."""
         with self._lock:
@@ -350,6 +363,8 @@ class HashChainedAuditLog:
     def sync_unanchored_tail(self) -> Result[None, str]:
         """Flush a deferred startup 1-event-ahead tail checkpoint to `<log>.head` and clear lockout."""
         with self._lock:
+            if self._write_uncertain:
+                return Err("AuditLogWriteUncertain")
             if self._jsonl_path is None or not self._unanchored_tail:
                 return Ok(None)
             if self._recovered_unanchored_seq is None or self._recovered_unanchored_seq != len(self._events) - 1:
@@ -372,6 +387,8 @@ class HashChainedAuditLog:
             return Err(f"AuditSerializationError: {exc}")
 
         with self._lock:
+            if self._write_uncertain:
+                return Err("AuditLogWriteUncertain")
             if self._unanchored_tail:
                 return Err("AuditLogAnchorOutOfSync")
             next_seq = len(self._events)
@@ -392,13 +409,18 @@ class HashChainedAuditLog:
                         return Err("AuditLogSymlinkBlocked")
                     line_bytes = (json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
                     fd = os.open(self._jsonl_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+                except OSError as exc:
+                    return Err(f"AuditPersistenceIOError: {exc}")
+
+                try:
                     try:
                         _write_all(fd, line_bytes)
                         os.fsync(fd)
                     finally:
                         os.close(fd)
                 except OSError as exc:
-                    return Err(f"AuditPersistenceIOError: {exc}")
+                    self._write_uncertain = True
+                    return Err(f"AuditPersistenceUncertainIOError: {exc}")
 
                 # Record is durable on disk. Update the local anchor before committing in-memory
                 # state; if anchor persistence fails, the instance locks out further appends so

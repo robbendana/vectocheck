@@ -396,10 +396,35 @@ class Gateway:
         }):
             raise RuntimeError("could not write the audit log; refusing to start")
 
-    # -- audit
+    # -- audit & recovery gating
+    def _enter_recovery_required(self, reason: str, promotion_id: str | None = None) -> None:
+        self._recovery_required = True
+        self._recovery_reason = reason
+        if promotion_id is not None:
+            self._recovery_promotion_id = promotion_id
+
+    def _audit_blocked_result(self, fallback_msg: str) -> dict:
+        with self._lock:
+            if self._recovery_required:
+                return text_result(
+                    f"Blocked: uncertain audit log write ({self._recovery_reason}); "
+                    "recovery required before further actions.",
+                    verdict="blocked",
+                    reason_code="RECOVERY_REQUIRED",
+                    recovery_required=True,
+                )
+        return text_result(fallback_msg)
+
     def audit(self, event: dict) -> bool:
         with self._lock:
-            return not isinstance(self.audit_log.append(event), RtErr)
+            res = self.audit_log.append(event)
+            if isinstance(res, RtErr):
+                if getattr(self.audit_log, "audit_write_uncertain", False) and not self._recovery_required:
+                    self._enter_recovery_required(
+                        f"uncertain audit write while recording {event.get('event', 'event')} ({res.error})"
+                    )
+                return False
+            return True
 
     # -- pins
     @property
@@ -528,7 +553,7 @@ class Gateway:
         if not known:
             if not self.audit({"event": "Decision", "session": session.id, "tool_name": _clip(name), "verdict": "block",
                                "reason": "not an exposed tool"}):
-                return text_result("Blocked: the audit log could not be written, so nothing was forwarded.")
+                return self._audit_blocked_result("Blocked: the audit log could not be written, so nothing was forwarded.")
             return text_result(f"Blocked: {name[:80]!r} is not a tool this gateway exposes.")
         with self._lock:
             server, tool, _ = self._catalog[name]
@@ -544,7 +569,7 @@ class Gateway:
                            "verdict": decision.verdict, "reason": _clip(decision.reason),
                            "policy_sha256": active_policy.sha256,
                            "policy_version": active_policy.version}):
-            return text_result("Blocked: the audit log could not be written, so nothing was forwarded.")
+            return self._audit_blocked_result("Blocked: the audit log could not be written, so nothing was forwarded.")
         if decision.verdict == "block":
             return text_result(f"Blocked by the VectoCheck policy: {decision.reason}",
                                verdict="block", reason=decision.reason)
@@ -562,7 +587,7 @@ class Gateway:
         if mode == "deny":
             if not self.audit({"event": "ApprovalAnswered", "session": session.id, "fingerprint": fp, "approved": False,
                                "via": "deny-mode"}):
-                return text_result("Blocked: the audit log could not be written.")
+                return self._audit_blocked_result("Blocked: the audit log could not be written.")
             return text_result(f"Blocked: this call needs a person's approval ({decision.reason}), and this gateway "
                                "is set to refuse such calls.", verdict="ask", reason=decision.reason)
         if mode == "elicit":
@@ -571,7 +596,7 @@ class Gateway:
                                    verdict="ask", reason=decision.reason)
             if not self.audit({"event": "ApprovalRequested", "session": session.id, "fingerprint": fp,
                                "via": "elicit", "reason": _clip(decision.reason)}):
-                return text_result("Blocked: the audit log could not be written.")
+                return self._audit_blocked_result("Blocked: the audit log could not be written.")
             msg = (f"VectoCheck policy: {decision.reason}\n\nTool: {server}.{tool}\nArguments:\n"
                    + json.dumps(args, indent=2, ensure_ascii=False)[:2000])
             try:
@@ -582,7 +607,7 @@ class Gateway:
             if not self.audit({"event": "ApprovalAnswered", "session": session.id, "fingerprint": fp,
                                "approved": approved, "via": "elicit",
                                "answer": "approve" if approved else ("decline" if answer is False else "none")}):
-                return text_result("Blocked: the audit log could not be written.")
+                return self._audit_blocked_result("Blocked: the audit log could not be written.")
             if not approved:
                 return text_result(f"Blocked: the person did not approve this call ({decision.reason}).",
                                    verdict="denied", reason=decision.reason)
@@ -592,7 +617,7 @@ class Gateway:
         if granted is not None:
             if not self.audit({"event": "ApprovalUsed", "session": session.id, "fingerprint": fp,
                                "approval_id": granted["id"], "decided_by": granted.get("decided_by", "?")}):
-                return text_result("Blocked: the audit log could not be written.")
+                return self._audit_blocked_result("Blocked: the audit log could not be written.")
             return None
         denied = self.approvals.denied(fp, session.id, session.owner)
         if denied is not None:
@@ -601,7 +626,7 @@ class Gateway:
         pending = self.approvals.request(fp, server, tool, args, decision.reason, session.id, session.owner)
         if not self.audit({"event": "ApprovalRequested", "session": session.id, "fingerprint": fp, "via": "queue",
                            "approval_id": pending["id"], "reason": _clip(decision.reason)}):
-            return text_result("Blocked: the audit log could not be written.")
+            return self._audit_blocked_result("Blocked: the audit log could not be written.")
         mins = max(1, int((pending["expires"] - time.time()) // 60))
         return text_result(
             f"Held for approval (id {pending['id']}): {decision.reason}. Nothing was sent. Ask the person to approve "
@@ -616,13 +641,13 @@ class Gateway:
             self._drop(server)
             if not self.audit({"event": "DownstreamFailed", "session": session.id, "server": server, "tool": tool,
                                "fingerprint": fp, "error": _clip(str(e))}):
-                return text_result("Blocked: the call failed and the audit log could not be written.")
+                return self._audit_blocked_result("Blocked: the call failed and the audit log could not be written.")
             return text_result(f"The call was allowed, but {server} failed: {str(e)[:300]}")
         session.counts[key] = session.counts.get(key, 0) + 1
         digest = sha256_text(json.dumps(res, sort_keys=True, ensure_ascii=False, default=str))
         if not self.audit({"event": "Forwarded", "session": session.id, "server": server, "tool": tool,
                            "fingerprint": fp, "is_error": bool(res.get("isError")), "result_sha256": digest}):
-            return text_result("The call ran, but the audit log could not be written; treat this session as failed.")
+            return self._audit_blocked_result("The call ran, but the audit log could not be written; treat this session as failed.")
         return res
 
     # -- admin & policy reload / durable promotion
@@ -1062,6 +1087,19 @@ class Gateway:
                     "reason_code": rcode,
                     "reason": _clip(str(exc)),
                 })
+                with self._lock:
+                    if self._recovery_required:
+                        return self._failed_reload_result(
+                            reason_code="RECOVERY_REQUIRED",
+                            reason=(
+                                f"recovery required: {self._recovery_reason}; "
+                                "further reloads are blocked until state and audit are reconciled"
+                            ),
+                            prev=prev,
+                            activation_source=cur_source,
+                            durable=cur_durable,
+                            recovery_required=True,
+                        )
                 return self._failed_reload_result(
                     reason_code=rcode,
                     reason=str(exc),
@@ -1087,6 +1125,19 @@ class Gateway:
                     })
                 except Exception:
                     pass
+                with self._lock:
+                    if self._recovery_required:
+                        return self._failed_reload_result(
+                            reason_code="RECOVERY_REQUIRED",
+                            reason=(
+                                f"recovery required: {self._recovery_reason}; "
+                                "further reloads are blocked until state and audit are reconciled"
+                            ),
+                            prev=prev,
+                            activation_source=cur_source,
+                            durable=cur_durable,
+                            recovery_required=True,
+                        )
                 return self._failed_reload_result(
                     reason_code="ACTIVE_STATE_WRITE_FAILED",
                     reason=msg,
@@ -1173,8 +1224,8 @@ class Gateway:
                 except OSError as exc:
                     return _reject_write(exc)
 
-                # Phase 2: Record PolicyReloaded(promotion_id). Distinguish checkpoint failure from un-recorded write.
-                was_unanchored = bool(getattr(self.audit_log, "unanchored_tail", False))
+                # Phase 2: Record PolicyReloaded(promotion_id). Distinguish uncertain writes from pre-write failures.
+                was_uncertain = bool(getattr(self.audit_log, "audit_write_uncertain", False))
                 if not self.audit({
                     "event": "PolicyReloaded",
                     "promotion_id": promotion_id,
@@ -1194,8 +1245,15 @@ class Gateway:
                     "activation_source": "promoted_state",
                     "durable": True,
                 }):
-                    checkpoint_failed = bool(getattr(self.audit_log, "unanchored_tail", False)) and not was_unanchored
-                    if checkpoint_failed:
+                    uncertain_write = bool(getattr(self.audit_log, "audit_write_uncertain", False)) and not was_uncertain
+                    if uncertain_write:
+                        checkpoint_only = bool(getattr(self.audit_log, "unanchored_tail", False))
+                        cause = "audit_checkpoint_failed" if checkpoint_only else "audit_write_uncertain"
+                        rec_reason = (
+                            "PolicyReloaded was written to the audit log, but saving the audit checkpoint failed"
+                            if checkpoint_only
+                            else "PolicyReloaded audit write outcome is uncertain (disk I/O or fsync failure after open)"
+                        )
                         recovery_bytes = (json.dumps(
                             self._encode_payload(
                                 target_policy,
@@ -1206,7 +1264,7 @@ class Gateway:
                                 promotion_id=promotion_id,
                                 commit_state="recovery_required",
                                 previous_state=prev_committed_dict,
-                                recovery_cause="audit_checkpoint_failed",
+                                recovery_cause=cause,
                             ),
                             indent=2,
                             ensure_ascii=False,
@@ -1215,10 +1273,7 @@ class Gateway:
                             self._write_state_bytes(recovery_bytes)
                         except OSError:
                             pass
-                        rec_reason = "PolicyReloaded was written to the audit log, but saving the audit checkpoint failed"
-                        self._recovery_required = True
-                        self._recovery_reason = rec_reason
-                        self._recovery_promotion_id = promotion_id
+                        self._enter_recovery_required(rec_reason, promotion_id=promotion_id)
                         return self._failed_reload_result(
                             reason_code="RECOVERY_REQUIRED",
                             reason=(
@@ -1236,9 +1291,7 @@ class Gateway:
                         rec_reason = (
                             f"audit write failed and restoring previous active policy state failed ({restore_exc})"
                         )
-                        self._recovery_required = True
-                        self._recovery_reason = rec_reason
-                        self._recovery_promotion_id = promotion_id
+                        self._enter_recovery_required(rec_reason, promotion_id=promotion_id)
                         return self._failed_reload_result(
                             reason_code="RECOVERY_REQUIRED",
                             reason=(
@@ -1310,6 +1363,11 @@ class Gateway:
             v = self.approvals.decide(aid, approve, by)
             if not self.audit({"event": "ApprovalDecided", "approval_id": v["id"], "fingerprint": v["fingerprint"],
                                "approved": approve, "by": by}):
+                if self._recovery_required:
+                    raise RuntimeError(
+                        f"recovery required: {self._recovery_reason}; "
+                        "policy-controlled actions are paused until state and audit are reconciled"
+                    )
                 raise RuntimeError("could not write the audit log")
             return v
 
